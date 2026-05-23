@@ -7,7 +7,6 @@ import sys
 import uuid
 from pathlib import Path
 
-import pytest
 from sqlalchemy import create_engine, text
 
 # Use the alembic from the same venv as the running Python to avoid picking up
