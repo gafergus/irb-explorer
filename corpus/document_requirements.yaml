@@ -1,0 +1,102 @@
+# Source: SME spreadsheet ("document requirments.xlsx"), v0.3.
+# Y = required for this review type
+# M = conditional / "maybe" — required if applicable
+# N = not applicable / not required
+
+exempt:
+  complete_application: Y
+  protocol: M
+  consent: M
+  hipaa_auth: M
+  ib_drug_label: N
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: N
+  pharmacy_manual: N
+  lab_manual: N
+  survey: M
+  recruitment_material: M
+
+expedited_other:
+  complete_application: Y
+  protocol: Y
+  consent: M
+  hipaa_auth: M
+  ib_drug_label: N
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: N
+  pharmacy_manual: N
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+expedited_drug:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: Y
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: N
+  pharmacy_manual: M
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+expedited_device:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: N
+  ifu_user_manual: Y
+  fda_510k_pma_order: Y
+  fda_ind_ide_letter: N
+  pharmacy_manual: N
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+convened_drug:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: Y
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: M
+  pharmacy_manual: M
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+convened_device:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: N
+  ifu_user_manual: Y
+  fda_510k_pma_order: M
+  fda_ind_ide_letter: M
+  pharmacy_manual: M
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+convened_other:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: N
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: N
+  pharmacy_manual: N
+  lab_manual: M
+  survey: M
+  recruitment_material: M
