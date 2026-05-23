@@ -1,8 +1,6 @@
 """Schema + model tests for the v0.3 Study layer."""
 from __future__ import annotations
 
-import pytest
-
 from db.models import DocumentKind, StudyStatus, SubmissionKind
 
 
