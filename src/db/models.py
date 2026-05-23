@@ -15,9 +15,32 @@ def _uuid() -> str:
 
 
 class DocumentKind(StrEnum):
+    COMPLETE_APPLICATION = "complete_application"
     PROTOCOL = "protocol"
-    APPLICATION = "application"
-    ATTACHMENT = "attachment"
+    CONSENT = "consent"
+    HIPAA_AUTH = "hipaa_auth"
+    IB_DRUG_LABEL = "ib_drug_label"
+    IFU_USER_MANUAL = "ifu_user_manual"
+    FDA_510K_PMA_ORDER = "fda_510k_pma_order"
+    FDA_IND_IDE_LETTER = "fda_ind_ide_letter"
+    PHARMACY_MANUAL = "pharmacy_manual"
+    LAB_MANUAL = "lab_manual"
+    SURVEY = "survey"
+    RECRUITMENT_MATERIAL = "recruitment_material"
+    OTHER = "other"
+
+
+class StudyStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    CLOSED = "closed"
+
+
+class SubmissionKind(StrEnum):
+    INITIAL = "initial"
+    MODIFICATION = "modification"
+    CONTINUING_REVIEW = "continuing_review"
+    RNI = "rni"
 
 
 class ParseStatus(StrEnum):
