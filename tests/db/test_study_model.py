@@ -1,7 +1,12 @@
 """Schema + model tests for the v0.3 Study layer."""
 from __future__ import annotations
 
-from db.models import DocumentKind, StudyStatus, SubmissionKind
+from datetime import datetime
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from db.models import Base, DocumentKind, Study, StudyStatus, SubmissionKind
 
 
 def test_document_kind_has_thirteen_values() -> None:
@@ -34,14 +39,6 @@ def test_submission_kind_values() -> None:
         "continuing_review",
         "rni",
     }
-
-
-from datetime import datetime
-
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
-from db.models import Base, Study
 
 
 def _session() -> Session:
