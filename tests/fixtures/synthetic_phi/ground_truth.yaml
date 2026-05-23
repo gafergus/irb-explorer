@@ -1,0 +1,32 @@
+# Ground-truth identifiers per fixture file. Each substring listed must appear
+# in the redacted output as <REDACTED:...> (or be flagged by the LLM verifier).
+# Substrings are matched literally — case-sensitive.
+
+clinical_excerpt.md:
+  must_redact:
+    - text: "Marcus Hawthorne"
+      type_family: PERSON
+    - text: "Priya Ravichandran"
+      type_family: PERSON
+    - text: "8842310"
+      type_family: MRN
+    - text: "BWH-9920451"
+      type_family: MRN
+    - text: "marcus.hawthorne@northpoint-research.org"
+      type_family: EMAIL_ADDRESS
+    - text: "(505) 555-0173"
+      type_family: PHONE_NUMBER
+    - text: "Site 042"
+      type_family: STUDY_SITE_ID
+  must_not_redact:
+    - "NCT04650555"
+    - "485 participants"
+    - "12 sites"
+    - "Phase 1"
+
+clean_control.md:
+  must_redact: []
+  must_not_redact:
+    - "Phase 1"
+    - "fifty subjects"
+    - "12 months"

@@ -1,0 +1,35 @@
+# Fixture binaries (re-downloadable; checksums tracked separately)
+tests/fixtures/protocols/*.pdf
+tests/fixtures/protocols/*.docx
+tests/fixtures/applications/*.pdf
+tests/fixtures/applications/*.docx
+tests/fixtures/paired_submissions/*/*.pdf
+tests/fixtures/paired_submissions/*/*.docx
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtualenvs
+.venv/
+venv/
+env/
+.env
+
+# Local data + DB
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE / OS
+.DS_Store
+.idea/
+.vscode/

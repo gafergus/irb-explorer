@@ -1,0 +1,136 @@
+"""Section-keyed regulatory corpus loader.
+
+Per design.md §3.3: every cited section ID must resolve to a real file in this
+corpus. Subsection IDs like ``45_CFR_46.111(a)(1)`` resolve to the parent
+section file (``46.111``) — the parent body contains all subsections.
+
+Hard constraint: no vector retrieval, no LLM lookup. Plain on-disk files keyed
+by section ID.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, Field
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CORPUS_DIR = REPO_ROOT / "corpus"
+CFR_DIR = CORPUS_DIR / "cfr_45_46"
+OHRP_DIR = CORPUS_DIR / "ohrp_guidance"
+VERSION_FILE = CORPUS_DIR / "VERSION"
+
+_FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)", re.DOTALL)
+_PARENT_ID_RE = re.compile(r"^(45_CFR_\d+\.\d+)(?:\([^)]+\))*$")
+
+
+class SectionNotFound(KeyError):
+    """Raised when a section ID does not resolve to a corpus file."""
+
+
+class RegulationSection(BaseModel):
+    section_id: str
+    section_number: str | None = None
+    citation: str
+    subpart: str | None = None
+    subpart_title: str | None = None
+    version: str
+    source_url: str
+    retrieved: str | None = None
+    body: str
+    source_path: Path = Field(exclude=True)
+
+
+def parent_section_id(section_id: str) -> str:
+    """Return the parent section ID for a possibly-subsectioned reference.
+
+    >>> parent_section_id("45_CFR_46.111(a)(1)")
+    '45_CFR_46.111'
+    >>> parent_section_id("45_CFR_46.111")
+    '45_CFR_46.111'
+    """
+    match = _PARENT_ID_RE.match(section_id)
+    if not match:
+        return section_id
+    return match.group(1)
+
+
+def section_id_to_filename(section_id: str) -> str:
+    """Map a canonical ID to the on-disk filename.
+
+    ``45_CFR_46.111`` -> ``46_111.md``
+    """
+    parent = parent_section_id(section_id)
+    if not parent.startswith("45_CFR_"):
+        raise SectionNotFound(f"unrecognized section id format: {section_id}")
+    section_number = parent[len("45_CFR_"):]
+    return section_number.replace(".", "_") + ".md"
+
+
+@lru_cache(maxsize=None)
+def _read_file(path: Path) -> RegulationSection:
+    if not path.exists():
+        raise SectionNotFound(f"corpus file missing: {path}")
+
+    text = path.read_text()
+    match = _FRONTMATTER_RE.match(text)
+    if not match:
+        raise ValueError(f"missing YAML frontmatter in {path}")
+    frontmatter_yaml, body = match.group(1), match.group(2).strip()
+    fm = yaml.safe_load(frontmatter_yaml) or {}
+
+    required = ("section_id", "citation", "version", "source_url")
+    missing = [k for k in required if not fm.get(k)]
+    if missing:
+        raise ValueError(f"{path}: frontmatter missing fields: {missing}")
+
+    return RegulationSection(
+        section_id=fm["section_id"],
+        section_number=fm.get("section_number"),
+        citation=fm["citation"],
+        subpart=fm.get("subpart") or None,
+        subpart_title=fm.get("subpart_title") or None,
+        version=fm["version"],
+        source_url=fm["source_url"],
+        retrieved=str(fm.get("retrieved")) if fm.get("retrieved") else None,
+        body=body,
+        source_path=path,
+    )
+
+
+def load_section(section_id: str) -> RegulationSection:
+    """Load a regulation section by canonical ID.
+
+    Subsection references (``45_CFR_46.111(a)(1)``) resolve to the parent file.
+    Raises ``SectionNotFound`` if no corpus file maps to ``section_id``.
+    """
+    filename = section_id_to_filename(section_id)
+    path = CFR_DIR / filename
+    if not path.exists():
+        raise SectionNotFound(f"no corpus file for {section_id} (looked at {path})")
+    return _read_file(path)
+
+
+def list_sections() -> list[str]:
+    """Return all canonical section IDs present in the corpus, sorted."""
+    ids: list[str] = []
+    for path in sorted(CFR_DIR.glob("*.md")):
+        section = _read_file(path)
+        ids.append(section.section_id)
+    return ids
+
+
+@lru_cache(maxsize=1)
+def current_corpus_version() -> str:
+    if not VERSION_FILE.exists():
+        raise FileNotFoundError(f"corpus/VERSION not found at {VERSION_FILE}")
+    return VERSION_FILE.read_text().strip()
+
+
+def clear_cache() -> None:
+    """Drop cached reads. Use in tests after mutating files on disk."""
+    _read_file.cache_clear()
+    current_corpus_version.cache_clear()

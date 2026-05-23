@@ -1,0 +1,45 @@
+.PHONY: install dev test fixtures refresh-corpus verify-corpus-current verify-mcp db-upgrade db-revision lint clean
+
+PYTHON ?= python3.12
+VENV ?= .venv
+PIP := $(VENV)/bin/pip
+PY := $(VENV)/bin/python
+UVICORN := $(VENV)/bin/uvicorn
+PYTEST := $(VENV)/bin/pytest
+ALEMBIC := $(VENV)/bin/alembic
+
+install:
+	test -d $(VENV) || $(PYTHON) -m venv $(VENV)
+	$(PIP) install --upgrade pip
+	$(PIP) install -e ".[dev]"
+
+dev:
+	$(UVICORN) app:create_app --factory --reload --host 127.0.0.1 --port 8000 --app-dir src
+
+test:
+	PYTHONPATH=src $(PYTEST)
+
+fixtures:
+	$(PY) scripts/fetch_fixtures.py
+
+refresh-corpus:
+	PYTHONPATH=src $(PY) scripts/refresh_corpus.py
+
+verify-corpus-current:
+	PYTHONPATH=src $(PY) scripts/verify_corpus_current.py
+
+verify-mcp:
+	PYTHONPATH=src $(PY) scripts/verify_mcp.py
+
+db-upgrade:
+	$(ALEMBIC) -c alembic.ini upgrade head
+
+db-revision:
+	$(ALEMBIC) -c alembic.ini revision --autogenerate -m "$(MSG)"
+
+lint:
+	$(VENV)/bin/ruff check src tests
+	$(VENV)/bin/mypy src
+
+clean:
+	rm -rf $(VENV) .pytest_cache .ruff_cache .mypy_cache __pycache__ src/**/__pycache__ tests/**/__pycache__

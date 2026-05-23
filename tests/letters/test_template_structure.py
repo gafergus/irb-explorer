@@ -1,0 +1,181 @@
+"""Lightweight guards on the letter template + jurisdictional prompt drafts.
+
+Catches typos in the frontmatter / module structure that would otherwise
+go unnoticed until R6 wires the generator. These do NOT validate the
+prose — that's the SMEs' job.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TEMPLATES_DIR = REPO_ROOT / "src" / "letters" / "templates"
+
+_FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)", re.DOTALL)
+_TOKEN_RE = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}")
+
+EXPECTED_TEMPLATES = {
+    "not_research.md",
+    "nhsr.md",
+    "not_engaged.md",
+    "approved.md",
+    "contingent.md",
+    "deferred_disapproved.md",
+}
+
+
+@pytest.fixture(scope="module")
+def template_files() -> list[Path]:
+    return sorted(TEMPLATES_DIR.glob("*.md"))
+
+
+def _parse_template(path: Path) -> tuple[dict, str]:
+    text = path.read_text()
+    match = _FRONTMATTER_RE.match(text)
+    if not match:
+        pytest.fail(f"{path.name}: missing YAML frontmatter")
+    fm = yaml.safe_load(match.group(1)) or {}
+    body = match.group(2)
+    return fm, body
+
+
+def test_expected_templates_present(template_files: list[Path]) -> None:
+    names = {p.name for p in template_files}
+    missing = EXPECTED_TEMPLATES - names
+    assert not missing, f"missing letter templates: {missing}"
+
+
+def test_all_templates_have_required_frontmatter() -> None:
+    for name in EXPECTED_TEMPLATES:
+        path = TEMPLATES_DIR / name
+        fm, _body = _parse_template(path)
+        for key in ("template_id", "version", "applies_to_outcome", "required_tokens"):
+            assert key in fm, f"{name}: frontmatter missing {key!r}"
+        assert fm["sme_review_status"] == "draft_pending_review", (
+            f"{name}: still marked as draft_pending_review until SMEs sign off"
+        )
+
+
+def test_required_tokens_actually_appear_in_body() -> None:
+    """Each required_token from frontmatter must appear at least once in
+    the body. Catches typos like `{{ pi_namee }}`."""
+    for name in EXPECTED_TEMPLATES:
+        path = TEMPLATES_DIR / name
+        fm, body = _parse_template(path)
+        body_tokens = set(_TOKEN_RE.findall(body))
+        required = set(fm["required_tokens"])
+        missing = required - body_tokens
+        assert not missing, (
+            f"{name}: required_tokens {missing} declared but not referenced in body"
+        )
+
+
+def test_no_undeclared_tokens_in_body() -> None:
+    """Conversely, every token referenced in the body must be declared in
+    either required_tokens or optional_tokens. Catches scope creep."""
+    for name in EXPECTED_TEMPLATES:
+        path = TEMPLATES_DIR / name
+        fm, body = _parse_template(path)
+        body_tokens = set(_TOKEN_RE.findall(body))
+        declared = set(fm["required_tokens"]) | set(fm.get("optional_tokens") or [])
+        # Tokens used in conditional / loop syntax (e.g. `outcome` in
+        # `{% if outcome == 'deferred' %}`) are also declared via
+        # required_tokens; nothing else slips through here.
+        rogue = body_tokens - declared
+        assert not rogue, (
+            f"{name}: body references undeclared token(s) {rogue}; "
+            f"add to required_tokens or optional_tokens"
+        )
+
+
+def test_vocabulary_discipline() -> None:
+    """CLAUDE.md hard rule: never `no risk` / `high risk` in any letter."""
+    banned = (r"\bno risk\b", r"\bhigh risk\b")
+    for name in EXPECTED_TEMPLATES:
+        path = TEMPLATES_DIR / name
+        text = path.read_text().lower()
+        for pat in banned:
+            assert not re.search(pat, text), (
+                f"{name}: banned phrase matching /{pat}/ — see CLAUDE.md vocabulary rules"
+            )
+
+
+# --- Jurisdictional prompt module structure ---
+
+JURISDICTIONAL_PROMPT_MODULES = (
+    "llm.prompts.jurisdictional_is_research",
+    "llm.prompts.jurisdictional_human_subjects",
+    "llm.prompts.jurisdictional_institution_engaged",
+)
+
+
+def test_jurisdictional_prompts_importable_with_required_attrs() -> None:
+    import importlib
+
+    for module_name in JURISDICTIONAL_PROMPT_MODULES:
+        module = importlib.import_module(module_name)
+        for attr in ("PROMPT_ID", "PROMPT_VERSION", "SYSTEM", "render_user_prompt"):
+            assert hasattr(module, attr), f"{module_name}: missing {attr}"
+        assert callable(module.render_user_prompt)
+        assert "draft" in module.PROMPT_VERSION.lower(), (
+            f"{module_name}: PROMPT_VERSION {module.PROMPT_VERSION!r} should still "
+            f"contain 'draft' until SME sign-off"
+        )
+
+
+def test_render_user_prompt_substitutes_known_tokens() -> None:
+    from llm.prompts.jurisdictional_is_research import render_user_prompt as render_a
+    from llm.prompts.jurisdictional_human_subjects import render_user_prompt as render_b
+    from llm.prompts.jurisdictional_institution_engaged import render_user_prompt as render_c
+
+    out_a = render_a(
+        submission_text="<<SUBMISSION_A>>",
+        regulation_text="<<REG>>",
+        corpus_version="0.2.0",
+    )
+    assert "<<SUBMISSION_A>>" in out_a
+    assert "<<REG>>" in out_a
+    assert "0.2.0" in out_a
+    assert "{{" not in out_a, "unsubstituted Mustache marker remained"
+
+    out_b = render_b(
+        submission_text="<<SUBMISSION_B>>",
+        regulation_text="<<REG>>",
+        corpus_version="0.2.0",
+    )
+    assert "<<SUBMISSION_B>>" in out_b
+    assert "{{" not in out_b
+
+    # Gate C without OHRP guidance falls back to the embedded operative summary.
+    out_c = render_c(submission_text="<<SUBMISSION_C>>")
+    assert "<<SUBMISSION_C>>" in out_c
+    assert "OHRP ENGAGEMENT CRITERIA" in out_c
+    assert "{{" not in out_c
+
+    # Gate C with explicit guidance text uses it instead.
+    out_c_with = render_c(
+        submission_text="<<SUBMISSION_C>>",
+        ohrp_guidance_text="<<OHRP_PINNED_GUIDANCE>>",
+    )
+    assert "<<OHRP_PINNED_GUIDANCE>>" in out_c_with
+
+
+def test_strict_suffix_appended_on_retry() -> None:
+    from llm.prompts.jurisdictional_is_research import render_user_prompt
+
+    relaxed = render_user_prompt(
+        submission_text="x", regulation_text="y", corpus_version="0.2.0"
+    )
+    strict = render_user_prompt(
+        submission_text="x",
+        regulation_text="y",
+        corpus_version="0.2.0",
+        strict=True,
+    )
+    assert len(strict) > len(relaxed)
+    assert "CRITICAL" in strict

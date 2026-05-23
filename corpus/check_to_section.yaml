@@ -1,0 +1,113 @@
+# Check-to-section mapping. Built with the SME — see design.md §5.4.
+# Every citation listed here must resolve to a corpus file via
+# src/corpus/loader.py. The mapping validator (src/corpus/check_mapping.py)
+# enforces this at test time.
+
+risks_minimized:
+  citations:
+    - 45_CFR_46.111(a)(1)
+    - 45_CFR_46.111(a)(2)
+  description: |
+    Risks to subjects are minimized by using procedures consistent with sound
+    research design and that do not unnecessarily expose subjects to risk, and
+    by using procedures already being performed for diagnostic or treatment
+    purposes when appropriate.
+
+risks_reasonable_to_benefits:
+  citations:
+    - 45_CFR_46.111(a)(2)
+  description: |
+    Risks to subjects are reasonable in relation to anticipated benefits to
+    subjects, if any, and the importance of the knowledge that may reasonably
+    be expected to result.
+
+equitable_selection:
+  citations:
+    - 45_CFR_46.111(a)(3)
+  description: |
+    Selection of subjects is equitable, taking into account the purposes of the
+    research and the setting in which it will be conducted.
+
+informed_consent:
+  citations:
+    - 45_CFR_46.111(a)(4)
+    - 45_CFR_46.116
+  description: |
+    Informed consent will be sought from each prospective subject or the
+    subject's legally authorized representative, in accordance with and to the
+    extent required by § 46.116.
+
+documentation_of_consent:
+  citations:
+    - 45_CFR_46.111(a)(5)
+    - 45_CFR_46.117
+  description: |
+    Informed consent will be appropriately documented or appropriately waived
+    in accordance with § 46.117.
+
+data_monitoring:
+  citations:
+    - 45_CFR_46.111(a)(6)
+  description: |
+    When appropriate, the research plan makes adequate provision for monitoring
+    the data collected to ensure the safety of subjects.
+
+privacy_confidentiality:
+  citations:
+    - 45_CFR_46.111(a)(7)
+  description: |
+    When appropriate, there are adequate provisions to protect the privacy of
+    subjects and to maintain the confidentiality of data.
+
+vulnerable_populations_protections:
+  citations:
+    - 45_CFR_46.111(b)
+  description: |
+    When some or all of the subjects are likely to be vulnerable to coercion or
+    undue influence (children, prisoners, individuals with impaired
+    decision-making capacity, economically or educationally disadvantaged
+    persons), additional safeguards have been included to protect their rights
+    and welfare.
+
+# Triage / pathway eligibility
+exempt_eligibility:
+  citations:
+    - 45_CFR_46.104
+  description: |
+    Eligibility for one of the exempt categories under § 46.104, and any
+    required limited IRB review elements.
+
+expedited_eligibility:
+  citations:
+    - 45_CFR_46.110
+  description: |
+    Eligibility for expedited review under § 46.110: research presents no more
+    than minimal risk and falls within an OHRP-published expedited category.
+
+# Subpart applicability — flags only at MVP. Subpart-specific checklists deferred.
+subpart_b_applicability:
+  citations:
+    - 45_CFR_46.201
+    - 45_CFR_46.204
+  description: |
+    Whether the research involves pregnant women, human fetuses, or neonates
+    such that Subpart B applies.
+
+subpart_c_applicability:
+  citations:
+    - 45_CFR_46.301
+    - 45_CFR_46.305
+  description: |
+    Whether the research involves prisoners as subjects such that Subpart C
+    applies.
+
+subpart_d_applicability:
+  citations:
+    - 45_CFR_46.401
+    - 45_CFR_46.404
+    - 45_CFR_46.405
+    - 45_CFR_46.406
+    - 45_CFR_46.407
+  description: |
+    Whether the research involves children such that Subpart D applies, and
+    which approval category (.404 / .405 / .406 / .407) is in play.

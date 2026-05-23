@@ -1,0 +1,110 @@
+%% IRB Explorer — v0.3 6-Stage Workflow
+%% Replaces IMG_6081.png for v0.3. Substantive changes vs. v0.2:
+%%   - Stage 1: Draft → Attach → Submit-for-Review precedes Pre-Screen
+%%   - Stage 1 subtitle lists the 12 document kinds tracked at intake
+%%   - Stage 3: 7 review types (was 3)
+%%   - Stage 4: required-docs check against corpus/document_requirements.yaml
+%%   - Stage 6: RNI (Reportable New Information) replaces "Adverse Events"
+%% Source-of-truth: SME_REVIEW.md §10, SME_ROADMAP.md, design.md.
+
+flowchart TD
+    %% Stage 1
+    subgraph S1["1 — INTAKE"]
+        SC[Study Created<br/>Draft]
+        DA["Documents Attached (1..N)<br/>Complete App · Protocol · Consent · HIPAA Auth<br/>IB/Drug Label · IFU · 510k/PMA · IND/IDE Letter<br/>Pharmacy Manual · Lab Manual · Survey · Recruitment"]
+        SR[Submit for Review]
+        PS[Administrative Pre-Screen<br/>Completeness and formatting]
+        CP{Complete?}
+        RTI[Return to Investigator]
+        SC --> DA --> SR --> PS --> CP
+        CP -- No --> RTI
+    end
+
+    %% Stage 2
+    subgraph S2["2 — JURISDICTIONAL DETERMINATIONS"]
+        GA{"Gate A:<br/>Is it Research?"}
+        GB{"Gate B:<br/>Human Subjects?"}
+        GC{"Gate C:<br/>Institution Engaged?"}
+        NR[Not Research<br/>letter issued]
+        NHSR[NHSR Determination<br/>letter issued]
+        NE[Not Engaged<br/>letter issued]
+        GA -- Yes --> GB
+        GA -- No --> NR
+        GB -- Yes --> GC
+        GB -- No --> NHSR
+        GC -- No --> NE
+    end
+
+    %% Stage 3
+    subgraph S3["3 — TRIAGE and CLASSIFICATION"]
+        RL["Determine Review Type<br/>(7 types)"]
+        T1[Exempt]
+        T2[Expedited — Other]
+        T3[Expedited — Drug]
+        T4[Expedited — Device]
+        T5[Convened — Other]
+        T6[Convened — Drug]
+        T7[Convened — Device]
+        RL --> T1
+        RL --> T2
+        RL --> T3
+        RL --> T4
+        RL --> T5
+        RL --> T6
+        RL --> T7
+    end
+
+    %% Stage 4
+    subgraph S4["4 — REVIEW"]
+        ER["Exempt Review<br/>staff determination<br/>required-docs check vs YAML matrix"]
+        XR["Expedited Review<br/>Chair / designated member<br/>required-docs check vs YAML matrix"]
+        CVR["Convened Review<br/>convened meeting<br/>required-docs check vs YAML matrix"]
+        T1 --> ER
+        T2 --> XR
+        T3 --> XR
+        T4 --> XR
+        T5 --> CVR
+        T6 --> CVR
+        T7 --> CVR
+    end
+
+    %% Stage 5
+    subgraph S5["5 — DETERMINATION"]
+        DEC{Decision?}
+        APR[Approval Issued]
+        CON[Contingent Approval]
+        DEF[Returned to PI<br/>Deferred / Disapproved]
+        REV[PI Submits Revisions<br/>Response to stipulations]
+        ADQ{Adequate?}
+        ER --> DEC
+        XR --> DEC
+        CVR --> DEC
+        DEC -- Approved --> APR
+        DEC -- Contingent --> CON
+        DEC -- "Deferred / Disapproved" --> DEF
+        CON --> REV
+        REV --> ADQ
+        ADQ -- No --> REV
+        ADQ -- Yes --> APR
+    end
+
+    %% Stage 6
+    subgraph S6["6 — POST-APPROVAL OVERSIGHT"]
+        SA[Study Approved<br/>letter sent to PI]
+        PA["Continuing Review · Amendments · Reportable New Information (RNI)"]
+    end
+
+    %% Cross-stage edges
+    CP -- Yes --> GA
+    GC -- Yes --> RL
+    APR --> SA
+    SA --> PA
+
+    classDef neg fill:#C73B3B,color:#fff,stroke:#902020;
+    classDef pos fill:#3AAB5C,color:#fff,stroke:#1E6E3A;
+    classDef contingent fill:#E0A53D,color:#fff,stroke:#9C6F1C;
+    classDef intake fill:#3D6FE0,color:#fff,stroke:#1F4297;
+    class SC intake;
+    class NR,NHSR,NE,DEF,RTI neg;
+    class APR,SA,PA pos;
+    class CON contingent;

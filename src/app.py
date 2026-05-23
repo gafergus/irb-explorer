@@ -1,0 +1,38 @@
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from api.submissions import router as submissions_router
+from config import get_settings
+from web.routes import router as web_router
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WEB_DIR = Path(__file__).parent / "web"
+FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    settings.storage_dir.mkdir(parents=True, exist_ok=True)
+
+    app = FastAPI(title="IRB Explorer", version="0.2.0")
+
+    static_dir = WEB_DIR / "static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+    app.include_router(web_router)
+    app.include_router(submissions_router)
+
+    # When SERVE_FRONTEND is enabled and the production build exists, mount
+    # the React app at root. In development the React app runs on Vite at
+    # :5173 and proxies /api → :8000, so this branch is dormant.
+    if settings.serve_frontend and FRONTEND_DIST.exists():
+        app.mount(
+            "/",
+            StaticFiles(directory=FRONTEND_DIST, html=True),
+            name="frontend",
+        )
+
+    return app
