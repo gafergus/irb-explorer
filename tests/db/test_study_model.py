@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from db.models import Base, DocumentKind, Study, StudyStatus, SubmissionKind
+from db.models import Base, DocumentKind, Study, StudyStatus, Submission, SubmissionKind
 
 
 def test_document_kind_has_thirteen_values() -> None:
@@ -69,3 +69,33 @@ def test_study_status_defaults_to_draft() -> None:
     s.add(study)
     s.commit()
     assert s.query(Study).one().status == "draft"
+
+
+def test_submission_links_to_study() -> None:
+    s = _session()
+    study = Study(title="t", pi_name="p")
+    s.add(study)
+    s.flush()
+    sub = Submission(study_id=study.id, kind="initial")
+    s.add(sub)
+    s.commit()
+
+    loaded_sub = s.query(Submission).one()
+    assert loaded_sub.study_id == study.id
+    assert loaded_sub.kind == "initial"
+    assert loaded_sub.parent_submission_id is None
+    assert loaded_sub.submitted_at is None
+    # back-ref
+    assert loaded_sub.study.id == study.id
+    assert study.submissions[0].id == loaded_sub.id
+
+
+def test_submission_kind_defaults_to_initial() -> None:
+    s = _session()
+    study = Study(title="t", pi_name="p")
+    s.add(study)
+    s.flush()
+    sub = Submission(study_id=study.id)
+    s.add(sub)
+    s.commit()
+    assert s.query(Submission).one().kind == "initial"

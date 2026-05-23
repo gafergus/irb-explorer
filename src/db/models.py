@@ -114,11 +114,25 @@ class Study(Base):
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
 
+    submissions: Mapped[list["Submission"]] = relationship(
+        back_populates="study", cascade="all, delete-orphan"
+    )
+
 
 class Submission(Base):
     __tablename__ = "submissions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    study_id: Mapped[str] = mapped_column(
+        ForeignKey("studies.id"), index=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(
+        String(24), default=SubmissionKind.INITIAL, nullable=False
+    )
+    parent_submission_id: Mapped[str | None] = mapped_column(
+        ForeignKey("submissions.id"), nullable=True, index=True
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     analyst_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
@@ -126,6 +140,7 @@ class Submission(Base):
     triage_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     corpus_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
+    study: Mapped["Study"] = relationship(back_populates="submissions")
     documents: Mapped[list["Document"]] = relationship(
         back_populates="submission", cascade="all, delete-orphan"
     )
