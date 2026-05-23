@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC = REPO_ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+FIXTURES = REPO_ROOT / "tests" / "fixtures"
+PROTOCOLS = FIXTURES / "protocols"
+APPLICATIONS = FIXTURES / "applications"
+
+
+def fixture_or_skip(path: Path) -> Path:
+    """Return the path if it exists, else skip the test.
+
+    Lets us keep tests in CI even when fixture binaries are absent (they're
+    gitignored). `make fixtures` populates them.
+    """
+    if not path.exists():
+        pytest.skip(f"fixture missing: {path.relative_to(REPO_ROOT)} — run `make fixtures`")
+    return path
+
+
+@pytest.fixture
+def bio300_pdf() -> Path:
+    return fixture_or_skip(PROTOCOLS / "NCT04650555_BIO300.pdf")
+
+
+@pytest.fixture(autouse=True)
+def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """Point every test at a fresh SQLite file with all migrations applied.
+
+    Without this, tests pollute the developer's working irb_explorer.db and
+    cross-contaminate each other. The fixture is autouse so we don't have to
+    remember to opt in.
+    """
+    db_path = tmp_path_factory.mktemp("irb-test-db") / "test.db"
+    storage_dir = tmp_path_factory.mktemp("irb-test-storage")
+
+    prev_db_url = os.environ.get("DATABASE_URL")
+    prev_storage = os.environ.get("STORAGE_DIR")
+    os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
+    os.environ["STORAGE_DIR"] = str(storage_dir)
+    os.environ.setdefault("ANTHROPIC_API_KEY", "test-stub-key")
+
+    # Reset cached engine before applying migrations against the new URL.
+    from db.session import reset_engine
+
+    reset_engine()
+    _apply_migrations()
+
+    yield db_path
+
+    reset_engine()
+    if prev_db_url is None:
+        os.environ.pop("DATABASE_URL", None)
+    else:
+        os.environ["DATABASE_URL"] = prev_db_url
+    if prev_storage is None:
+        os.environ.pop("STORAGE_DIR", None)
+    else:
+        os.environ["STORAGE_DIR"] = prev_storage
+
+
+def _apply_migrations() -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])
+    command.upgrade(cfg, "head")

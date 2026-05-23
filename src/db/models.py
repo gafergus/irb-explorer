@@ -1,0 +1,175 @@
+from datetime import datetime
+from enum import StrEnum
+from uuid import uuid4
+
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _uuid() -> str:
+    return str(uuid4())
+
+
+class DocumentKind(StrEnum):
+    PROTOCOL = "protocol"
+    APPLICATION = "application"
+    ATTACHMENT = "attachment"
+
+
+class ParseStatus(StrEnum):
+    PENDING = "pending"
+    PARSING = "parsing"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class DeidStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    NEEDS_HUMAN_REVIEW = "needs_human_review"
+    FAILED = "failed"
+
+
+class SubmissionStatus(StrEnum):
+    UPLOADED = "uploaded"
+    PARSING = "parsing"
+    PARSED = "parsed"
+    DEIDENTIFYING = "deidentifying"
+    DEIDENTIFIED = "deidentified"
+    FAILED = "failed"
+
+
+class LLMCallStatus(StrEnum):
+    OK = "ok"
+    PARSE_ERROR = "parse_error"
+    API_ERROR = "api_error"
+
+
+class StageName(StrEnum):
+    INTAKE = "intake"
+    JURISDICTIONAL = "jurisdictional"
+    TRIAGE = "triage"
+    REVIEW = "review"
+    DETERMINATION = "determination"
+    POST_APPROVAL = "post_approval"
+
+
+class StageApplicability(StrEnum):
+    PENDING = "pending"
+    APPLICABLE = "applicable"
+    NOT_APPLICABLE = "not_applicable"
+    SKIPPED = "skipped"
+
+
+STAGE_ORDER: tuple[StageName, ...] = (
+    StageName.INTAKE,
+    StageName.JURISDICTIONAL,
+    StageName.TRIAGE,
+    StageName.REVIEW,
+    StageName.DETERMINATION,
+    StageName.POST_APPROVAL,
+)
+
+
+class Submission(Base):
+    __tablename__ = "submissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    analyst_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
+    triage_classification: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    triage_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    corpus_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    documents: Mapped[list["Document"]] = relationship(
+        back_populates="submission", cascade="all, delete-orphan"
+    )
+
+
+class Document(Base):
+    __tablename__ = "documents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    filename: Mapped[str] = mapped_column(String(255))
+    original_path: Mapped[str] = mapped_column(Text)
+    parsed_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parse_status: Mapped[str] = mapped_column(String(16), default=ParseStatus.PENDING)
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deidentified_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deid_status: Mapped[str] = mapped_column(String(24), default=DeidStatus.PENDING)
+    deid_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    presidio_span_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    llm_added_span_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    submission: Mapped["Submission"] = relationship(back_populates="documents")
+
+
+class LLMCall(Base):
+    __tablename__ = "llm_calls"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str | None] = mapped_column(
+        ForeignKey("submissions.id"), nullable=True, index=True
+    )
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    prompt_id: Mapped[str] = mapped_column(String(64))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(64))
+    input_hash: Mapped[str] = mapped_column(String(64), index=True)
+    output_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sections_referenced: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default=LLMCallStatus.OK)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    submission_id: Mapped[str | None] = mapped_column(
+        ForeignKey("submissions.id"), nullable=True, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(64), index=True)
+    payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class SubmissionStage(Base):
+    """Per-stage applicability record for a submission.
+
+    Drives the flexibility/conditional-flow model (design.md §5.13). Every
+    submission has exactly one row per stage in `STAGE_ORDER`. Short-circuit
+    decisions auto-flip downstream stages to `not_applicable` and link the
+    triggering audit event for traceability; analyst overrides reverse the
+    auto-decision and create a fresh `audit_events` row.
+    """
+
+    __tablename__ = "submission_stages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), index=True, nullable=False
+    )
+    stage_name: Mapped[str] = mapped_column(String(24), nullable=False)
+    applicability: Mapped[str] = mapped_column(
+        String(24), default=StageApplicability.PENDING, nullable=False
+    )
+    reason_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    short_circuit_source_event_id: Mapped[str | None] = mapped_column(
+        ForeignKey("audit_events.id"), nullable=True
+    )

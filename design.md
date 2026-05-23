@@ -1,0 +1,921 @@
+# IRB Pre-Review System: Design Document
+
+Distribution name: `irb_explorer` (declared in `pyproject.toml`).
+Modules under `src/` import as their directory names.
+
+## 0. Revision History
+
+**v0.2 — System Rebuild (2026-04-30).** Realigned around the canonical
+6-stage IRB workflow (Intake → Jurisdictional Determinations → Triage →
+Review → Determination → Post-Approval). The original linear-pipeline
+architecture in §4 has been replaced with an applicability-tagged stage
+model documented in §4 (revised) and §5.13 (Flexibility & Conditional
+Flow). Post-approval oversight (continuing review, amendments, adverse
+events) moved out of the *Deferred* list — now in advisory scope.
+Frontend re-architected: Jinja templates retire; React + Vite + TS +
+Tailwind + shadcn/ui app under `frontend/`. Regulatory corpus refresh
+moved to an [eCFR MCP](https://github.com/1102tools/federal-contracting-mcps/tree/main/servers/ecfr-mcp)-driven
+maintenance flow — local section-keyed corpus stays canonical at runtime.
+See §14.
+
+**v0.1 — Initial design (2026-04-25).** Phases 1–3 plan and constraints.
+Captured in git history; sections marked *(superseded)* below remain for
+context but are not the current design.
+
+## 1. Problem Statement
+
+IRB analysts spend large amounts of time on submissions that are incomplete, internally inconsistent, or fail simple regulatory checks. The first pass of review is mechanical: confirm the application is fully populated, confirm it agrees with the protocol, classify the review pathway, and walk the regulatory criteria. This system automates that first pass and presents a structured workspace where the analyst confirms, modifies, or rejects each finding.
+
+The system is advisory, not determinative. Every finding traces back to specific document text and specific regulatory text. The analyst owns the final determination.
+
+## 2. Users
+
+Primary user: IRB analyst. Operates the system end to end. Reviews findings, accepts or modifies them, exports the report, sends queries to the PI.
+
+Secondary user: Principal Investigator. Uses the system for self-check before submission. Same backend, narrower UI. Out of MVP.
+
+## 3. Scope
+
+### 3.1 In MVP
+
+- Human-subjects research only (45 CFR 46).
+- Single institution, single IRB.
+- Two input documents per submission: protocol and IRB application; plus
+  amendment / continuing-review / adverse-event submissions linked to a
+  parent study.
+- All six stages from IMG_6081.png in scope **as advisory tooling**:
+  intake, jurisdictional determinations, triage, pathway-specific review,
+  determination outcome (with PI revision loop for Contingent), and
+  post-approval oversight.
+- Output: structured findings report + draft determination letters
+  (analyst-confirmed before issuance) + post-approval timeline.
+- Regulatory corpus: 45 CFR 46 + selected OHRP guidance documents pinned
+  to a specific version. Refresh via eCFR MCP (§14).
+- PHI de-identification at ingest.
+
+### 3.2 Deferred
+
+- IND/IDE submissions (21 CFR 50/56/312/812). SMEs are engaged but the
+  regulatory surface doubles. Phase the work.
+- Subparts B, C, D **deep checklists** beyond applicability detection
+  (the applicability flags themselves ship in MVP).
+- Multi-IRB reliance, COI, CITI verification.
+- PI self-check UI.
+- Multi-institution / multi-IRB tenancy.
+- Real-time collaboration features.
+- Runtime LLM access to MCP tools (the corpus refresh is the only MCP
+  path; see §14).
+
+### 3.3 Hard Constraints
+
+- No hallucinated regulatory citations. Every cited section ID must exist
+  in the pinned local corpus and resolve to real text. The eCFR MCP is a
+  refresh tool, not a runtime citation source.
+- No finding without paired evidence: source document excerpt and
+  regulatory section.
+- No automated determination. Every finding, classification, and letter is
+  advisory pending analyst confirmation. **Letters are drafted, never
+  auto-issued.**
+- All LLM calls logged with input, output, model, prompt version, and the
+  regulation sections fed in.
+- Vocabulary discipline: use IRB terminology (exempt, expedited, convened,
+  minimal risk, greater than minimal risk). Do not use informal categories
+  like "no risk" or "high risk" anywhere in the UI or output.
+- Stage applicability is recorded (`applicable` / `not_applicable` /
+  `skipped` / `pending`) so the audit trail distinguishes "we evaluated
+  this and it doesn't apply" from "we didn't get to it" (§5.13).
+
+### 3.4 What "IRB Application" Means
+
+There are two distinct IRB submission models in US institutions, and the system must be designed against the right one.
+
+**Huron/Click model** (Northwestern, Vanderbilt, UC Davis, MSU, FSU, dozens more): The submission is an eIRB smart form plus attached documents. The smart form contains structured metadata (PI, department, funding, locations, populations as form fields). The substantive narrative is in attached documents — the protocol (sponsor-authored or institution-authored using HRP-503), consent forms, recruitment materials, etc. Note: HRP-503 is a *protocol* template, not the application. The application is the smart form.
+
+**Smart-form-only model** (SJSU IRB Mentor, some Cayuse and IRBNet deployments): Everything is in the online smart form. Protocol content lives inside the form rather than as an attached narrative document. PDFs only exist as exported previews of smart-form responses.
+
+For MVP, the system parses two inputs per submission:
+
+1. The protocol (PDF or DOCX, sponsor-authored or institution-authored)
+2. The IRB application, in whatever form the institutional partner provides — a smart-form PDF export, a Word/PDF application form, or an eIRB record export
+
+The application schema is institution-specific. The system must be designed against the institutional partner's actual application, not against HRP-503. HRP-503 is useful only as a *protocol* fixture.
+
+## 4. Architecture Overview
+
+Six-stage workflow per IMG_6081.png. Not an agentic system. Each stage is
+deterministic in flow; LLM calls fill defined slots within stages. Stages
+are **applicability-tagged** — not every submission visits every stage
+(see §5.13).
+
+```
+Stage 1 — Intake
+  Submission Received → Administrative Pre-Screen
+  (parse + de-identify + completeness/format check)
+                │
+                ▼
+Stage 2 — Jurisdictional Determinations
+  Gate A: Is it research?         (§ 46.102(l))
+  Gate B: Human subjects?         (§ 46.102(e))
+  Gate C: Institution engaged?    (OHRP guidance)
+  Any "No" → draft determination letter, short-circuit downstream stages
+                │
+                ▼
+Stage 3 — Triage & Classification
+  Determine review level (Exempt | Expedited | Full Board)
+  Subpart B/C/D applicability flags
+  HITL gate: analyst confirms classification
+                │
+                ▼
+Stage 4 — Review
+  Pathway-specific:
+    Exempt        → staff determination
+    Expedited     → chair / designated member
+    Full Board    → convened meeting + § 46.111(a)(1)–(7), (b) walk
+  Findings workspace: accept | modify | reject | needs PI clarification
+                │
+                ▼
+Stage 5 — Determination
+  Outcome: Approved | Contingent | Deferred | Disapproved
+  Contingent → PI revision-stipulation loop (analyst marks adequate/inadequate)
+  Draft determination letter (analyst confirms before issuance)
+                │
+                ▼
+Stage 6 — Post-Approval Oversight
+  Continuing Review · Amendments · Adverse Events
+  (each links to parent submission via parent_submission_id)
+```
+
+**HITL gates** appear at multiple stages: extraction confirmation in Stage 1
+(when field-extraction lands), gate decisions in Stage 2, classification
+in Stage 3, finding dispositions in Stage 4, outcome decision in Stage 5,
+event dispositions in Stage 6. The analyst owns every transition; the
+system drafts, never issues.
+
+**Stage applicability** is first-class. A "Not Research" decision at
+Stage 2 short-circuits Stages 2B, 2C, 3, 4 to `not_applicable` and routes
+Stage 5 directly to outcome `not_research`. Audit log records the
+short-circuit; analyst can override. See §5.13 for full rules.
+
+## 5. Component Breakdown
+
+### 5.1 Document Ingest
+
+Accepts PDF and DOCX. Stores original encrypted at rest. Original is never sent to an LLM.
+
+### 5.2 Parsing Layer
+
+Primary: Docling. Produces structured representation with sections, tables, headers.
+
+Fallback: Claude vision for regions where Docling reports low confidence. Self-hosted Qwen-VL is deferred unless cost or PHI policy forces it.
+
+Routing logic operates per region, not per document. A single failed table does not require running vision over the whole protocol.
+
+Critical test case: Schedule of Assessments tables. These span pages, contain merged cells, and use footnoted symbols. Build the test harness around these before trusting anything else.
+
+### 5.3 PHI De-identification
+
+Two stages. Original document is preserved; a parallel de-identified working copy becomes the canonical artifact for all LLM operations.
+
+Stage 1: Presidio + custom rules. Removes the 18 HIPAA identifiers. Fast, deterministic, runs locally.
+
+Stage 2: LLM verification pass on the Presidio output. Tightly scoped prompt: "Identify any remaining personal identifiers in this text." Uses a model under BAA if PHI residue is possible at this stage; otherwise can use any provider.
+
+Most protocols contain little to no PHI. The risk is in attached materials: investigator brochures, sample CRFs with realistic data, prior study reports. Tag attachment types at upload so the heavy de-id pass runs only where needed.
+
+### 5.4 Regulatory Corpus
+
+Section-keyed markdown, not vector RAG. Each regulation and guidance document is parsed once into files keyed by section ID:
+
+```
+corpus/
+  cfr_45_46/
+    46_101.md
+    46_102.md
+    ...
+    46_111.md
+    ...
+  ohrp_guidance/
+    expedited_review_categories_2024.md
+    ...
+```
+
+Every file has frontmatter with the section ID, citation format, version pinned, and source URL.
+
+A separate file `check_to_section.yaml` maps each enumerated review check to the regulatory sections it depends on. This mapping is built by hand with the IRB SME. It is the actual product knowledge.
+
+```yaml
+risks_minimized:
+  citations:
+    - 45_CFR_46.111(a)(1)
+    - 45_CFR_46.111(a)(2)
+  description: |
+    Risks to subjects are minimized by using procedures consistent
+    with sound research design and by using procedures already being
+    performed for diagnostic or treatment purposes.
+```
+
+At inference, the runner reads the mapped sections and feeds them to the LLM for that specific check. No top-k vector lookup. No hidden retrieval logic.
+
+### 5.5 Field Extraction
+
+Two parallel extractors: one for the protocol, one for the IRB application. Each produces a structured representation matching a defined schema. The two schemas are *different* and modeled on different sources.
+
+**Protocol schema** (initial set, expand with SME):
+- Title, version, date
+- Investigator and site list
+- Study design, phase, type
+- Population (inclusion, exclusion, sample size)
+- Procedures (intervention, comparator, schedule)
+- Risks (physical, psychological, social, economic, legal)
+- Benefits
+- Consent process
+- Data handling (storage, retention, sharing)
+- Vulnerable population indicators
+
+The protocol schema is informed by both sponsor-authored protocols (ClinicalTrials.gov fixtures) and institution-authored protocols (HRP-503 fixtures). These have different structures but cover the same content.
+
+**IRB application schema**: defined by the actual application form used by the institutional partner. The schema is institution-specific. SJSU's smart-form export is a useful *reference structure* but not a substitute for the partner's real form. **Required dependency: obtain the institutional partner's actual application form before this component can be built.**
+
+If the partner uses an eIRB system (Click, IRBNet, Cayuse, IRB Mentor, RAMP), the system needs an export format it can parse — typically a PDF preview or printable view of the smart form. This needs to be confirmed during phase 0.
+
+### 5.6 Completeness Check
+
+For each required application field, determine:
+- Filled: yes / no / partial.
+- If not filled: does the protocol contain content that would populate it?
+
+Output finding format:
+```
+field: data_storage_plan
+status: empty
+protocol_evidence: "Section 9.2 describes REDCap storage with AES-256."
+suggested_action: "Send PI completeness query, or pre-fill from protocol."
+```
+
+### 5.7 Consistency Check
+
+For each field present in both documents, determine if they agree. Disagreement types:
+- Direct contradiction (sample size 50 in protocol, 100 in application)
+- Scope mismatch (protocol describes broader procedures than application)
+- Missing in one document
+- Different terminology that may or may not mean the same thing (LLM judgment with citation required)
+
+This is the highest-value automation in the MVP. Build it well.
+
+### 5.8 Triage Classification
+
+Three pathways: exempt (46.104), expedited (46.110), convened review.
+
+Output: classification + pathway-specific category number + cited rationale.
+
+Subpart applicability detection runs in parallel: pregnant women / fetuses / neonates (B), prisoners (C), children (D). Triggers a flag on the finding. Subpart-specific checklists deferred to v2; the flag is the MVP deliverable.
+
+Analyst gate is mandatory here. The classification determines which downstream checklist runs.
+
+### 5.9 Checklist Runner
+
+Pathway-specific. For convened review, walks 45 CFR 46.111(a)(1) through (a)(7) plus 46.111(b). For expedited, confirms category eligibility and minimal risk. For exempt, confirms category eligibility and any required limited IRB review elements.
+
+Each check is a discrete LLM call with:
+- The check definition
+- The mapped regulatory sections (full text)
+- The relevant extracted fields from protocol and application
+- A required output schema: finding, severity, evidence (document excerpt), citation (regulation section)
+
+Hard validation: any cited section ID must exist in the corpus. Any finding without paired evidence and citation is rejected and re-run with a stricter prompt. After two failures, marks "needs human review" and surfaces to the analyst.
+
+### 5.10 Findings Workspace
+
+State machine per finding:
+- `pending` (system generated, not yet reviewed)
+- `accepted` (analyst confirmed as-is)
+- `modified` (analyst edited the finding text or severity)
+- `rejected` (analyst dismissed the finding)
+- `needs_pi_clarification` (analyst flagged for PI query)
+
+Analyst works through items in any order. UI shows source document highlights and regulatory text alongside each finding.
+
+### 5.11 Report Generation
+
+Templated output. Includes:
+- Submission identifiers
+- Triage classification (analyst-confirmed)
+- Findings grouped by category and severity
+- Each finding with status, evidence, citation
+- List of completeness queries to send to PI
+- Audit summary (model versions, prompt versions, corpus version, timestamps)
+
+Format: DOCX primary, PDF secondary.
+
+### 5.12 Audit Log
+
+Every LLM call records: timestamp, user, submission ID, prompt version, model, input (de-identified), output, regulation sections referenced, latency, token counts.
+
+Without this log, no IRB office will adopt the system. Build it from day one. Do not retrofit.
+
+### 5.13 Flexibility & Conditional Flow
+
+Stages are not a rigid pipeline. Each submission carries a per-stage record
+in `submission_stages` with one of four applicability states:
+
+- `pending` — stage has not been entered yet.
+- `applicable` — in scope; running, complete, or awaiting analyst.
+- `not_applicable` — short-circuited by an upstream decision (system
+  auto-marks; analyst can override).
+- `skipped` — analyst explicitly opted out (PI withdrew, study closed,
+  etc.).
+
+**Short-circuit rules** (deterministic, encoded in `src/pipeline.py`):
+
+- Stage 2 Gate A "No" → Stages 2B, 2C, 3, 4, 6 → `not_applicable`; Stage 5
+  outcome `not_research`.
+- Stage 2 Gate B "No" → Stages 2C, 3, 4, 6 → `not_applicable`; Stage 5
+  outcome `nhsr`.
+- Stage 2 Gate C "No" → Stages 3, 4, 6 → `not_applicable`; Stage 5 outcome
+  `not_engaged`.
+- Stage 3 → Exempt → Stage 4 routes to `exempt.py` only; expedited /
+  full-board variants `not_applicable`.
+- Stage 3 → Expedited → Stage 4 routes to `expedited.py`; full-board
+  `not_applicable` unless analyst escalates.
+- Stage 5 → Disapproved → Stage 6 `not_applicable`.
+- Stage 5 → Approved or Contingent (after revisions adequate) → Stage 6
+  `applicable`, stays open for the lifetime of the study.
+
+**Analyst overrides** any short-circuit. Override creates an
+`audit_events` row with `event_type = stage.applicability_override` and
+prior + new state in the payload.
+
+### 5.14 Jurisdictional Gate Runner (Stage 2)
+
+Three LLM-backed checks chained sequentially. Each gate has a versioned
+prompt under `src/llm/prompts/jurisdictional_*.py` and produces a finding
+with paired evidence + citation. Gates that return "No" trigger drafting
+of a determination letter from `src/letters/templates/`:
+
+| Gate | Citation anchor | Letter drafted on "No" |
+|------|-----------------|------------------------|
+| A: Is it research? | 45 CFR 46.102(l) | `not_research.md` |
+| B: Human subjects? | 45 CFR 46.102(e) | `nhsr.md` |
+| C: Institution engaged? | OHRP "Engagement of Institutions" guidance | `not_engaged.md` |
+
+Letters are drafts only. The analyst confirms before any letter is
+exported or sent.
+
+### 5.15 Determination Workflow (Stage 5)
+
+State machine over outcome:
+
+```
+              Approved ─────────────► Approval Letter
+             /
+Decision ── ─ Contingent ──► Stipulations ──► PI Revisions ──► Adequate? ─ Yes ─► Approved
+             \                                                  └ No ─────► back to PI
+              Deferred ──┐
+              Disapproved ┴──────────► Returned-to-PI Letter
+              Not Research / NHSR / Not Engaged (from Stage 2 short-circuit)
+```
+
+`src/determination/workflow.py` encodes the transitions. Stipulations are
+tracked individually; each stipulation maps to a regulatory citation. The
+`src/letters/generator.py` module assembles the letter from a Markdown
+template plus deterministic citations from `corpus.loader` plus
+LLM-generated prose smoothing (small slot; never citations).
+
+### 5.16 Post-Approval Oversight (Stage 6)
+
+Three event types, each linked to the parent submission via
+`parent_submission_id`:
+
+- **Continuing Review** — periodic re-approval. Surfaces regulatory drift
+  via the corpus version pinned at original approval
+  (`approved_against_corpus_version`).
+- **Amendment** — change to an approved protocol. Re-runs only the
+  affected check(s) — e.g. consent-form amendment re-runs
+  `informed_consent` + `documentation_of_consent` checks.
+- **Adverse Event** — analyst-driven intake; system classifies severity
+  (minor / serious / unanticipated) and surfaces the corresponding
+  reporting checklist.
+
+Each event is its own submission with the parent linkage. Stage 6 stays
+`applicable` for the lifetime of the approved study.
+
+## 6. Tech Stack
+
+- Language: Python 3.12, type hints throughout.
+- Backend: FastAPI + Pydantic v2.
+- ORM: SQLAlchemy 2.0 + Alembic.
+- Database: SQLite for local development, Postgres for deployed environments.
+- Storage: local filesystem for MVP, S3-compatible for production.
+- Queue: FastAPI BackgroundTasks for MVP. Migrate to Arq or RQ when retry semantics matter.
+- LLM: Anthropic Claude API. Sonnet for most calls. Opus for triage classification and 46.111 checklist (the highest-stakes reasoning).
+- Parsing: Docling primary, Claude vision fallback per region.
+- De-identification: Microsoft Presidio + custom rules + LLM verification pass.
+- Frontend: server-rendered Jinja templates + HTMX. No SPA. No React. Build speed matters more than client interactivity for the MVP.
+- Auth: simple session auth (FastAPI Users or starlette sessions). SSO deferred.
+- Environment: Nix flake for reproducibility.
+- Testing: pytest + pytest-asyncio. Fixture set of 5 to 10 real or realistic protocols held in a private fixtures directory.
+
+## 7. Data Model (initial sketch)
+
+```
+submissions
+  id, created_at, analyst_id, status, triage_classification,
+  triage_confirmed_at, corpus_version
+
+documents
+  id, submission_id, kind (protocol|application|attachment),
+  filename, original_path_encrypted, deidentified_path,
+  parsed_json_path, parse_status
+
+extracted_fields
+  id, submission_id, source_kind, field_name, field_value,
+  source_excerpt, source_page, confidence
+
+findings
+  id, submission_id, check_id, severity, status,
+  finding_text, evidence_excerpt, evidence_doc_id,
+  citation_section_id, llm_call_id, analyst_notes,
+  modified_text
+
+llm_calls
+  id, submission_id, timestamp, prompt_version, model,
+  input_hash, output_hash, sections_referenced,
+  latency_ms, input_tokens, output_tokens, status
+
+audit_events
+  id, timestamp, user_id, submission_id, event_type, payload
+
+submission_stages
+  id, submission_id, stage_name (intake|jurisdictional|triage|review|
+  determination|post_approval), applicability (pending|applicable|
+  not_applicable|skipped), reason_text, entered_at, completed_at,
+  short_circuit_source_event_id (FK to audit_events for traceability)
+
+jurisdictional_checks
+  id, submission_id, gate (A|B|C), result (yes|no|needs_review),
+  evidence_excerpt, citation_section_id, llm_call_id, analyst_decision,
+  analyst_decided_at, finding_text
+
+determinations
+  id, submission_id, pathway (exempt|expedited|full_board),
+  pathway_category, outcome (approved|contingent|deferred|disapproved|
+  not_research|nhsr|not_engaged|null),
+  decided_at, decided_by_user_id, rationale_text, letter_id
+
+stipulations
+  id, determination_id, ordinal, text, citation_section_id, status
+  (pending|addressed|withdrawn), addressed_in_revision_id
+
+revisions
+  id, submission_id, parent_revision_id, submitted_at, pi_response_text,
+  document_ids (json), analyst_review_status (pending|adequate|inadequate),
+  analyst_reviewed_at
+
+determination_letters
+  id, determination_id, template_id, generated_text, generated_at,
+  generated_by (system|analyst), confirmed_at, confirmed_by_user_id,
+  exported_path
+
+post_approval_events
+  id, submission_id, kind (continuing_review|amendment|adverse_event),
+  occurred_at, reported_at, severity (na|minor|serious|unanticipated),
+  document_ids (json), analyst_disposition_text, status
+```
+
+Existing `submissions` gains `current_stage` (denormalized — UI
+convenience), `parent_submission_id` (amendments / CRs / AEs link to
+parent), `latest_determination_id`, `approved_against_corpus_version`.
+
+Hashes for input and output rather than full text in `llm_calls` if storage becomes a concern; keep the full text addressable in object storage with the hash as the key.
+
+## 8. Project Layout
+
+```
+irb_prereview/
+  pyproject.toml
+  flake.nix
+  README.md
+  CLAUDE.md                  # short orientation doc for Claude Code
+  design.md                  # this document
+  alembic/
+  src/
+    irb_prereview/
+      __init__.py
+      app.py                 # FastAPI entrypoint
+      config.py
+      db/
+        models.py
+        session.py
+      ingest/
+        upload.py
+        storage.py
+      parsing/
+        docling_parser.py
+        vision_fallback.py
+        schedule_tables.py   # special handling
+      deidentify/
+        presidio_pass.py
+        llm_verification.py
+      corpus/
+        loader.py
+        check_mapping.py
+      extraction/
+        protocol_extractor.py
+        application_extractor.py
+        schemas.py
+      checks/
+        completeness.py
+        consistency.py
+        triage.py
+        runner.py
+        cfr_46_111.py
+      findings/
+        models.py
+        workspace.py
+      report/
+        generator.py
+        templates/
+      audit/
+        log.py
+      llm/
+        client.py
+        prompts/
+      web/
+        routes.py
+        templates/
+        static/
+  tests/
+    fixtures/
+      protocols/                          # gitignored binaries, README + checksums tracked
+        README.md                         # source URLs, NCT numbers, role of each file
+        CHECKSUMS.txt
+        # Sponsor-authored (ClinicalTrials.gov):
+        #   NCT04650555_BIO300.pdf        # clean Phase 1, parser baseline
+        #   NCT04965181_iQuitMindfully.pdf # behavioral RCT, COVID amendments
+        #   NCT02561156_TAK653.pdf        # heavily amended drug trial, parser stress test
+        # Institution-authored:
+        #   HRP-503_general_UCDavis.docx
+        #   HRP-503_records_UCDavis.docx
+      applications/                       # gitignored binaries, README + checksums tracked
+        README.md
+        CHECKSUMS.txt
+        # Reference structures:
+        #   SJSU_sample_populated.pdf     # gold-standard populated smart-form export
+        #   SJSU_blank.pdf                # empty smart-form export
+        # Required for phase 4:
+        #   institutional_partner_form.{pdf,docx}
+      paired_submissions/                 # built with SME, ground-truth findings
+        submission_001/
+          protocol.pdf
+          application.pdf
+          ground_truth.yaml               # known findings for assertion
+      expected_outputs/
+    parsing/
+    deidentify/
+    checks/
+    integration/
+  corpus/
+    cfr_45_46/
+    ohrp_guidance/
+    check_to_section.yaml
+    VERSION
+```
+
+## 9. Test Fixtures
+
+Fixtures are the substrate the system is judged against. They are committed by reference (URL + checksum), not by binary, so the team can reproduce them and the repository stays clean.
+
+### 9.1 Protocol Fixtures (Phase 1 Onwards)
+
+Three protocols pulled from ClinicalTrials.gov span the difficulty range:
+
+1. **NCT04650555 — BIO 300 Oral Powder Phase 1.** Clean Phase 1 dose escalation in healthy volunteers. Uses the NIH/FDA Phase 1 template format. Numbered Schedule of Activities, clear synopsis, modest amendment surface. The "parser must handle this perfectly" baseline. URL: `https://cdn.clinicaltrials.gov/large-docs/55/NCT04650555/Prot_SAP_000.pdf`
+
+2. **NCT04965181 — iQuit Mindfully behavioral RCT.** Multi-arm RCT (~485 participants), behavioral research vocabulary, COVID-era modifications buried in amendment history, biospecimen sub-component (saliva cotinine), virtual-vs-in-person procedural changes. Stress-tests consistency checks because behavioral language drifts between sections. URL: `https://cdn.clinicaltrials.gov/large-docs/81/NCT04965181/Prot_SAP_000.pdf`
+
+3. **NCT02561156 — TAK-653 Phase 1 with Amendment 06.** Long protocol, full amendment history table, redacted CCI sections (parser must handle redaction artifacts), complex Schedule of Assessments spanning multiple study parts (SRD/MRD), embedded toxicology tables. The "if the parser handles this it handles most things" stress test. URL: `https://cdn.clinicaltrials.gov/large-docs/56/NCT02561156/Prot_000.pdf`
+
+Two HRP-503 templates from UC Davis cover institution-authored protocol structure (different from sponsor-authored):
+
+4. **HRP-503 General.** `https://irb.ucdavis.edu/wp-content/uploads/HRP-503-TEMPLATE-PROTOCOL-General.docx`
+5. **HRP-503 Records/Data/Specimen.** Secondary data variant. `https://irb.ucdavis.edu/wp-content/uploads/HRP-503-TEMPLATE-PROTOCOL-Record-Data-Specimen-Review.docx`
+
+### 9.2 Application Fixtures
+
+Two reference structures from SJSU (uses IRB Mentor smart form, publishes PDF previews):
+
+1. **SJSU populated sample.** Fictional but fully populated IRB application demonstrating expected level of detail. Use as the "all required fields filled" baseline for the completeness check. URL: `https://www.sjsu.edu/research/docs/irb-mentor-sample-application.pdf`
+2. **SJSU blank application.** Same form unpopulated. Use as the "all required fields empty" test. URL: `https://www.sjsu.edu/research/docs/irb-mentor-blank-application.pdf`
+
+These are *reference structures*, not the actual schema. The institutional partner's form is the real schema. The SJSU files are sufficient for prototyping the extraction pipeline and writing the first completeness/consistency tests, but phase 4 cannot complete until the partner's form is in hand.
+
+### 9.3 Paired Submissions (Built with SME, Phase 5 Onwards)
+
+Real value emerges when protocol and application are paired with known findings. The SME constructs these by:
+
+1. Taking a populated baseline (SJSU sample, or institutional submission once available)
+2. Pairing it with a real protocol (one of the ClinicalTrials.gov fixtures)
+3. Deliberately introducing failure modes: empty out 4-6 required application fields (completeness test), or alter sample size / age range / consent process to contradict the protocol (consistency test)
+4. Recording ground truth findings in `ground_truth.yaml` for automated assertion
+
+Target for phase 5: 5-10 paired submissions covering completeness failures, consistency failures, exempt vs expedited vs convened triage, and at least one with a Subpart B/C/D applicability trigger.
+
+### 9.4 How Fixtures Are Committed
+
+Binary files are gitignored. The repository tracks:
+- A `README.md` per fixture directory listing source URLs, dates, and intended role of each file
+- A `CHECKSUMS.txt` (SHA-256) so the team can verify reproducibility
+- Ground-truth YAML files for paired submissions
+
+A `make fixtures` target downloads everything fresh and verifies checksums.
+
+## 10. Open Questions and Dependencies
+
+These block design completion:
+
+1. **Institutional partner's IRB application form.** Schema of the partner's form determines the completeness and consistency check structure. SJSU sample is a reference structure only. Without the partner's actual form, extraction schema for the application is provisional.
+2. **eIRB system export format.** If the partner uses Click, IRBNet, Cayuse, IRB Mentor, or RAMP, confirm what export format the system can produce (PDF preview, printable view, structured export). This determines what the parser ingests for the application input.
+3. **Synchronous or asynchronous workflow.** Does the analyst process a submission in one sitting or come back later? Determines whether long-running job infrastructure is needed on day one.
+4. **PHI policy confirmation.** Is the de-identification approach acceptable to the institution's privacy office, or do they require a BAA path regardless?
+5. **Hosting environment.** Cloud, on-prem, hybrid. Affects auth, storage, and LLM provider choice.
+6. **OHRP guidance documents in scope.** SME selection of which guidance documents become part of the pinned corpus.
+
+Items 1 and 2 block phase 4. Items 3, 4, 5 block phase 10. Item 6 blocks phase 2.
+
+## 11. Phased Development Plan
+
+### Status (2026-04-30)
+
+Original Phases 1–3 are **complete and shipped** (parse + de-identify +
+regulatory corpus + check-mapping validator + LLM gateway + audit log).
+Phases 4–10 from v0.1 of this document are **superseded** by the rebuild
+phases R1–R8 below, which restructure the system around the 6-stage
+workflow.
+
+The original phase descriptions remain in v0.1 (git history) for
+context. The text below is the active plan.
+
+### Rebuild Phase R1 — Doc + scaffold realignment + MCP wiring (~3 days)
+
+- Rewrite this design.md (you are reading the result).
+- Update SME_REVIEW.md, SME_ROADMAP.md, CLAUDE.md, README.md.
+- Scaffold `frontend/` with Vite + React + TS + Tailwind + shadcn/ui.
+- Create empty modules: `src/api/`, `src/jurisdictional/`, `src/triage/`,
+  `src/review/`, `src/determination/`, `src/postapproval/`,
+  `src/letters/`, `src/mcp/`. Move `src/web/pipeline.py` →
+  `src/pipeline.py`.
+- Decommission Jinja templates and HTML routes.
+- Wire eCFR MCP (refresh-only) — see §14.
+- Replace `scripts/fetch_corpus.py` with `scripts/refresh_corpus.py`.
+- Alembic 0005 migration: `submission_stages` table; backfill existing
+  submissions.
+
+### Rebuild Phase R2 — JSON API for existing capabilities (~3 days)
+
+- `src/api/submissions.py`: POST/GET endpoints for upload + status.
+- Frontend `DashboardPage` + `IntakePanel` re-create current capability.
+- Existing 26 pytest tests stay green; add `tests/api/` for shape tests.
+
+### Rebuild Phase R3 — Stage 2: Jurisdictional Determinations (~4 days)
+
+- New entries in `corpus/check_to_section.yaml`: `is_research`,
+  `human_subjects`, `institution_engaged`.
+- `src/jurisdictional/gates.py` + versioned prompts.
+- Letter templates (`not_research.md`, `nhsr.md`, `not_engaged.md`).
+- Alembic 0006: `jurisdictional_checks`.
+- Short-circuit logic in `src/pipeline.py`.
+- Frontend `JurisdictionalPanel` + `StageStepper` skipped-state rendering.
+- SME checkpoint.
+
+### Rebuild Phase R4 — Stage 3: Triage & Classification (~3 days)
+
+- `src/triage/classifier.py` — exempt / expedited / full_board + Subpart
+  flags. Uses `corpus.loader` for cited rationale.
+- Frontend `TriagePanel`.
+- SME checkpoint.
+
+### Rebuild Phase R5 — Stage 4: Review (~6 days)
+
+- `src/review/runner.py`, `exempt.py`, `expedited.py`, `full_board.py`
+  (walks § 46.111(a)(1)–(7) + (b)).
+- Hard validation: paired evidence + citation; strict-prompt retry on
+  failure, `needs_human_review` after two failures.
+- Frontend `ReviewPanel` with `SourceDocumentViewer` (PDF.js) + `FindingCard`.
+- SME checkpoint.
+
+### Rebuild Phase R6 — Stage 5: Determination + Revisions (~4 days)
+
+- `src/determination/workflow.py` — Approved / Contingent / Deferred /
+  Disapproved state machine.
+- `src/determination/revisions.py` — stipulation tracking, PI revision
+  intake.
+- `src/letters/generator.py` — templated letter generation.
+- Alembic 0007 (`determinations`, `stipulations`) and 0008 (`revisions`,
+  `determination_letters`).
+- Frontend `DeterminationPanel` with `StipulationEditor` + `LetterPreview`.
+- SME checkpoint.
+
+### Rebuild Phase R7 — Stage 6: Post-Approval Oversight (~4 days)
+
+- `src/postapproval/continuing_review.py`, `amendments.py`,
+  `adverse_events.py`.
+- `submissions.parent_submission_id` + `approved_against_corpus_version`.
+- Alembic 0009 (`post_approval_events`) and 0010 (extension columns).
+- Frontend `PostApprovalPanel` timeline.
+- SME checkpoint.
+
+### Rebuild Phase R8 — Hardening + Auth + Deploy (~4 days)
+
+- SQLite → Postgres, local fs → S3, BackgroundTasks → Arq.
+- Session auth (FastAPI Users) replaces dev `X-Analyst-User` header.
+- Audit log surface in the UI.
+- Deployment to chosen environment.
+
+**Total:** ~30 engineering days. Calendar: 6–9 weeks given SME review at
+each stage checkpoint.
+
+---
+
+### Phase 1: Walking Skeleton (Day 1 to Day 2) *(superseded — v0.1 archive)*
+
+Goal: end-to-end shape exists, real PDF parsing works, you can demo something.
+
+Deliverables:
+- Repo initialized with Nix flake, pyproject.toml, src layout.
+- FastAPI app with one POST `/submissions` upload endpoint and a GET `/submissions/{id}` status page.
+- SQLite database with `submissions` and `documents` tables.
+- Docling integration that parses an uploaded PDF on background task and writes structured JSON to disk.
+- Jinja page rendering parsed sections from a submission.
+- Three protocol fixtures pulled from ClinicalTrials.gov per section 9.1 (NCT04650555, NCT04965181, NCT02561156). Binary files gitignored. `tests/fixtures/protocols/README.md` and `CHECKSUMS.txt` committed. `make fixtures` target downloads and verifies.
+- pytest harness with one passing test that parses NCT04650555 (the cleanest fixture) and asserts section count > 0 and Schedule of Activities table is present.
+
+Out of phase 1: PHI handling, LLM calls, regulatory corpus, checks, findings, auth, application parsing.
+
+Acceptance: `make fixtures && make test` passes. Upload NCT04650555_BIO300.pdf via the web UI and see the parsed sections render in the browser.
+
+### Phase 2: Regulatory Corpus and Mapping (Day 3 to Day 5) *(superseded)*
+
+Deliverables:
+- 45 CFR 46 parsed into section-keyed markdown with frontmatter.
+- Loader function that returns the text of a section by ID.
+- Skeleton `check_to_section.yaml` covering 46.111(a)(1) through (a)(7), populated with the SME.
+- Validator that confirms every cited section ID in the mapping resolves to a real corpus file.
+- Tests for the loader and validator.
+
+### Phase 3: PHI De-identification (Day 6 to Day 8) *(superseded)*
+
+Deliverables:
+- Presidio integration with custom recognizers for clinical context.
+- LLM verification pass against a model with appropriate data handling.
+- De-identified working copy stored alongside encrypted original.
+- Tests using a synthetic PHI-loaded fixture.
+- Audit log entries for every de-id operation.
+
+### Phase 4: Field Extraction (Day 9 to Day 12) *(superseded)*
+
+Requires: institutional partner's actual application form (open question 1).
+
+Deliverables:
+- Pydantic schema for protocol fields and application fields.
+- Protocol extractor with prompt versioning.
+- Application extractor with prompt versioning.
+- Source excerpt and page tracking on every extracted field.
+- Extraction confirmation UI (HITL gate 1).
+- Tests against fixture protocols and applications with expected extraction outputs.
+
+### Phase 5: Completeness and Consistency Checks (Day 13 to Day 16) *(superseded)*
+
+Deliverables:
+- Completeness check that compares extracted application fields against required-field schema.
+- Consistency check that compares paired protocol and application fields.
+- Findings written to database with evidence and (where applicable) citation.
+- Workspace UI showing findings with status controls.
+- 5-10 paired submissions in `tests/fixtures/paired_submissions/` built with SME, each with `ground_truth.yaml`. Tests assert generated findings against ground truth.
+
+### Phase 6: Triage Classification (Day 17 to Day 19) *(superseded)*
+
+Deliverables:
+- Triage classifier covering exempt, expedited, convened.
+- Subpart B/C/D applicability detection.
+- Triage confirmation UI (HITL gate 2).
+- Pathway routing into the appropriate downstream checklist.
+- Tests with fixture submissions that should resolve to each pathway.
+
+### Phase 7: 46.111 Checklist Runner (Day 20 to Day 25) *(superseded)*
+
+Deliverables:
+- Runner that walks 46.111(a)(1) through (a)(7) plus (b).
+- Each check produces finding + severity + evidence + citation.
+- Hard validation of citations against the corpus.
+- Re-run on validation failure with stricter prompt; mark `needs_human_review` after two failures.
+- Tests with fixture submissions and expected finding categories.
+
+### Phase 8: Findings Workspace (Day 26 to Day 28) *(superseded)*
+
+Deliverables:
+- Full workspace UI with source highlighting on hover.
+- State machine transitions wired up.
+- Analyst notes field per finding.
+- PI query queue (list of items flagged for clarification).
+
+### Phase 9: Report Generation (Day 29 to Day 31) *(superseded)*
+
+Deliverables:
+- DOCX template with all sections.
+- PDF export.
+- Report generation endpoint and download flow.
+- Audit summary appended to every report.
+
+### Phase 10: Hardening (Day 32 to Day 35) *(superseded)*
+
+Deliverables:
+- Move from SQLite to Postgres.
+- Move from local storage to S3-compatible object storage.
+- Background job queue (Arq).
+- Auth with session management.
+- Audit log surface in the UI.
+- Deployment to the chosen hosting environment.
+
+## 12. CLAUDE.md Orientation (to be created in repo root)
+
+A short companion file telling Claude Code what matters most in this codebase:
+
+- Type hints everywhere.
+- Functions under 100 lines.
+- Pydantic schemas for every LLM input and output.
+- Every LLM call goes through `src/irb_prereview/llm/client.py` so audit logging is consistent.
+- Every regulatory citation goes through the corpus loader; never hardcode regulation text in prompts or code.
+- Tests for every check; fixture binaries live in `tests/fixtures/` and are gitignored, but `README.md` and `CHECKSUMS.txt` per fixture directory are tracked.
+- Prompt versions are strings in `src/irb_prereview/llm/prompts/`; bump the version when changing a prompt.
+- Vocabulary: use exempt, expedited, convened, minimal risk, greater than minimal risk. Never use "no risk" or "high risk."
+- "IRB application" means the institutional partner's actual application form, not HRP-503. HRP-503 is a protocol template.
+
+## 13. What Not to Build
+
+Listed explicitly so it does not creep in:
+
+- Agent autonomy beyond the fixed 6-stage workflow.
+- Vector RAG over the regulatory corpus. Section-keyed lookup only.
+- Multi-tenant infrastructure.
+- SSO at MVP (lands at R8).
+- Prompt experimentation framework.
+- Real-time collaboration features.
+- Chat interface to the system.
+- Anything involving 21 CFR 50, 56, 312, 812 until the human-subjects path is stable and shipped.
+- **Autonomous letter issuance.** The system drafts; the analyst confirms; the system records. Letters never leave the system without a confirmation event in the audit log.
+- **Runtime LLM access to MCP tools.** The eCFR MCP is used at corpus-refresh time only; the LLM tool surface during reviews is fixed and deterministic (§14).
+- **Adversarial PI interaction.** The system communicates with PIs only through analyst-confirmed letters and the explicit revision-stipulation loop in Stage 5.
+
+## 14. Regulatory Source: eCFR via MCP (refresh-only)
+
+The local section-keyed corpus under `corpus/cfr_45_46/` stays canonical
+and unchanged in shape — it is what every finding cites against, what the
+validator gates, and what the runtime reads. The MCP integration is
+narrowly scoped to **change detection and corpus refresh** — not the
+runtime hot path.
+
+**MCP server:** [`ecfr-mcp`](https://github.com/1102tools/federal-contracting-mcps/tree/main/servers/ecfr-mcp)
+— public Python MCP server wrapping the eCFR API. Installable via
+`uvx ecfr-mcp`. Three tools used actively:
+
+| MCP tool | Used for | When called |
+|----------|----------|-------------|
+| `get_latest_date` | Pin corpus snapshots | Refresh + drift check |
+| `get_cfr_structure` | Hierarchical TOC walk | Refresh only |
+| `get_cfr_content` | Fetch authoritative section text | Refresh only |
+
+Other tools (`compare_versions`, `search_cfr`, `get_version_history`,
+`get_ancestry`) are wrapped in `src/mcp/ecfr.py` as opt-in helpers but
+are **not wired into the runtime, the LLM tool surface, or any review
+pathway.** They can land in a later increment if the SMEs identify a
+clear use case.
+
+### Two non-runtime modes
+
+**Mode 1 — Corpus refresh** (replaces `scripts/fetch_corpus.py`):
+operator runs `make refresh-corpus`. Walks Part 46 via the MCP, rewrites
+per-section markdown files only where the body changed (SHA-256 compared),
+bumps `corpus/VERSION`, records the new pin in
+`corpus/cfr_45_46/_meta.yaml`, runs the citation validator, and writes a
+short refresh report to `corpus/REFRESH_LOG.md` for SME review.
+
+**Mode 2 — Change detection** (`make verify-corpus-current` in CI
+nightly): calls only `get_latest_date`, compares to the local pin,
+reports drift. **Drift alone is informational, not a refresh trigger.**
+
+### Behavior when nothing has changed
+
+The system runs against the existing pinned corpus. No MCP call happens
+during request handling. No analyst action triggers MCP. No background
+loop polls the eCFR. A submission opened today behaves identically to a
+submission opened six months ago, assuming no manual refresh occurred in
+between.
+
+### Hard-constraint preservation
+
+- Citations live in findings; findings cite the pinned local corpus. The
+  MCP is a refresh tool, not a citation source.
+- The Anthropic Messages API is not given access to MCP tools. This keeps
+  the LLM-call path deterministic and the audit log readable.
+- `python -m corpus.check_mapping validate` always runs against the local
+  pinned files. MCP can't be called to "rescue" a missing citation.
