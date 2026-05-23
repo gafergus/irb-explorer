@@ -34,3 +34,41 @@ def test_submission_kind_values() -> None:
         "continuing_review",
         "rni",
     }
+
+
+from datetime import datetime
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from db.models import Base, Study
+
+
+def _session() -> Session:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    return Session(engine)
+
+
+def test_study_persists_and_reloads() -> None:
+    s = _session()
+    study = Study(title="My Trial", pi_name="Dr. Smith", description="Phase II")
+    s.add(study)
+    s.commit()
+
+    loaded = s.query(Study).one()
+    assert loaded.title == "My Trial"
+    assert loaded.pi_name == "Dr. Smith"
+    assert loaded.description == "Phase II"
+    assert loaded.status == "draft"
+    assert isinstance(loaded.created_at, datetime)
+    assert isinstance(loaded.updated_at, datetime)
+    assert loaded.id  # uuid populated
+
+
+def test_study_status_defaults_to_draft() -> None:
+    s = _session()
+    study = Study(title="t", pi_name="p")
+    s.add(study)
+    s.commit()
+    assert s.query(Study).one().status == "draft"
