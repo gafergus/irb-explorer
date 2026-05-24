@@ -17,7 +17,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     settings.storage_dir.mkdir(parents=True, exist_ok=True)
 
-    app = FastAPI(title="IRB Explorer", version="0.2.0")
+    app = FastAPI(title="IRB Explorer", version="0.3.0")
 
     static_dir = WEB_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
