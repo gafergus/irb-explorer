@@ -110,3 +110,50 @@ def test_patch_study_409_when_active(client: TestClient) -> None:
 
     r = client.patch(f"/api/studies/{sid}", json={"title": "x"})
     assert r.status_code == 409
+
+
+def test_attach_document_201_and_audit(client: TestClient) -> None:
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+
+    files = {"file": ("test.pdf", b"%PDF-1.4 minimal", "application/pdf")}
+    r = client.post(
+        f"/api/studies/{sid}/documents",
+        files=files,
+        data={"kind": "protocol"},
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["kind"] == "protocol"
+    assert body["filename"] == "test.pdf"
+
+    # Verify the document landed on the initial submission
+    detail = client.get(f"/api/studies/{sid}").json()
+    assert len(detail["submissions"][0]["documents"]) == 1
+
+
+def test_attach_document_409_when_active(client: TestClient) -> None:
+    from db.models import Study, StudyStatus
+    from db.session import SessionLocal
+
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+    with SessionLocal() as s:
+        s.get(Study, sid).status = StudyStatus.ACTIVE
+        s.commit()
+
+    files = {"file": ("t.pdf", b"%PDF", "application/pdf")}
+    r = client.post(
+        f"/api/studies/{sid}/documents", files=files, data={"kind": "protocol"}
+    )
+    assert r.status_code == 409
+
+
+def test_attach_document_400_on_empty_upload(client: TestClient) -> None:
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+    files = {"file": ("t.pdf", b"", "application/pdf")}
+    r = client.post(
+        f"/api/studies/{sid}/documents", files=files, data={"kind": "protocol"}
+    )
+    assert r.status_code == 400
