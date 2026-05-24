@@ -1,0 +1,170 @@
+# SME-reviewable eval cases for the v0.3 document requirements matrix.
+#
+# Each case is a hypothetical study + review type + attached document set.
+# The SME can read the description (plain English), confirm the expected
+# outcome makes domain sense, and amend if needed. The runner + the pytest
+# CI gate both consume this file.
+
+- id: exempt_minimal
+  description: >
+    Exempt research with only the complete application attached. Per the
+    matrix, complete_application is Y for exempt; protocol, consent,
+    hipaa_auth, survey, recruitment_material are all M. Expected outcome:
+    no major findings; five minor advisories.
+  review_type: exempt
+  attached_kinds: [complete_application]
+  expected_missing_required: []
+  expected_missing_conditional:
+    - protocol
+    - consent
+    - hipaa_auth
+    - survey
+    - recruitment_material
+  expected_satisfied: [complete_application]
+
+- id: exempt_missing_application
+  description: >
+    Exempt research that's missing the complete application — the only Y
+    requirement for exempt review. Expected: one major finding
+    (complete_application missing), five minor advisories.
+  review_type: exempt
+  attached_kinds: []
+  expected_missing_required: [complete_application]
+  expected_missing_conditional:
+    - protocol
+    - consent
+    - hipaa_auth
+    - survey
+    - recruitment_material
+  expected_satisfied: []
+
+- id: expedited_other_complete
+  description: >
+    Expedited Other (chart review) submission with the required packet:
+    complete application + protocol. Consent + HIPAA are M (the chart
+    review may not need consent). Expected: zero major, four minor
+    advisories.
+  review_type: expedited_other
+  attached_kinds: [complete_application, protocol]
+  expected_missing_required: []
+  expected_missing_conditional:
+    - consent
+    - hipaa_auth
+    - lab_manual
+    - survey
+    - recruitment_material
+  expected_satisfied: [complete_application, protocol]
+
+- id: expedited_drug_missing_ib
+  description: >
+    Expedited Drug submission missing the IB/Drug Label — which is Y for
+    drug studies. Expected: one major finding (ib_drug_label),
+    four minor advisories.
+  review_type: expedited_drug
+  attached_kinds: [complete_application, protocol, consent, hipaa_auth]
+  expected_missing_required: [ib_drug_label]
+  expected_missing_conditional:
+    - pharmacy_manual
+    - lab_manual
+    - survey
+    - recruitment_material
+  expected_satisfied: [complete_application, protocol, consent, hipaa_auth]
+
+- id: expedited_device_full_packet
+  description: >
+    Expedited Device submission with the required documents — complete
+    app, protocol, consent, HIPAA, IFU/user manual, and 510(k)/PMA.
+    Expected: zero major, three minor advisories.
+  review_type: expedited_device
+  attached_kinds:
+    - complete_application
+    - protocol
+    - consent
+    - hipaa_auth
+    - ifu_user_manual
+    - fda_510k_pma_order
+  expected_missing_required: []
+  expected_missing_conditional:
+    - lab_manual
+    - survey
+    - recruitment_material
+  expected_satisfied:
+    - complete_application
+    - protocol
+    - consent
+    - hipaa_auth
+    - ifu_user_manual
+    - fda_510k_pma_order
+
+- id: convened_drug_full_packet
+  description: >
+    Convened (Full Board) Drug submission with all five Y-required
+    documents present. Expected: zero major findings; remaining M items
+    appear as minor advisories.
+  review_type: convened_drug
+  attached_kinds:
+    - complete_application
+    - protocol
+    - consent
+    - hipaa_auth
+    - ib_drug_label
+  expected_missing_required: []
+  expected_missing_conditional:
+    - fda_ind_ide_letter
+    - pharmacy_manual
+    - lab_manual
+    - survey
+    - recruitment_material
+  expected_satisfied:
+    - complete_application
+    - protocol
+    - consent
+    - hipaa_auth
+    - ib_drug_label
+
+- id: convened_device_missing_consent
+  description: >
+    Convened (Full Board) Device submission missing consent — a Y
+    requirement. Expected: one major finding (consent), several minor
+    advisories.
+  review_type: convened_device
+  attached_kinds:
+    - complete_application
+    - protocol
+    - hipaa_auth
+    - ifu_user_manual
+  expected_missing_required: [consent]
+  expected_missing_conditional:
+    - fda_510k_pma_order
+    - fda_ind_ide_letter
+    - pharmacy_manual
+    - lab_manual
+    - survey
+    - recruitment_material
+  expected_satisfied:
+    - complete_application
+    - protocol
+    - hipaa_auth
+    - ifu_user_manual
+
+- id: convened_other_full_packet
+  description: >
+    Convened (Full Board) Other — behavioral / non-FDA-regulated study —
+    with the Y-required documents present. Expected: zero major, three
+    minor advisories.
+  review_type: convened_other
+  attached_kinds:
+    - complete_application
+    - protocol
+    - consent
+    - hipaa_auth
+  expected_missing_required: []
+  expected_missing_conditional:
+    - lab_manual
+    - survey
+    - recruitment_material
+  expected_satisfied:
+    - complete_application
+    - protocol
+    - consent
+    - hipaa_auth
