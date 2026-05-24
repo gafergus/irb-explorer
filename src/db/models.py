@@ -151,7 +151,7 @@ class Document(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     submission_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(32))
     filename: Mapped[str] = mapped_column(String(255))
     original_path: Mapped[str] = mapped_column(Text)
     parsed_path: Mapped[str | None] = mapped_column(Text, nullable=True)
