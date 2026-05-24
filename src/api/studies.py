@@ -10,9 +10,28 @@ from datetime import datetime
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from api.schemas import DocumentOut, StageOut, StudyCreate, StudyCreated, StudyDetail, StudyPatch, StudySummary, SubmissionOut
+from api.schemas import (
+    DocumentOut,
+    StageOut,
+    StudyCreate,
+    StudyCreated,
+    StudyDetail,
+    StudyPatch,
+    StudySummary,
+    SubmissionOut,
+)
 from api.stages import derive_current_stage, get_stages, initialize_stages
-from db.models import AuditEvent, DocumentKind, StageApplicability, StageName, Study, Submission, SubmissionKind, SubmissionStage, StudyStatus
+from db.models import (
+    AuditEvent,
+    DocumentKind,
+    StageApplicability,
+    StageName,
+    Study,
+    Submission,
+    SubmissionKind,
+    SubmissionStage,
+    StudyStatus,
+)
 from db.session import get_session
 from ingest.upload import attach_document
 from pipeline import parse_and_deidentify
@@ -253,6 +272,18 @@ def submit_for_review(
     )
     intake.applicability = StageApplicability.APPLICABLE
     intake.completed_at = now
+    session.add(
+        AuditEvent(
+            submission_id=submission.id,
+            event_type="stage.intake_completed",
+            payload={
+                "study_id": study.id,
+                "submission_id": submission.id,
+                "previous_applicability": "applicable",
+                "completed_at": now.isoformat(),
+            },
+        )
+    )
 
     juris = (
         session.query(SubmissionStage)
@@ -261,6 +292,18 @@ def submit_for_review(
     )
     juris.applicability = StageApplicability.APPLICABLE
     juris.entered_at = now
+    session.add(
+        AuditEvent(
+            submission_id=submission.id,
+            event_type="stage.juris_entered",
+            payload={
+                "study_id": study.id,
+                "submission_id": submission.id,
+                "applicability": "applicable",
+                "entered_at": now.isoformat(),
+            },
+        )
+    )
 
     session.add(
         AuditEvent(
