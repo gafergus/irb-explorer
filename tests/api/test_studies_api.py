@@ -85,3 +85,28 @@ def test_get_study_detail_returns_submissions_and_documents(client: TestClient) 
     assert sub["submitted_at"] is None
     assert sub["documents"] == []
     assert len(sub["stages"]) == 6  # one row per StageName
+
+
+def test_patch_study_updates_fields(client: TestClient) -> None:
+    cr = client.post("/api/studies", json={"title": "Old", "pi_name": "PI"})
+    sid = cr.json()["id"]
+
+    r = client.patch(f"/api/studies/{sid}", json={"title": "New"})
+    assert r.status_code == 200, r.text
+    assert r.json()["title"] == "New"
+    assert r.json()["pi_name"] == "PI"  # unchanged
+
+
+def test_patch_study_409_when_active(client: TestClient) -> None:
+    from db.models import Study, StudyStatus
+    from db.session import SessionLocal
+
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+    with SessionLocal() as s:
+        study = s.get(Study, sid)
+        study.status = StudyStatus.ACTIVE
+        s.commit()
+
+    r = client.patch(f"/api/studies/{sid}", json={"title": "x"})
+    assert r.status_code == 409
