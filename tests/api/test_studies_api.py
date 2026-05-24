@@ -48,3 +48,18 @@ def test_create_study_writes_audit_event(client: TestClient) -> None:
     matching = [e for e in events if (e.payload or {}).get("study_id") == study_id]
     assert len(matching) == 1
     assert matching[0].payload["initial_submission_id"]
+
+
+def test_list_studies_newest_first(client: TestClient) -> None:
+    r1 = client.post("/api/studies", json={"title": "First", "pi_name": "p1"})
+    r2 = client.post("/api/studies", json={"title": "Second", "pi_name": "p2"})
+    assert r1.status_code == r2.status_code == 201
+
+    r = client.get("/api/studies")
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body) == 2
+    assert body[0]["title"] == "Second"
+    assert body[1]["title"] == "First"
+    assert body[0]["document_count"] == 0
+    assert body[0]["status"] == "draft"
