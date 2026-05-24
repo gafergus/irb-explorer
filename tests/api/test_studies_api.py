@@ -157,3 +157,34 @@ def test_attach_document_400_on_empty_upload(client: TestClient) -> None:
         f"/api/studies/{sid}/documents", files=files, data={"kind": "protocol"}
     )
     assert r.status_code == 400
+
+
+def test_submit_for_review_transitions_draft_to_active(client: TestClient) -> None:
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+    files = {"file": ("p.pdf", b"%PDF", "application/pdf")}
+    client.post(f"/api/studies/{sid}/documents", files=files, data={"kind": "protocol"})
+
+    r = client.post(f"/api/studies/{sid}/submit")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "active"
+    assert body["submissions"][0]["submitted_at"] is not None
+
+
+def test_submit_for_review_409_when_already_active(client: TestClient) -> None:
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+    files = {"file": ("p.pdf", b"%PDF", "application/pdf")}
+    client.post(f"/api/studies/{sid}/documents", files=files, data={"kind": "protocol"})
+    client.post(f"/api/studies/{sid}/submit")
+
+    r = client.post(f"/api/studies/{sid}/submit")
+    assert r.status_code == 409
+
+
+def test_submit_for_review_422_with_zero_documents(client: TestClient) -> None:
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+    r = client.post(f"/api/studies/{sid}/submit")
+    assert r.status_code == 422
