@@ -1,13 +1,16 @@
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import DashboardPage from "./pages/DashboardPage";
-import SubmissionPage from "./pages/SubmissionPage";
+import NewStudyPage from "./pages/NewStudyPage";
+import StudyPage from "./pages/StudyPage";
 
 export default function App() {
   return (
     <Routes>
       <Route path="/" element={<DashboardPage />} />
-      <Route path="/submissions/:id" element={<SubmissionPage />} />
-      <Route path="*" element={<DashboardPage />} />
+      <Route path="/studies/new" element={<NewStudyPage />} />
+      <Route path="/studies/:id" element={<StudyPage />} />
+      <Route path="/submissions/:id" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
