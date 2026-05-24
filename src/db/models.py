@@ -241,6 +241,10 @@ class InstitutionBrand(Base):
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
 
+    active_version: Mapped["BrandKitVersion | None"] = relationship(
+        "BrandKitVersion", foreign_keys=[active_version_id]
+    )
+
 
 class BrandKitVersion(Base):
     __tablename__ = "brand_kit_versions"
