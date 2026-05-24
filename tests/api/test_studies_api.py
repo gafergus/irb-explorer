@@ -63,3 +63,25 @@ def test_list_studies_newest_first(client: TestClient) -> None:
     assert body[1]["title"] == "First"
     assert body[0]["document_count"] == 0
     assert body[0]["status"] == "draft"
+
+
+def test_get_study_detail_404_on_missing(client: TestClient) -> None:
+    r = client.get("/api/studies/does-not-exist")
+    assert r.status_code == 404
+
+
+def test_get_study_detail_returns_submissions_and_documents(client: TestClient) -> None:
+    cr = client.post("/api/studies", json={"title": "T", "pi_name": "P"})
+    sid = cr.json()["id"]
+
+    r = client.get(f"/api/studies/{sid}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["id"] == sid
+    assert body["status"] == "draft"
+    assert len(body["submissions"]) == 1
+    sub = body["submissions"][0]
+    assert sub["kind"] == "initial"
+    assert sub["submitted_at"] is None
+    assert sub["documents"] == []
+    assert len(sub["stages"]) == 6  # one row per StageName
