@@ -4,12 +4,16 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app import app
+from app import create_app
+from api import studies as studies_module
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(app)
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    # Replace the background task with a no-op so attach_document_to_study
+    # returns immediately without launching Docling/Presidio.
+    monkeypatch.setattr(studies_module, "parse_and_deidentify", lambda doc_id: None)
+    return TestClient(create_app())
 
 
 def test_create_study_returns_201_with_initial_submission_id(client: TestClient) -> None:
