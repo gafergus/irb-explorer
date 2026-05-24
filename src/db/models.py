@@ -15,9 +15,32 @@ def _uuid() -> str:
 
 
 class DocumentKind(StrEnum):
+    COMPLETE_APPLICATION = "complete_application"
     PROTOCOL = "protocol"
-    APPLICATION = "application"
-    ATTACHMENT = "attachment"
+    CONSENT = "consent"
+    HIPAA_AUTH = "hipaa_auth"
+    IB_DRUG_LABEL = "ib_drug_label"
+    IFU_USER_MANUAL = "ifu_user_manual"
+    FDA_510K_PMA_ORDER = "fda_510k_pma_order"
+    FDA_IND_IDE_LETTER = "fda_ind_ide_letter"
+    PHARMACY_MANUAL = "pharmacy_manual"
+    LAB_MANUAL = "lab_manual"
+    SURVEY = "survey"
+    RECRUITMENT_MATERIAL = "recruitment_material"
+    OTHER = "other"
+
+
+class StudyStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    CLOSED = "closed"
+
+
+class SubmissionKind(StrEnum):
+    INITIAL = "initial"
+    MODIFICATION = "modification"
+    CONTINUING_REVIEW = "continuing_review"
+    RNI = "rni"
 
 
 class ParseStatus(StrEnum):
@@ -76,10 +99,40 @@ STAGE_ORDER: tuple[StageName, ...] = (
 )
 
 
+class Study(Base):
+    __tablename__ = "studies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    pi_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16), default=StudyStatus.DRAFT, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    submissions: Mapped[list["Submission"]] = relationship(
+        back_populates="study", cascade="all, delete-orphan"
+    )
+
+
 class Submission(Base):
     __tablename__ = "submissions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    study_id: Mapped[str] = mapped_column(
+        ForeignKey("studies.id"), index=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(
+        String(24), default=SubmissionKind.INITIAL, nullable=False
+    )
+    parent_submission_id: Mapped[str | None] = mapped_column(
+        ForeignKey("submissions.id"), nullable=True, index=True
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     analyst_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
@@ -87,6 +140,7 @@ class Submission(Base):
     triage_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     corpus_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
+    study: Mapped["Study"] = relationship(back_populates="submissions")
     documents: Mapped[list["Document"]] = relationship(
         back_populates="submission", cascade="all, delete-orphan"
     )
@@ -97,7 +151,7 @@ class Document(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     submission_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(32))
     filename: Mapped[str] = mapped_column(String(255))
     original_path: Mapped[str] = mapped_column(Text)
     parsed_path: Mapped[str | None] = mapped_column(Text, nullable=True)

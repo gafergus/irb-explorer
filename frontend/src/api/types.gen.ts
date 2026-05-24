@@ -4,24 +4,6 @@
  */
 
 export interface paths {
-    "/api/submissions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Submissions */
-        get: operations["list_submissions_api_submissions_get"];
-        put?: never;
-        /** Create Submission Route */
-        post: operations["create_submission_route_api_submissions_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/submissions/{submission_id}": {
         parameters: {
             query?: never;
@@ -39,18 +21,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/studies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Studies */
+        get: operations["list_studies_api_studies_get"];
+        put?: never;
+        /** Create Study */
+        post: operations["create_study_api_studies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Study */
+        get: operations["get_study_api_studies__study_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Study */
+        patch: operations["patch_study_api_studies__study_id__patch"];
+        trace?: never;
+    };
+    "/api/studies/{study_id}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach Document To Study */
+        post: operations["attach_document_to_study_api_studies__study_id__documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit For Review */
+        post: operations["submit_for_review_api_studies__study_id__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** Body_create_submission_route_api_submissions_post */
-        Body_create_submission_route_api_submissions_post: {
+        /** Body_attach_document_to_study_api_studies__study_id__documents_post */
+        Body_attach_document_to_study_api_studies__study_id__documents_post: {
             /** File */
             file: string;
-            /**
-             * Kind
-             * @default protocol
-             */
+            /** Kind */
             kind: string;
         };
         /** DocumentOut */
@@ -97,19 +146,98 @@ export interface components {
             /** Completed At */
             completed_at?: string | null;
         };
-        /** SubmissionCreated */
-        SubmissionCreated: {
+        /** StudyCreate */
+        StudyCreate: {
+            /** Title */
+            title: string;
+            /** Pi Name */
+            pi_name: string;
+            /** Description */
+            description?: string | null;
+        };
+        /** StudyCreated */
+        StudyCreated: {
             /** Id */
             id: string;
+            /** Title */
+            title: string;
+            /** Pi Name */
+            pi_name: string;
+            /** Description */
+            description: string | null;
             /** Status */
             status: string;
-            /** Current Stage */
-            current_stage?: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Initial Submission Id */
+            initial_submission_id: string;
+        };
+        /** StudyDetail */
+        StudyDetail: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Pi Name */
+            pi_name: string;
+            /** Description */
+            description: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Submissions */
+            submissions: components["schemas"]["SubmissionOut"][];
+        };
+        /** StudyPatch */
+        StudyPatch: {
+            /** Title */
+            title?: string | null;
+            /** Pi Name */
+            pi_name?: string | null;
+            /** Description */
+            description?: string | null;
+        };
+        /** StudySummary */
+        StudySummary: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Pi Name */
+            pi_name: string;
+            /** Status */
+            status: string;
+            /** Document Count */
+            document_count: number;
+            /** Current Stage */
+            current_stage: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * SubmissionDetail
@@ -140,27 +268,29 @@ export interface components {
             /** Corpus Version */
             corpus_version?: string | null;
         };
-        /**
-         * SubmissionSummary
-         * @description Minimal summary for the dashboard list.
-         */
-        SubmissionSummary: {
+        /** SubmissionOut */
+        SubmissionOut: {
             /** Id */
             id: string;
+            /** Kind */
+            kind: string;
             /** Status */
             status: string;
-            /** Current Stage */
-            current_stage?: string | null;
+            /** Submitted At */
+            submitted_at: string | null;
+            /** Triage Classification */
+            triage_classification: string | null;
+            /** Corpus Version */
+            corpus_version: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
-            /**
-             * Document Count
-             * @default 0
-             */
-            document_count: number;
+            /** Documents */
+            documents: components["schemas"]["DocumentOut"][];
+            /** Stages */
+            stages: components["schemas"]["StageOut"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -184,59 +314,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    list_submissions_api_submissions_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SubmissionSummary"][];
-                };
-            };
-        };
-    };
-    create_submission_route_api_submissions_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_create_submission_route_api_submissions_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SubmissionCreated"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_submission_api_submissions__submission_id__get: {
         parameters: {
             query?: never;
@@ -255,6 +332,191 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubmissionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_studies_api_studies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudySummary"][];
+                };
+            };
+        };
+    };
+    create_study_api_studies_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_study_api_studies__study_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                study_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_study_api_studies__study_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                study_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_document_to_study_api_studies__study_id__documents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                study_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_attach_document_to_study_api_studies__study_id__documents_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_for_review_api_studies__study_id__submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                study_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyDetail"];
                 };
             };
             /** @description Validation Error */

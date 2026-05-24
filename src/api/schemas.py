@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class StageOut(BaseModel):
@@ -68,3 +68,66 @@ class SubmissionCreated(BaseModel):
     status: str
     current_stage: str | None = None
     created_at: datetime
+
+
+class StudyCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    pi_name: str = Field(..., min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class StudyCreated(BaseModel):
+    id: str
+    title: str
+    pi_name: str
+    description: str | None
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    initial_submission_id: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StudyPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    pi_name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class StudySummary(BaseModel):
+    id: str
+    title: str
+    pi_name: str
+    status: str
+    document_count: int
+    current_stage: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SubmissionOut(BaseModel):
+    id: str
+    kind: str
+    status: str
+    submitted_at: datetime | None
+    triage_classification: str | None
+    corpus_version: str | None
+    created_at: datetime
+    documents: list[DocumentOut]
+    stages: list[StageOut]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StudyDetail(BaseModel):
+    id: str
+    title: str
+    pi_name: str
+    description: str | None
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    submissions: list[SubmissionOut]
+
+    model_config = ConfigDict(from_attributes=True)
