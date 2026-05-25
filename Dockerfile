@@ -40,7 +40,15 @@ ENV PATH="/opt/venv/bin:$PATH"
 # Install the project deps via pyproject. We don't install the package
 # itself yet — we want only its declared deps cached; src/ is copied in
 # the runtime stage so a code change doesn't re-resolve dependencies.
+#
+# torch + torchvision are installed FIRST from the CPU-only PyTorch index
+# so that when docling's transitive `torch` dep resolves later, pip finds
+# the CPU build already satisfied and skips the multi-GB CUDA stack
+# (cuda-toolkit, nvidia-cublas, nvidia-cudnn, triton, etc.). The runtime
+# image doesn't need GPU; document parsing runs on CPU.
 RUN pip install --upgrade pip setuptools wheel \
+    && pip install --index-url https://download.pytorch.org/whl/cpu \
+        torch torchvision \
     && pip install $(python -c "import tomllib,sys; \
         d=tomllib.loads(open('pyproject.toml','rb').read().decode()); \
         print(' '.join(d['project']['dependencies']))")
