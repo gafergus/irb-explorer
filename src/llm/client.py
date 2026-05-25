@@ -1,39 +1,48 @@
-"""Single gateway for every Anthropic call.
+"""Single gateway for every LLM call.
 
 Per design.md §3.3 / §5.12 / CLAUDE.md: every LLM call goes through this module
-so the audit log captures prompt id+version, model, hashes, latency, and tokens
-without scattered ad-hoc bookkeeping.
+so the audit log captures provider, prompt id+version, model, hashes, latency,
+and tokens without scattered ad-hoc bookkeeping.
+
+Caller picks the provider per call (anthropic_direct / anthropic_bedrock /
+anthropic_vertex / openai_direct / azure_openai) and a provider-native model
+string. The provider adapters in src/llm/providers/ handle SDK differences;
+this module owns the audit-log path.
 
 The full input/output text is persisted under {STORAGE_DIR}/llm/{hash}.txt
 keyed by SHA-256; the database stores hashes only (per design.md §7).
 
-Tests should pass a fake `client_factory` to inject a stub Anthropic client —
-this avoids burning API quota in CI while keeping the audit-logging path under
-test.
+Tests should pass a `provider_factory` callable to inject stub Provider
+instances — this avoids burning API quota in CI while keeping the audit-logging
+path under test.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from anthropic import Anthropic
-
 from audit.log import record_event
-from config import get_settings
 from db.models import LLMCall, LLMCallStatus
 from db.session import SessionLocal
+from ingest.storage import write_llm_blob
+
+from .providers import (
+    AnthropicProvider,
+    OpenAIProvider,
+    Provider,
+    ProviderName,
+)
 
 
 @dataclass(slots=True, frozen=True)
 class LLMResult:
     text: str
     model: str
+    provider: ProviderName
     prompt_id: str
     prompt_version: str
     input_hash: str
@@ -44,37 +53,29 @@ class LLMResult:
     llm_call_id: str
 
 
-def _hash_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _llm_blob_dir() -> Path:
-    base = get_settings().storage_dir / "llm"
-    base.mkdir(parents=True, exist_ok=True)
-    return base
-
-
-def _persist_blob(text: str) -> str:
-    digest = _hash_text(text)
-    target = _llm_blob_dir() / f"{digest}.txt"
-    if not target.exists():
-        target.write_text(text)
-    return digest
-
-
 def _serialize_messages(messages: list[dict[str, Any]], system: str | None) -> str:
     """Stable serialization for hashing — independent of dict key order."""
     payload = {"system": system or "", "messages": messages}
     return json.dumps(payload, sort_keys=True, ensure_ascii=False)
 
 
-def _build_default_client() -> Anthropic:
-    settings = get_settings()
-    return Anthropic(api_key=settings.anthropic_api_key)
+def _default_provider_factory(name: ProviderName) -> Provider:
+    match name:
+        case "anthropic_direct":
+            return AnthropicProvider(variant="direct")
+        case "anthropic_bedrock":
+            return AnthropicProvider(variant="bedrock")
+        case "anthropic_vertex":
+            return AnthropicProvider(variant="vertex")
+        case "openai_direct":
+            return OpenAIProvider(variant="direct")
+        case "azure_openai":
+            return OpenAIProvider(variant="azure")
 
 
 def call(
     *,
+    provider: ProviderName,
     prompt_id: str,
     prompt_version: str,
     model: str,
@@ -83,18 +84,18 @@ def call(
     submission_id: str | None = None,
     sections_referenced: list[str] | None = None,
     max_tokens: int = 1024,
-    client_factory: Callable[[], Anthropic] | None = None,
+    provider_factory: Callable[[ProviderName], Provider] | None = None,
 ) -> LLMResult:
-    """Single entry point for Anthropic message calls.
+    """Single entry point for LLM message calls.
 
     Persists full input/output text to STORAGE_DIR/llm/{hash}.txt and writes a
-    row to llm_calls (hashes + tokens + latency + status).
+    row to llm_calls (provider + hashes + tokens + latency + status).
     """
-    factory = client_factory or _build_default_client
-    client = factory()
+    factory = provider_factory or _default_provider_factory
+    adapter = factory(provider)
 
     input_blob = _serialize_messages(messages, system)
-    input_hash = _persist_blob(input_blob)
+    input_hash = write_llm_blob(input_blob)
 
     started = time.perf_counter()
     api_error: Exception | None = None
@@ -105,27 +106,16 @@ def call(
     status = LLMCallStatus.OK
 
     try:
-        kwargs: dict[str, Any] = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "messages": messages,
-        }
-        if system:
-            kwargs["system"] = system
-        response = client.messages.create(**kwargs)
-
-        parts: list[str] = []
-        for block in getattr(response, "content", []) or []:
-            text_part = getattr(block, "text", None)
-            if text_part:
-                parts.append(text_part)
-        response_text = "".join(parts)
-        output_hash = _persist_blob(response_text)
-
-        usage = getattr(response, "usage", None)
-        if usage is not None:
-            input_tokens = getattr(usage, "input_tokens", None)
-            output_tokens = getattr(usage, "output_tokens", None)
+        result = adapter.send(
+            system=system,
+            messages=messages,
+            model=model,
+            max_tokens=max_tokens,
+        )
+        response_text = result.text
+        output_hash = write_llm_blob(response_text)
+        input_tokens = result.input_tokens
+        output_tokens = result.output_tokens
     except Exception as exc:
         api_error = exc
         status = LLMCallStatus.API_ERROR
@@ -138,6 +128,7 @@ def call(
             prompt_id=prompt_id,
             prompt_version=prompt_version,
             model=model,
+            provider=provider,
             input_hash=input_hash,
             output_hash=output_hash,
             sections_referenced=sections_referenced,
@@ -155,6 +146,7 @@ def call(
             payload={
                 "prompt_id": prompt_id,
                 "prompt_version": prompt_version,
+                "provider": provider,
                 "model": model,
                 "status": status,
                 "latency_ms": latency_ms,
@@ -173,6 +165,7 @@ def call(
     return LLMResult(
         text=response_text,
         model=model,
+        provider=provider,
         prompt_id=prompt_id,
         prompt_version=prompt_version,
         input_hash=input_hash,
@@ -186,6 +179,7 @@ def call(
 
 def call_vision(
     *,
+    provider: ProviderName = "anthropic_direct",
     prompt_id: str,
     prompt_version: str,
     model: str,
@@ -194,7 +188,7 @@ def call_vision(
     image_png: bytes,
     submission_id: str | None = None,
     max_tokens: int = 2048,
-    client_factory: Callable[[], Anthropic] | None = None,
+    provider_factory: Callable[[ProviderName], Provider] | None = None,
 ) -> LLMResult:
     """Vision-augmented LLM call. Audits identically to call(); the image
     bytes are included in the input hash via base64 in the serialized blob."""
@@ -218,6 +212,7 @@ def call_vision(
         }
     ]
     return call(
+        provider=provider,
         prompt_id=prompt_id,
         prompt_version=prompt_version,
         model=model,
@@ -225,5 +220,5 @@ def call_vision(
         messages=messages,
         submission_id=submission_id,
         max_tokens=max_tokens,
-        client_factory=client_factory,
+        provider_factory=provider_factory,
     )

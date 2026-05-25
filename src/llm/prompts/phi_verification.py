@@ -2,6 +2,10 @@
 
 Bump the version on any text change so audit logs disambiguate prompt revisions.
 Per CLAUDE.md and design.md §5.12, prompt_version is recorded on every llm_call.
+
+# OPEN: validated against Claude only — non-Anthropic providers (OpenAI/Azure)
+# will need SME validation of redaction quality before this prompt is trusted
+# under those deployments. See multi-provider plan, Phase 2.
 """
 
 from __future__ import annotations

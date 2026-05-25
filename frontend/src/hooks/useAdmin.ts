@@ -1,0 +1,185 @@
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+
+import type {
+  AdminUser,
+  AuthSettings,
+  CurrentUser,
+  LLMSettings,
+  RetentionSettings,
+  StorageSettings,
+  UserRole,
+} from "@/api/admin";
+
+const ADMIN = "/api/admin";
+const AUTH = "/api/auth";
+
+async function jsonOrThrow<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`${res.status}: ${text || res.statusText}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export function useCurrentUser() {
+  return useQuery({
+    queryKey: ["auth", "me"],
+    queryFn: async () => jsonOrThrow<CurrentUser>(await fetch(`${AUTH}/me`)),
+  });
+}
+
+// --- Auth settings ---------------------------------------------------------
+
+export function useAuthSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "auth"],
+    queryFn: async () =>
+      jsonOrThrow<AuthSettings>(await fetch(`${ADMIN}/settings/auth`)),
+  });
+}
+
+export function usePutAuthSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: AuthSettings) =>
+      jsonOrThrow<AuthSettings>(
+        await fetch(`${ADMIN}/settings/auth`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "auth"] }),
+  });
+}
+
+// --- Storage settings ------------------------------------------------------
+
+export function useStorageSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "storage"],
+    queryFn: async () =>
+      jsonOrThrow<StorageSettings>(await fetch(`${ADMIN}/settings/storage`)),
+  });
+}
+
+export function usePutStorageSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: StorageSettings) =>
+      jsonOrThrow<StorageSettings>(
+        await fetch(`${ADMIN}/settings/storage`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "storage"] }),
+  });
+}
+
+// --- LLM settings ----------------------------------------------------------
+
+export function useLLMSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "llm"],
+    queryFn: async () =>
+      jsonOrThrow<LLMSettings>(await fetch(`${ADMIN}/settings/llm`)),
+  });
+}
+
+export function usePutLLMSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: LLMSettings) =>
+      jsonOrThrow<LLMSettings>(
+        await fetch(`${ADMIN}/settings/llm`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "llm"] }),
+  });
+}
+
+// --- Retention settings ----------------------------------------------------
+
+export function useRetentionSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "retention"],
+    queryFn: async () =>
+      jsonOrThrow<RetentionSettings>(
+        await fetch(`${ADMIN}/settings/retention`),
+      ),
+  });
+}
+
+export function usePutRetentionSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: RetentionSettings) =>
+      jsonOrThrow<RetentionSettings>(
+        await fetch(`${ADMIN}/settings/retention`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "retention"] }),
+  });
+}
+
+// --- Users -----------------------------------------------------------------
+
+export function useUsers() {
+  return useQuery({
+    queryKey: ["admin", "users"],
+    queryFn: async () =>
+      jsonOrThrow<AdminUser[]>(await fetch(`${ADMIN}/users`)),
+  });
+}
+
+export function useRunRetentionSweep() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      jsonOrThrow<{
+        documents_purged: number;
+        llm_calls_purged: number;
+        blob_delete_failures: number;
+        ran_at: string;
+      }>(await fetch(`${ADMIN}/retention/sweep`, { method: "POST" })),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "retention"] }),
+  });
+}
+
+export function usePatchUserRole() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      userId,
+      role,
+    }: {
+      userId: string;
+      role: UserRole;
+    }) =>
+      jsonOrThrow<AdminUser>(
+        await fetch(`${ADMIN}/users/${userId}/role`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role }),
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "users"] }),
+  });
+}
