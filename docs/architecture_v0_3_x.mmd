@@ -1,0 +1,116 @@
+%% IRB Explorer — v0.3.x System Architecture
+%% Complement to workflow_v0_3.mmd (user-journey view of the 6-stage spine).
+%% This diagram shows the spine PLUS the cross-cutting subsystems added in
+%% the v0.3.x bundle: OIDC auth, encrypted settings, multi-provider LLM
+%% gateway, retention sweeper, and the institution branding pipeline.
+%% Source-of-truth: CLAUDE.md, design.md §5 + §13.
+
+flowchart TB
+    %% ============ Actors ============
+    subgraph ACTORS["Actors"]
+        direction LR
+        PI[PI / Investigator]
+        AN[IRB Analyst]
+        AD[Admin]
+    end
+
+    %% ============ Edge / Auth ============
+    subgraph EDGE["Edge"]
+        WEB["React 18 + Vite SPA<br/>frontend/src/"]
+        API["FastAPI<br/>src/api/"]
+        AUTH{{"OIDC Middleware<br/>src/auth/<br/>gates every route except /api/healthz"}}
+    end
+
+    PI --> WEB
+    AN --> WEB
+    AD --> WEB
+    WEB --> API
+    API --> AUTH
+
+    %% ============ 6-Stage Spine ============
+    subgraph SPINE["6-Stage Review Spine — applicability-tagged"]
+        direction LR
+        S1["1<br/>INTAKE"]
+        S2["2<br/>JURISDICTIONAL"]
+        S3["3<br/>TRIAGE"]
+        S4["4<br/>REVIEW"]
+        S5["5<br/>DETERMINATION"]
+        S6["6<br/>POST-APPROVAL"]
+        S1 --> S2 --> S3 --> S4 --> S5 --> S6
+    end
+
+    %% ============ Branding subsystem (parallel to spine) ============
+    subgraph BRAND["Branding Subsystem — src/branding/"]
+        BW["/admin/brand wizard<br/>URL → extract → confirm"]
+        BX["extractor.py<br/>hybrid scrape + Claude vision"]
+        BP["pipeline.py<br/>extract_and_score → version_id"]
+        BWCAG{{"WCAG-AA contrast check<br/>refuses failing tokens"}}
+        BW --> BP --> BX --> BWCAG
+    end
+
+    AUTH -->|"session ok"| SPINE
+    AUTH -->|"admin role"| BRAND
+
+    %% ============ HITL gates ============
+    HITL{{"HITL gates<br/>jurisdictional · triage · disposition<br/>determination · letter confirm · brand confirm"}}
+    SPINE -.->|"all decisions"| HITL
+    BRAND -.->|"kit activation"| HITL
+
+    %% ============ Cross-cutting platform ============
+    subgraph PLAT["Platform Services"]
+        direction TB
+        LLM["LLM Gateway<br/>src/llm/client.py<br/>anthropic_direct · bedrock · vertex<br/>openai_direct · azure_openai<br/>versioned prompts"]
+        CORP["Corpus Loader<br/>src/corpus/loader.py<br/>pinned corpus/cfr_45_46/<br/>no hardcoded reg text"]
+        SET["Settings Store<br/>src/settings/store.py<br/>Fernet-encrypted app_settings rows"]
+        RET["Retention Sweeper<br/>src/retention/<br/>tombstones documents +<br/>llm_calls per policy"]
+        AUD["Audit Log<br/>audit_events<br/>every LLM call · stage transition<br/>letter · brand · retention event"]
+    end
+
+    SPINE --> LLM
+    SPINE --> CORP
+    BRAND --> LLM
+    LLM --> AUD
+    SPINE --> AUD
+    BRAND --> AUD
+    RET --> AUD
+    API --> SET
+
+    %% ============ Persistence ============
+    subgraph PERSIST["Persistence"]
+        DB[("SQLite via Alembic<br/>studies · submissions · submission_stages<br/>determinations · letters · llm_calls<br/>users · app_settings · institution_brand<br/>audit_events · retention tombstones")]
+        STORE[("STORAGE_DIR<br/>llm/{sha256}.txt blobs<br/>documents · brand assets")]
+    end
+
+    LLM --> DB
+    LLM --> STORE
+    SPINE --> DB
+    SPINE --> STORE
+    BRAND --> DB
+    BRAND --> STORE
+    AUD --> DB
+    SET --> DB
+    RET --> DB
+    RET --> STORE
+
+    %% ============ External: eCFR MCP (refresh-only) ============
+    MCP[["eCFR MCP server<br/>uvx ecfr-mcp"]]
+    OP[Operator]
+    OP -.->|"make refresh-corpus<br/>make verify-corpus-current"| MCP
+    MCP -.->|"refresh-only<br/>NOT in runtime hot path"| CORP
+
+    %% ============ Styling ============
+    classDef stage fill:#3D6FE0,color:#fff,stroke:#1F4297;
+    classDef platform fill:#5B5BD6,color:#fff,stroke:#2E2EA8;
+    classDef storage fill:#4A4A4A,color:#fff,stroke:#1F1F1F;
+    classDef brand fill:#E0A53D,color:#fff,stroke:#9C6F1C;
+    classDef hitl fill:#C73B3B,color:#fff,stroke:#902020;
+    classDef external fill:#7A7A7A,color:#fff,stroke:#3A3A3A,stroke-dasharray: 5 3;
+    classDef auth fill:#3AAB5C,color:#fff,stroke:#1E6E3A;
+
+    class S1,S2,S3,S4,S5,S6 stage;
+    class LLM,CORP,SET,RET,AUD platform;
+    class DB,STORE storage;
+    class BW,BX,BP,BWCAG brand;
+    class HITL hitl;
+    class MCP,OP external;
+    class AUTH auth;
