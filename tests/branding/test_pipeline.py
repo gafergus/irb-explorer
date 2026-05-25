@@ -68,3 +68,31 @@ def test_pipeline_writes_version_with_applied_kit(monkeypatch):
         assert v.applied_kit["primary"] == "#a51c30"
         assert v.contrast_report["all_pass"] is True
         assert v.raw_kit["primary_candidates"] == ["#a51c30"]
+
+
+def test_pipeline_falls_back_when_vision_call_fails(monkeypatch):
+    """If Claude vision raises, pipeline still produces a version using scraped candidates."""
+    html = (FIXTURES / "serif_university.html").read_text()
+    import base64
+    png = base64.b64decode(
+        b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII="
+    )
+
+    def fake_render(url, **kw):
+        return RenderResult(html=html, screenshot_png=png, final_url=url)
+
+    from llm import client as llm_client
+
+    def boom(**kw):
+        raise RuntimeError("simulated vision API failure")
+
+    monkeypatch.setattr(llm_client, "call_vision", boom)
+
+    version_id = extract_and_score("https://example.edu", render=fake_render)
+
+    with SessionLocal() as s:
+        v = s.get(BrandKitVersion, version_id)
+        assert v is not None
+        assert v.applied_kit["primary"] is not None
+        assert v.llm_call_id is None  # vision failed, no LLM row attached
+        assert "vision call failed" in v.raw_kit["rationale"]
