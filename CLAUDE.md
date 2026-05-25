@@ -5,17 +5,35 @@ Orientation for Claude Code working in this repo. The full design lives in
 [SME_REVIEW.md](SME_REVIEW.md); the forward-looking phase plan is
 [SME_ROADMAP.md](SME_ROADMAP.md). This file is the operational quick-ref.
 
-## Status snapshot (Phase R1 in progress)
+## Status snapshot (post-v0.3.x bundle)
 
-The v0.1 foundation is complete and shipped: parse + de-identify + 49-section
-45 CFR 46 corpus + check-mapping validator + LLM gateway + audit log + 26
-passing tests. Phase **R1** of the v0.2 rebuild is in flight — realigning
-the system around the 6-stage IRB workflow shown in `IMG_6081.png`. See
-[SME_ROADMAP.md](SME_ROADMAP.md) for R2–R8.
+Shipped to `main` since the last CLAUDE.md update:
 
-Phase R3+ field extraction is blocked on the partner's actual IRB
-application form (design.md §10 Q1, Q2). Do not start R3 work without those
-artifacts.
+- **v0.3 baseline** (PR #1) — Study layer, multi-doc intake, 7-type triage
+  scaffolding, RNI terminology.
+- **Adaptive institution branding** (PR #2) — `/admin/brand` setup wizard,
+  hybrid scrape + Claude vision extraction, WCAG-AA enforcement,
+  versioned + rollback brand kits.
+- **a11y + audit-log test fix** (PR #3) — `aria-label` + `title` on the
+  Kind `<select>`; `test_audit_log_records_full_deid_path` updated to
+  create a Study before inserting a Submission (NOT NULL `study_id`).
+- **v0.3.x bundle** (PR #4) — OIDC auth + Users table, admin panel
+  (5 tabs), Fernet-encrypted settings store, retention sweeper with
+  tombstones, multi-provider LLM gateway, Dockerfile + GHA build-image
+  workflow.
+- **CI fixes** (PR #5, #6) — free runner disk + CPU-only PyTorch so the
+  multi-arch container image builds without dragging in CUDA.
+
+**187 tests passing.** Migrations chain `0001 → 0007 → 0009 (branding) →
+0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones`
+(the numerically-odd ordering is intentional — `0008_llm_call_provider`
+chains after `0009_branding` to linearize the heads created when the
+branding work and the in-flight v0.3.x work merged out of order; see
+the file's `down_revision`).
+
+Phase R3+ field extraction is still blocked on the partner's actual IRB
+application form (design.md §10 Q1, Q2). Do not start R3 work without
+those artifacts.
 
 ## The 6-Stage Architecture
 
@@ -31,6 +49,19 @@ Research" call at Stage 2 short-circuits Stages 3, 4, 6. Each submission
 carries a `submission_stages` record per stage with state in
 `{pending, applicable, not_applicable, skipped}`. See design.md §5.13.
 
+Cross-cutting subsystems land alongside the 6-stage spine:
+
+- **Branding** (`src/branding/`) — institution-skin setup wizard +
+  extraction pipeline. Not in any stage; gates on `BRAND_ADMIN_ENABLED`.
+- **Auth** (`src/auth/`, `src/api/auth.py`) — OIDC sign-in, sessions,
+  `users` table. Every API route except `/api/healthz` requires a session.
+- **Settings** (`src/settings/`) — Fernet-encrypted runtime config rows
+  in `app_settings`. Read/write via `src/settings/store.py` only; never
+  touch the table directly.
+- **Retention** (`src/retention/`) — scheduled sweeper that tombstones
+  `documents.retention_purged_at` and `llm_calls.retention_purged_at`
+  per the active retention policy. Audit-logged.
+
 ## Conventions
 
 - **Python 3.12.** Type hints everywhere. Functions under 100 lines.
@@ -44,9 +75,11 @@ carries a `submission_stages` record per stage with state in
   depends on it. The client writes one `llm_calls` row + one
   `audit_events` row + full input/output blobs to
   `{STORAGE_DIR}/llm/{sha256}.txt` per call. Callers pass `provider=` (one
-  of `anthropic_direct`, `anthropic_bedrock`, `openai_direct`,
-  `azure_openai`) and a provider-native `model=`; per-vendor SDK handling
-  lives in [`src/llm/providers/`](src/llm/providers/).
+  of `anthropic_direct`, `anthropic_bedrock`, `anthropic_vertex`,
+  `openai_direct`, `azure_openai`) and a provider-native `model=`;
+  per-vendor SDK handling lives in
+  [`src/llm/providers/`](src/llm/providers/). Vision calls use
+  `client.call_vision()` (same audit path).
 - **Citation gateway.** Every regulatory citation goes through
   [`src/corpus/loader.py`](src/corpus/loader.py). Never hardcode regulation
   text in prompts or code. Citations resolve against the **pinned local
@@ -55,7 +88,8 @@ carries a `submission_stages` record per stage with state in
   [`src/llm/prompts/`](src/llm/prompts/). Bump `PROMPT_VERSION` on any text
   change.
 - **Vocabulary.** *exempt*, *expedited*, *convened*, *minimal risk*,
-  *greater than minimal risk*. Never *no risk* / *high risk*.
+  *greater than minimal risk*, *RNI* (Reportable New Information). Never
+  *no risk* / *high risk* / *Adverse Event*.
 - **"IRB application"** means the institutional partner's actual
   application form, not HRP-503. HRP-503 is a *protocol* template.
 
@@ -74,6 +108,28 @@ This rule extends to MVP and forever:
 - An export endpoint refuses to render an unconfirmed letter to PDF/DOCX.
 - The Stage 5 UI surfaces the confirm action explicitly; auto-confirm is
   not allowed.
+
+## Brand kits: same draft-then-confirm pattern
+
+Every extracted institution brand kit is a draft until the analyst
+confirms in Step 4 of the `/admin/brand` wizard. `confirm_at` on
+`brand_kit_versions` is null until the analyst clicks Confirm; the
+server re-runs the WCAG-AA contrast check on confirm and refuses any
+kit with failing tokens. Rollback via `POST /api/admin/brand/rollback/{id}`
+is one DB update + an `audit_events` row.
+
+## Auth: every API route is gated except healthz
+
+The OIDC auth middleware runs ahead of every route except `/api/healthz`.
+Unauthenticated requests get 401. Until the institution's IdP is wired,
+sign-in uses the bundled Authentik broker (see admin panel → Auth tab).
+The user record carries `subject_id` (OIDC `sub` — stable identity),
+`email`, `display_name`, `institution`, `role ∈ {user, admin}`. Admin
+role is required for `/api/admin/*` and `/admin/brand`.
+
+`OPEN-B1` marker in `src/web/brand_routes.py` is the temporary
+`BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard until the
+admin-role check supplants it.
 
 ## eCFR MCP: refresh-only
 
@@ -106,6 +162,11 @@ and reconsider — that's a design.md §13 violation.
   type accepts only `"minimal" | "greater_than_minimal"`. A
   `<DeterminationOutcome>` accepts only the seven enum values from
   `determinations.outcome`. The TypeScript compiler enforces vocabulary.
+- **Theming.** Tailwind tokens reference CSS variables
+  (`hsl(var(--primary))` etc.). `<ThemeProvider>` in `main.tsx` fetches
+  `/api/brand/active` on boot and injects the CSS variable block into
+  `:root`. Defaults in `index.css` keep the app rendering when no brand
+  kit is set up.
 - **Type generation:** `npm run gen:api` runs `openapi-typescript`
   against `http://localhost:8000/openapi.json` →
   `frontend/src/api/types.gen.ts`. Re-run after backend Pydantic model
@@ -115,6 +176,10 @@ and reconsider — that's a design.md §13 violation.
 - **PDFs:** Use `react-pdf` for source-document highlighting in Stage 4.
   Never embed regulation text in components — fetch it via the API
   (which proxies the corpus loader).
+- **Accessibility:** native `<select>` elements need both `aria-label`
+  and `title` so axe/forms doesn't flag them. The shadcn `Select`
+  primitive is a real native select that passes both through. See
+  `frontend/src/pages/AdminPage.tsx` for the pattern.
 
 ## Hard constraints (design.md §3.3)
 
@@ -129,10 +194,13 @@ Wired into code, not prompt-discipline:
    gate decisions (R3), triage classification (R4), finding
    dispositions (R5), determination outcome (R6), letter confirmation
    (R6).
-4. **All LLM calls audit-logged.**
+4. **All LLM calls audit-logged.** Includes vision calls for branding
+   extraction.
 5. **Vocabulary discipline.**
 6. **Letters are drafts until confirmed.**
-7. **Stage applicability is tracked, not implicit.** Recording
+7. **Brand kits are drafts until confirmed** (WCAG-AA re-checked
+   server-side at confirm time; refuses any failing token).
+8. **Stage applicability is tracked, not implicit.** Recording
    `not_applicable` is required when a stage is short-circuited.
 
 ## Test fixtures
@@ -152,26 +220,49 @@ Wired into code, not prompt-discipline:
 `STORAGE_DIR`, applies all alembic migrations, and resets the engine
 after. The dev DB at `./irb_explorer.db` is never touched by the suite.
 
+**Important gotcha:** the dev DB is NOT auto-migrated when you pull new
+code that adds migrations. After pulling, run `make db-upgrade` against
+the dev DB or you'll see 500s on routes that touch new tables
+(`institution_brand`, `users`, `app_settings`, etc.). Tests pass
+regardless because the fixture applies migrations to a fresh temp DB.
+
 ## Pipeline orchestration
 
-[`src/pipeline.py`](src/pipeline.py) (moved from `src/web/pipeline.py`
-during R1) provides `parse_and_deidentify` plus the new short-circuit
-helpers for the applicability model. Runs as a FastAPI BackgroundTask;
-swaps to Arq at R8.
+[`src/pipeline.py`](src/pipeline.py) provides `parse_and_deidentify` plus
+short-circuit helpers for the applicability model. Runs as a FastAPI
+BackgroundTask; swaps to Arq at R8.
+
+Branding extraction has its own pipeline at
+[`src/branding/pipeline.py`](src/branding/pipeline.py):
+`extract_and_score(url) → version_id`. Runs synchronously from the
+`/api/admin/brand/extract` endpoint (will move to background-task at R8
+alongside the parsing pipeline).
 
 When you add a stage transition (any code path that flips
 `submission_stages.applicability`), record an `audit_events` row with
 `event_type` namespaced under the stage (e.g. `juris.gate_decided`,
 `triage.classified`, `determination.outcome_chosen`,
 `stage.applicability_short_circuit`, `stage.applicability_override`).
+Branding events follow the same pattern: `brand.extract_started`,
+`brand.extract_completed`, `brand.extract_vision_failed`,
+`brand.token_chosen`, `brand.kit_confirmed`, `brand.kit_rolled_back`,
+`brand.drift_detected`.
 
 ## When to leave a marker
 
 When you encounter behavior that depends on an open dependency
 (design.md §10 + §10 extensions in SME_ROADMAP.md), leave a `# OPEN:
-<which question>` comment instead of guessing. Examples already in the
-tree:
+<which question>` comment instead of guessing. Active markers:
 
+- `OPEN-B1` in `src/web/brand_routes.py` — replace
+  `BRAND_ADMIN_ENABLED` env-flag with admin-role check from `users`
+  table once auth is end-to-end.
+- `OPEN-B2` in `src/branding/extractor.py` — brand-guidelines PDF
+  parsing currently falls through to the existing PDF parsing infra; a
+  dedicated SOP-style prompt would lift extraction quality.
+- `OPEN-B3` in `src/branding/extractor.py` — non-Latin / RTL
+  institutional sites may need self-hosted typography this extractor
+  does not yet vet.
 - `src/parsing/vision_fallback.py` — `NotImplementedError` until LLM
   client exercise.
 - `corpus/ohrp_guidance/README.md` — empty pending SME selection (Q6).
@@ -183,14 +274,34 @@ make install                     # one-time per clone
 make fixtures                    # idempotent; verifies checksums
 make refresh-corpus              # operator-driven; uses eCFR MCP
 make verify-corpus-current       # drift check (informational only)
-make db-upgrade                  # alembic upgrade head
+make verify-brand-current        # brand drift check (informational only)
+make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite
+make test                        # full Python suite (187 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
+
+# Setup wizard for institution branding (after first deploy):
+#   export BRAND_ADMIN_ENABLED=true
+#   visit http://localhost:5173/admin/brand
+#   walk URL → extract → confirm tokens → confirm activation
 ```
+
+## Docker build
+
+The production image is multi-arch (linux/amd64 + linux/arm64) and
+CPU-only (no CUDA). `Dockerfile` installs `torch` + `torchvision` from
+`https://download.pytorch.org/whl/cpu` before the main project install
+runs, so docling's transitive torch dep is already satisfied and the
+~4 GB CUDA stack is skipped. See PR #6.
+
+`.github/workflows/build-image.yml` runs on every push to `main` and on
+`v*` tags. Tag pushes additionally get a cosign-signed bundle (keyless
+OIDC via GHA — see workflow comments for the verify one-liner). The
+runner runs `jlumbroso/free-disk-space` ahead of the build to make room
+for the ML deps (scikit-learn, spacy, Pillow, etc.).
 
 ## Files Claude Code should not touch without confirmation
 
@@ -200,6 +311,8 @@ PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
   Code changes are fine; *citation list* changes need SME sign-off.
 - `corpus/cfr_45_46/_meta.yaml` — corpus pin date. Updated by
   `scripts/refresh_corpus.py` only.
+- `corpus/document_requirements.yaml` — SME-owned matrix of which
+  document kinds each review type requires.
 - `design.md` — architectural source of truth. Update only when scope
   or conventions change, with a reason. Bump revision history at top.
 - `SME_REVIEW.md`, `SME_ROADMAP.md` — versioned for SME review cycles.

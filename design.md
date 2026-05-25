@@ -5,6 +5,25 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.4 — Operational subsystems landed (2026-05-25).** Most of what was
+originally scoped under Phase R8 (auth, admin, settings, retention,
+multi-provider LLM, Docker/CI) shipped early in parallel with R2, plus a
+new cross-cutting **adaptive institution branding** feature. Stage 2–6
+product logic is unchanged. New §§15–20 document the v0.4 subsystems:
+§15 branding, §16 auth + users + roles, §17 admin panel + encrypted
+settings, §18 retention sweeper + tombstones, §19 multi-provider LLM
+gateway, §20 Docker + CI/CD posture. §3.3 (hard constraints) adds an
+8th constraint: brand kits are drafts until confirmed; server re-runs
+WCAG-AA on confirm.
+
+**v0.3 — Study layer + 7-type triage + RNI (2026-05-19).** Study became
+the top-level entity; Submissions are children. 12 document kinds
+tracked at intake. Triage expanded from 3 pathways to 7 review types
+(Exempt; Expedited Other/Drug/Device; Convened Other/Drug/Device).
+`corpus/document_requirements.yaml` matrix added. "Adverse Event"
+replaced by "RNI" (Reportable New Information) per SME Rossano. No
+stage logic changes; data model + vocabulary update.
+
 **v0.2 — System Rebuild (2026-04-30).** Realigned around the canonical
 6-stage IRB workflow (Intake → Jurisdictional Determinations → Triage →
 Review → Determination → Post-Approval). The original linear-pipeline
@@ -76,14 +95,22 @@ Secondary user: Principal Investigator. Uses the system for self-check before su
 - No automated determination. Every finding, classification, and letter is
   advisory pending analyst confirmation. **Letters are drafted, never
   auto-issued.**
-- All LLM calls logged with input, output, model, prompt version, and the
-  regulation sections fed in.
+- All LLM calls logged with input, output, model, **provider**, prompt
+  version, and the regulation sections fed in. The v0.4 multi-provider
+  gateway logs the provider variant (anthropic_direct, anthropic_bedrock,
+  anthropic_vertex, openai_direct, azure_openai) on every row. Vision
+  calls (branding extraction) follow the same audit path.
 - Vocabulary discipline: use IRB terminology (exempt, expedited, convened,
-  minimal risk, greater than minimal risk). Do not use informal categories
-  like "no risk" or "high risk" anywhere in the UI or output.
+  minimal risk, greater than minimal risk, RNI). Do not use informal
+  categories like "no risk" or "high risk" or the deprecated "Adverse
+  Event" anywhere in the UI or output.
 - Stage applicability is recorded (`applicable` / `not_applicable` /
   `skipped` / `pending`) so the audit trail distinguishes "we evaluated
   this and it doesn't apply" from "we didn't get to it" (§5.13).
+- **Brand kits are drafts until confirmed (v0.4).** The setup wizard at
+  `/admin/brand` writes `brand_kit_versions` rows with `confirmed_at =
+  null`. The server re-runs WCAG-AA on confirm and refuses any kit with
+  failing tokens. See §15.
 
 ### 3.4 What "IRB Application" Means
 
@@ -919,3 +946,328 @@ between.
   the LLM-call path deterministic and the audit log readable.
 - `python -m corpus.check_mapping validate` always runs against the local
   pinned files. MCP can't be called to "rescue" a missing citation.
+
+---
+
+# v0.4 subsystems
+
+The following sections describe the operational subsystems that landed in
+v0.4 (post-v0.3 bundle). None of them changes Stage 2–6 product logic;
+they sit alongside the 6-stage spine. SME validation questions for each
+are tracked in `SME_REVIEW.md` §11.
+
+## 15. Adaptive Institution Branding
+
+### 15.1 Goal
+
+Given an institution's public website URL, derive a complete UI theme —
+colors, typography, logo, radius, light/dark intent — and apply it to
+the entire IRB Explorer chrome. Validated WCAG-AA. Reversible.
+
+The institution is a single tenant per deployment (multi-tenant is out
+of scope; see §3.2). The brand kit is therefore a singleton at runtime,
+backed by an append-only version table for rollback.
+
+### 15.2 Pipeline (`src/branding/pipeline.py`)
+
+```
+URL ──► Playwright headless render (Chromium)
+     ──► DOM/CSS/manifest scraper       (src/branding/scraper.py)
+           - <meta name="theme-color">
+           - <link rel="icon"> + apple-touch-icon
+           - <link rel="stylesheet" href="...fonts.googleapis.com...">
+           - <style> CSS hex colors
+           - OG image + site name
+     ──► Screenshot palette sampler     (src/branding/palette.py)
+           - PNG → k-means in RGB → top-k dominant colors
+     ──► Claude vision via gateway      (src/llm/client.py:call_vision)
+           - prompt: src/llm/prompts/brand_extract.py
+           - input: scraped candidates + screenshot
+           - output: BrandKitCandidates (Pydantic v2)
+           - fallback: if vision call fails, build candidates from
+                       scraped + palette and continue
+     ──► WCAG-AA contrast check         (src/branding/contrast.py)
+           - 7 token-pair checks (primary on surface, white on primary,
+             accent on surface, text on surface, text-muted on surface,
+             text on surface_alt, secondary on surface)
+           - text needs ≥4.5:1, UI needs ≥3:1
+           - failing tokens get hue-preserving substitute suggestions
+     ──► brand_kit_versions row written, confirmed_at = null
+```
+
+### 15.3 Wizard UX (`/admin/brand`)
+
+Four steps:
+
+1. **URL** — institution's main website + optional brand-guidelines URL.
+2. **Extracting** — progress stream showing each pipeline step. Each
+   step also writes an `audit_events` row (`brand.extract_started`,
+   `brand.extract_completed`, or `brand.extract_vision_failed`).
+3. **Confirm tokens** — analyst picks among candidate hexes per token,
+   sees real-time contrast feedback (client-side luminance math at
+   `frontend/src/lib/contrast.ts`). Failing tokens block the Continue
+   button. Custom hex input is also contrast-checked. Each per-token
+   decision writes a `brand.token_chosen` audit row.
+4. **Live preview + confirm** — the real chrome (not a mockup) is
+   rendered with the draft kit via CSS variables injected into
+   `:root`. Confirm calls `POST /api/admin/brand/version/{id}/confirm`,
+   which re-runs WCAG-AA server-side (defense in depth) and flips the
+   active pointer. The frontend invalidates `["brand", "active"]` and
+   the `ThemeProvider` re-fetches without a reload.
+
+### 15.4 Data model
+
+```
+institution_brand                 -- singleton (id = 1)
+  id, active_version_id, created_at, updated_at, active_version (rel)
+
+brand_kit_versions                -- immutable, append-only
+  id, source_url, source_guidelines_url, extracted_at, extracted_by,
+  raw_kit (JSON BrandKitCandidates), applied_kit (JSON BrandKit),
+  contrast_report (JSON), llm_call_id (FK), confirmed_at, confirmed_by,
+  assets (rel)
+
+brand_assets                      -- content-addressed
+  id, version_id, kind ∈ {"logo","favicon","font_woff2"},
+  sha256, mime_type, byte_size, metadata (JSON)
+```
+
+Logos and font files live at `{STORAGE_DIR}/brand/{sha256}.{ext}` —
+same pattern as LLM blobs.
+
+### 15.5 Theme delivery (`frontend/src/components/ThemeProvider.tsx`)
+
+Tailwind tokens reference CSS variables (e.g., `bg-primary` resolves to
+`background-color: hsl(var(--primary))`). The `:root` defaults in
+`frontend/src/index.css` keep the app rendering when no brand kit is
+configured. `ThemeProvider` fetches `/api/brand/active` on boot, injects
+an `<style id="brand-vars">` block with the kit's CSS variables, and
+loads Google Fonts dynamically. Step 4 of the wizard uses the same
+injection with a `useEffect` cleanup so abandoning the wizard restores
+the prior chrome.
+
+### 15.6 Hard constraints (v0.4 additions)
+
+- **Brand kits are drafts until confirmed.** Confirm re-runs WCAG-AA;
+  failing kits return 422.
+- **Branding vision call audit-logs identically to text calls.** Image
+  bytes are base64-encoded into the serialized hashing payload so the
+  SHA-256 input hash includes them.
+- **No "force AA failure" escape hatch.** SMEs explicitly chose strict
+  refusal during brainstorming (see SME_REVIEW.md §11.1).
+
+### 15.7 Drift detection
+
+`scripts/verify_brand_current.py` (invoked by `make verify-brand-current`)
+re-extracts from the active kit's source URL and diffs the resulting kit
+against the active one. Writes `brand.drift_detected` (or
+`brand.drift_check_clean`) to `audit_events`. **Never failing** — same
+posture as the eCFR drift check.
+
+### 15.8 Open dependencies
+
+- **OPEN-B1** (`src/web/brand_routes.py`): the `BRAND_ADMIN_ENABLED`
+  env-flag gate is a placeholder for the proper admin-role check once
+  the auth bundle is end-to-end (see §16).
+- **OPEN-B2** (`src/branding/extractor.py`): brand-guidelines PDF
+  parsing currently falls through to the existing PDF parsing infra; a
+  dedicated SOP-style prompt would lift quality.
+- **OPEN-B3** (`src/branding/extractor.py`): non-Latin / RTL
+  institutional sites may need self-hosted typography this extractor
+  does not yet vet.
+
+## 16. Auth — OIDC, Users, Roles
+
+### 16.1 Goal
+
+Every API route except `/api/healthz` requires a session. The
+institution's OIDC IdP is the sign-in authority. Users have a
+`role ∈ {user, admin}`; admin role unlocks `/api/admin/*` and the
+brand wizard.
+
+### 16.2 Components
+
+- `src/auth/` — OIDC flow (`oidc.py`), session lifecycle, cookie
+  handling. Uses `authlib`'s OIDC client (`authlib.jose` for JWT
+  decode; the library is in a deprecation transition — see CLAUDE.md
+  notes).
+- `src/api/auth.py` — sign-in, callback, sign-out, `me` endpoints.
+- `users` table (migration 0010) — `subject_id` (OIDC `sub`, stable),
+  `email`, `display_name`, `institution`, `role`, `created_at`,
+  `last_login_at`.
+
+### 16.3 Default IdP — bundled Authentik broker
+
+For the pilot, the deployment ships with a bundled Authentik broker so
+the institutional IdP integration doesn't block the demo. Configured
+via the admin panel → Auth tab. Switching to the institution's real
+IdP is one settings change; no code redeploys.
+
+### 16.4 Sessions
+
+JWT-backed, signed with `SETTINGS_ENCRYPTION_KEY`. 12 h lifetime by
+default. Sign-out clears the cookie; **does not** revoke at the IdP.
+Future R8 work: opaque session tokens with server-side revocation.
+
+### 16.5 Audit log integration
+
+`audit_events.user_id_fk` (nullable, migration 0010) joins to `users`.
+Pre-auth audit rows keep the legacy string `user_id` field for
+grep-friendly continuity. Every event written under an authenticated
+session populates both columns.
+
+### 16.6 Open dependencies
+
+- Which institutional IdP, with which discovery URL?
+- Admin-role provisioning model — see SME_REVIEW.md §11.2.
+- Session lifetime + revocation policy.
+
+## 17. Admin Panel + Encrypted Settings Store
+
+### 17.1 Goal
+
+Runtime configuration without code redeploys. Sensitive values (OIDC
+secret, S3 credentials, LLM API keys) encrypted at rest.
+
+### 17.2 Storage
+
+`app_settings` table (migration 0009) — one row per settings group
+(auth, storage, llm, retention). Each row holds Fernet-encrypted JSON
+bytes. Encryption key from `SETTINGS_ENCRYPTION_KEY` at startup; app
+refuses to start without it.
+
+Read/write through `src/settings/store.py` exclusively. No other code
+touches `app_settings` directly. All changes write an `audit_events`
+row with the prior value (encrypted) so a change-control trail exists.
+
+### 17.3 Admin panel (`/admin`)
+
+Five tabs (admin-role only):
+
+1. **Auth** — OIDC issuer, client id, secret (sealed), mode.
+2. **Storage** — local vs S3-compatible, bucket, credentials.
+3. **LLM** — provider + model per call type (de-id, jurisdictional,
+   branding vision).
+4. **Retention** — sweep cadence + per-document-kind retention windows.
+5. **Users** — list, role updates.
+
+### 17.4 Open dependencies
+
+- Key custody and rotation policy — see SME_REVIEW.md §11.6.
+- Whether to add finer-grained sub-roles ("auth admin", "LLM admin").
+
+## 18. Retention Sweeper + Tombstones
+
+### 18.1 Goal
+
+Comply with the institution's records-retention policy without losing
+the audit trail.
+
+### 18.2 Mechanism (`src/retention/sweeper.py`)
+
+Scheduled (or on-demand via `POST /api/admin/retention/sweep`) job that:
+
+1. For each `documents` row whose `created_at` exceeds the configured
+   retention window for that document kind: writes
+   `retention_purged_at = now`, deletes the blob files from
+   `{STORAGE_DIR}/`, leaves the row intact.
+2. Same pattern for `llm_calls`: writes `retention_purged_at`, deletes
+   the `{STORAGE_DIR}/llm/{sha256}.txt` blob, leaves the row's hash
+   columns intact.
+3. Writes an `audit_events` row with per-kind counts.
+
+The DB rows survive forever — `retention_purged_at` is the tombstone.
+
+### 18.3 Configuration
+
+Per-kind windows in the admin panel → Retention tab. No sensible
+defaults exist; the institution's Records-Management policy is the
+source of truth. The sweeper refuses to run with zero-day windows
+(safety guard).
+
+### 18.4 Open dependencies
+
+- Per-kind retention windows — see SME_REVIEW.md §11.4.
+- Whether de-identified documents get a longer window than originals.
+- Sweep cadence — nightly / weekly / manual.
+
+## 19. Multi-Provider LLM Gateway
+
+### 19.1 Goal
+
+Run different LLM call types against different providers, so PHI-bearing
+calls can stay on a BAA-covered endpoint while non-PHI calls (e.g.,
+branding extraction) can use the most capable model directly.
+
+### 19.2 Architecture
+
+- `src/llm/providers/base.py` — `Provider` Protocol + `ProviderName`
+  Literal + `ProviderResult` dataclass.
+- `src/llm/providers/anthropic_p.py` — handles `anthropic_direct`,
+  `anthropic_bedrock`, `anthropic_vertex` via the official Anthropic
+  SDK + `anthropic[bedrock,vertex]` extras.
+- `src/llm/providers/openai_p.py` — handles `openai_direct` and
+  `azure_openai` via the official OpenAI SDK.
+- `src/llm/client.py:call(...)` and `call_vision(...)` accept a
+  `provider: ProviderName` argument and dispatch through a
+  `provider_factory`. The audit-logging path is identical across all
+  variants; `llm_calls.provider` records the variant.
+
+### 19.3 Selection model
+
+Per-call-type defaults configurable in the admin panel → LLM tab.
+Today's call types: PHI verification, jurisdictional Gates A/B/C
+(when wired), brand extraction (vision). Each can map to any of the
+five provider variants.
+
+### 19.4 Open dependencies
+
+- BAA-eligibility of each variant — see SME_REVIEW.md §11.5.
+- Whether to disable non-BAA-eligible variants in production.
+
+## 20. Docker + CI/CD Posture
+
+### 20.1 Image
+
+Three-stage build (`Dockerfile`):
+
+1. `frontend-builder` — `node:20-alpine`, `npm ci` + `vite build`.
+2. `python-builder` — `python:3.12-slim`, installs `torch` +
+   `torchvision` from the CPU-only PyTorch index FIRST, then the rest
+   of `pyproject.toml`'s deps. CPU-only is deliberate: docling pulls
+   torch transitively, and absent the pre-install, pip pulls the
+   CUDA-flavored wheel + the entire nvidia stack (~4 GB).
+3. `runtime` — `python:3.12-slim` + libpq5 + ca-certificates. Non-root
+   user `app` (UID 1001). Copies the venv from python-builder and
+   `frontend/dist` from frontend-builder.
+
+Healthcheck: `python -c "urllib.request.urlopen('http://127.0.0.1:8000/api/healthz')"`
+every 30 s. `CMD` runs `alembic upgrade head && uvicorn app:create_app --factory ...`.
+
+### 20.2 CI/CD (`.github/workflows/build-image.yml`)
+
+Triggers: push to `main`, push to tag `v*`, manual dispatch.
+
+Steps:
+1. Checkout
+2. `jlumbroso/free-disk-space` — frees ~30 GB by removing
+   pre-installed Haskell/.NET/Android SDK/large-packages/swap.
+   Required because the ML deps don't fit in the default ~14 GB free.
+3. QEMU + Buildx setup
+4. Login to GHCR
+5. `docker/metadata-action` — computes `:main`, `:sha-XXXXX`, `:vX.Y.Z`
+   tags.
+6. `docker/build-push-action` — multi-arch (linux/amd64 + linux/arm64),
+   provenance + SBOM attestations on.
+7. **Cosign sign** (on `v*` tag pushes only) — keyless OIDC via GHA.
+   Verify one-liner is in the workflow header comment.
+
+### 20.3 Open dependencies
+
+- Production hosting environment (R8 final stretch).
+- Arq migration for background tasks (today: FastAPI BackgroundTask
+  + sync extraction).
+- Postgres migration from SQLite (R8).
+
+---
+
