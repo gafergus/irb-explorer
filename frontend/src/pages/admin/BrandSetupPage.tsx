@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { postBrandExtract, getBrandExtractStatus, type ExtractStatus, type BrandKit } from "@/api/client";
+import { useState, useEffect, useMemo } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { postBrandExtract, getBrandExtractStatus, postBrandConfirm, type ExtractStatus, type BrandKit } from "@/api/client";
+import { applyKitToRoot, loadFonts } from "@/lib/applyKit";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { contrastRatio, HEX_RE } from "@/lib/contrast";
@@ -212,7 +213,82 @@ function ConfirmTokensPanel({
   );
 }
 
-// Placeholder implemented in next task.
-function PreviewAndConfirmPanel(_props: { versionId: number; appliedKit: BrandKit }) {
-  return <Card className="p-4"><p>Preview UI in Task 14.</p></Card>;
+function PreviewAndConfirmPanel({
+  versionId, appliedKit,
+}: { versionId: number; appliedKit: BrandKit }) {
+  const queryClient = useQueryClient();
+
+  const cssVars = useMemo(() => synthCssVars(appliedKit), [appliedKit]);
+
+  useEffect(() => {
+    const fake: any = { kit: appliedKit, css_variables: cssVars, version_id: versionId, source_url: "", logo_url: null, favicon_url: null };
+    applyKitToRoot(fake);
+    loadFonts(fake);
+  }, [cssVars, appliedKit, versionId]);
+
+  const confirmMutation = useMutation({
+    mutationFn: () => postBrandConfirm(versionId, appliedKit, []),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["brand", "active"] });
+    },
+  });
+
+  return (
+    <Card className="p-4">
+      <h2 className="font-medium mb-2">Live preview</h2>
+      <p className="text-sm text-muted-foreground mb-3">
+        Open any other tab in IRB Explorer to see the kit applied. Confirm
+        when ready — the active brand kit flips atomically.
+      </p>
+      <Button onClick={() => confirmMutation.mutate()} disabled={confirmMutation.isPending}>
+        {confirmMutation.isPending ? "Confirming…" : "Confirm & activate"}
+      </Button>
+      {confirmMutation.isSuccess && (
+        <p className="text-green-700 mt-3 text-sm">
+          Activated. Navigating to /admin/brand reloads the brand kit on next request.
+        </p>
+      )}
+      {confirmMutation.isError && (
+        <p className="text-destructive mt-3 text-sm">{String(confirmMutation.error)}</p>
+      )}
+    </Card>
+  );
+}
+
+function rgbHex(hex: string) {
+  const h = hex.replace("#", "");
+  return [parseInt(h.substr(0,2),16), parseInt(h.substr(2,2),16), parseInt(h.substr(4,2),16)];
+}
+function hexToHsl(hex: string): string {
+  const [R,G,B] = rgbHex(hex).map(v => v/255);
+  const max = Math.max(R,G,B), min = Math.min(R,G,B), l = (max+min)/2;
+  let h = 0, s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === R) h = (G - B) / d + (G < B ? 6 : 0);
+    else if (max === G) h = (B - R) / d + 2;
+    else h = (R - G) / d + 4;
+    h /= 6;
+  }
+  return `${Math.round(h*360)} ${Math.round(s*100)}% ${Math.round(l*100)}%`;
+}
+function synthCssVars(kit: BrandKit): string {
+  return `:root {
+  --primary: ${hexToHsl(kit.primary)};
+  --primary-foreground: ${hexToHsl(kit.surface)};
+  --secondary: ${hexToHsl(kit.secondary)};
+  --secondary-foreground: ${hexToHsl(kit.surface)};
+  --accent: ${hexToHsl(kit.accent)};
+  --accent-foreground: ${hexToHsl(kit.surface)};
+  --background: ${hexToHsl(kit.surface)};
+  --foreground: ${hexToHsl(kit.text)};
+  --muted: ${hexToHsl(kit.surface_alt)};
+  --muted-foreground: ${hexToHsl(kit.text_muted)};
+  --surface: ${hexToHsl(kit.surface)};
+  --surface-alt: ${hexToHsl(kit.surface_alt)};
+  --radius: ${kit.radius_px}px;
+  --font-body: "${kit.body_font.family}";
+  --font-heading: "${kit.heading_font.family}";
+}`;
 }
