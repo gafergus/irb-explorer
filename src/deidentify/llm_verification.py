@@ -83,6 +83,7 @@ def verify_with_llm(
 
     runner = call_fn or llm_call
     chosen_model = model or settings.phi_verification_model
+    chosen_provider = settings.phi_verification_provider
     call_ids: list[str] = []
     api_error: Exception | None = None
 
@@ -90,6 +91,7 @@ def verify_with_llm(
         user_prompt = render_user_prompt(presidio_result.redacted_text, strict=strict)
         try:
             result = runner(
+                provider=chosen_provider,
                 prompt_id=PROMPT_ID,
                 prompt_version=PROMPT_VERSION,
                 model=chosen_model,

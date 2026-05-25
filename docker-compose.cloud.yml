@@ -1,0 +1,17 @@
+# IRB Explorer — cloud deployment overlay. **STUB — deferred to a later phase.**
+#
+# The v0.3 plan ships on-prem only; cloud deployment is tracked as a
+# documented future-state. When that lands, this overlay will:
+#
+# - Drop the `db` service in favor of a managed Postgres (DO Managed
+#   Postgres / Neon / Crunchy Bridge) referenced via DATABASE_URL.
+# - Drop the `app_storage` volume in favor of object storage (DO Spaces,
+#   Cloudflare R2) configured via StorageSettings (S3-compatible).
+# - Keep `caddy` + `app` + `authentik*`; their config doesn't change.
+# - Add explicit resource limits.
+#
+# Usage when cloud is ready:
+#   docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d
+#
+# See the v0.3 plan's "Cloud deployment hooks" section for the rationale
+# and the future-state architecture.

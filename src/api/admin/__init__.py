@@ -1,0 +1,25 @@
+"""Admin-only API surface.
+
+All routes here require the caller to have the `admin` role; non-admins
+get 403. Mount via `app.include_router(admin_router)`; the router groups
+sub-routers per concern (settings, users).
+"""
+
+from fastapi import APIRouter, Depends
+
+from auth.dependency import require_admin
+
+from .retention import router as retention_router
+from .settings import router as settings_router
+from .users import router as users_router
+
+router = APIRouter(
+    prefix="/api/admin",
+    tags=["admin"],
+    dependencies=[Depends(require_admin)],
+)
+router.include_router(settings_router)
+router.include_router(users_router)
+router.include_router(retention_router)
+
+__all__ = ["router"]

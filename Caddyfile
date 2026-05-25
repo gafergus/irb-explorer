@@ -1,0 +1,28 @@
+# IRB Explorer — Caddy reverse-proxy config.
+#
+# - Lets Encrypt is on by default; APP_HOSTNAME must resolve publicly for
+#   ACME to succeed. For internal-CA / wildcard-cert deployments, replace
+#   the top-level `{$APP_HOSTNAME}` block with a `tls /path/to/cert
+#   /path/to/key` line and remove the `acme_dns` directive.
+# - /api/auth/* routes to Authentik on :9000.
+# - All other /* routes to the FastAPI app on :8000 (which also serves the
+#   React SPA when SERVE_FRONTEND=True).
+
+{$APP_HOSTNAME} {
+    encode zstd gzip
+
+    # SSO flows live on Authentik
+    handle /application/* {
+        reverse_proxy authentik:9000
+    }
+    handle /-/* {
+        reverse_proxy authentik:9000
+    }
+    handle /if/* {
+        reverse_proxy authentik:9000
+    }
+
+    handle /* {
+        reverse_proxy app:8000
+    }
+}

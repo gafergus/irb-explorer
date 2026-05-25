@@ -46,19 +46,50 @@ def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
 
     prev_db_url = os.environ.get("DATABASE_URL")
     prev_storage = os.environ.get("STORAGE_DIR")
+    prev_key = os.environ.get("SETTINGS_ENCRYPTION_KEY")
+    prev_auth = os.environ.get("AUTH_ENABLED")
     os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
     os.environ["STORAGE_DIR"] = str(storage_dir)
     os.environ.setdefault("ANTHROPIC_API_KEY", "test-stub-key")
+    # Default: existing route tests should not need to construct OIDC
+    # tokens. Suites that exercise the auth machinery explicitly flip this
+    # back to True via monkeypatch.
+    os.environ["AUTH_ENABLED"] = "False"
+    # Per-test Fernet key. The store's module-level cache is reset just
+    # below so this key actually takes effect; tests that need a different
+    # key (e.g. wrong-key decryption errors) monkeypatch + reset themselves.
+    from cryptography.fernet import Fernet
 
-    # Reset cached engine before applying migrations against the new URL.
+    os.environ["SETTINGS_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
+    # Pydantic Settings reads .env in addition to process env; a developer's
+    # local .env may disable the verifier. Force the flag on for tests that
+    # exercise the verifier (those that need it off monkeypatch get_settings).
+    prev_phi_flag = os.environ.get("PHI_LLM_VERIFICATION_ENABLED")
+    os.environ["PHI_LLM_VERIFICATION_ENABLED"] = "True"
+
+    # Reset cached engine + Fernet before applying migrations against the
+    # new URL. The settings store may not be importable in every test
+    # environment (e.g. before cryptography is installed) — be lenient.
     from db.session import reset_engine
 
     reset_engine()
+    try:
+        from settings.store import reset_fernet_cache
+
+        reset_fernet_cache()
+    except ImportError:
+        pass
     _apply_migrations()
 
     yield db_path
 
     reset_engine()
+    try:
+        from settings.store import reset_fernet_cache
+
+        reset_fernet_cache()
+    except ImportError:
+        pass
     if prev_db_url is None:
         os.environ.pop("DATABASE_URL", None)
     else:
@@ -67,6 +98,18 @@ def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
         os.environ.pop("STORAGE_DIR", None)
     else:
         os.environ["STORAGE_DIR"] = prev_storage
+    if prev_key is None:
+        os.environ.pop("SETTINGS_ENCRYPTION_KEY", None)
+    else:
+        os.environ["SETTINGS_ENCRYPTION_KEY"] = prev_key
+    if prev_phi_flag is None:
+        os.environ.pop("PHI_LLM_VERIFICATION_ENABLED", None)
+    else:
+        os.environ["PHI_LLM_VERIFICATION_ENABLED"] = prev_phi_flag
+    if prev_auth is None:
+        os.environ.pop("AUTH_ENABLED", None)
+    else:
+        os.environ["AUTH_ENABLED"] = prev_auth
 
 
 def _apply_migrations() -> None:

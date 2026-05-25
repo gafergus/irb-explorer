@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -73,6 +73,11 @@ class LLMCallStatus(StrEnum):
     API_ERROR = "api_error"
 
 
+class UserRole(StrEnum):
+    USER = "user"
+    ADMIN = "admin"
+
+
 class StageName(StrEnum):
     INTAKE = "intake"
     JURISDICTIONAL = "jurisdictional"
@@ -135,6 +140,9 @@ class Submission(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     analyst_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    analyst_user_id_fk: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
     triage_classification: Mapped[str | None] = mapped_column(String(32), nullable=True)
     triage_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -163,6 +171,9 @@ class Document(Base):
     presidio_span_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     llm_added_span_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    retention_purged_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
 
     submission: Mapped["Submission"] = relationship(back_populates="documents")
 
@@ -178,6 +189,7 @@ class LLMCall(Base):
     prompt_id: Mapped[str] = mapped_column(String(64))
     prompt_version: Mapped[str] = mapped_column(String(32))
     model: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     input_hash: Mapped[str] = mapped_column(String(64), index=True)
     output_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     sections_referenced: Mapped[list | None] = mapped_column(JSON, nullable=True)
@@ -186,6 +198,9 @@ class LLMCall(Base):
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=LLMCallStatus.OK)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retention_purged_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
 
 
 class AuditEvent(Base):
@@ -194,6 +209,9 @@ class AuditEvent(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
     user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_id_fk: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
     submission_id: Mapped[str | None] = mapped_column(
         ForeignKey("submissions.id"), nullable=True, index=True
     )
@@ -227,6 +245,52 @@ class SubmissionStage(Base):
     short_circuit_source_event_id: Mapped[str | None] = mapped_column(
         ForeignKey("audit_events.id"), nullable=True
     )
+
+
+class AppSetting(Base):
+    """One row per settings group (auth, storage, llm, retention).
+
+    `value_encrypted` is the Fernet-encrypted JSON of the group's Pydantic
+    model. Reads/writes go through src/settings/store.py; nothing else in the
+    codebase should touch this table directly.
+    """
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value_encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class User(Base):
+    """OIDC-backed user record.
+
+    Created or updated on every successful sign-in. `subject_id` is the OIDC
+    `sub` claim — the stable identifier the IdP assigns. Email may change
+    across sign-ins (institutional address rewrites etc.); subject_id is the
+    join key.
+
+    The audit trail still uses the string `audit_events.user_id` field
+    (User.id) for grep-friendly continuity with pre-auth rows; new code
+    populates `audit_events.user_id_fk` for joinable queries.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    subject_id: Mapped[str] = mapped_column(
+        String(255), unique=True, index=True, nullable=False
+    )
+    email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    institution: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    role: Mapped[str] = mapped_column(
+        String(16), default=UserRole.USER, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class InstitutionBrand(Base):

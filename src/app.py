@@ -3,6 +3,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from api.admin import router as admin_router
+from api.auth import router as auth_router
+from api.health import router as health_router
 from api.submissions import router as submissions_router
 from api.studies import router as studies_router
 from config import get_settings
@@ -26,6 +29,9 @@ def create_app() -> FastAPI:
     from web.brand_routes import router as brand_router
 
     app.include_router(web_router)
+    app.include_router(health_router)
+    app.include_router(auth_router)
+    app.include_router(admin_router)
     app.include_router(submissions_router)
     app.include_router(studies_router)
     app.include_router(brand_router)

@@ -21,6 +21,7 @@ from api.schemas import (
     SubmissionOut,
 )
 from api.stages import derive_current_stage, get_stages, initialize_stages
+from auth.dependency import get_current_user
 from db.models import (
     AuditEvent,
     DocumentKind,
@@ -36,7 +37,11 @@ from db.session import get_session
 from ingest.upload import attach_document
 from pipeline import parse_and_deidentify
 
-router = APIRouter(prefix="/api/studies", tags=["studies"])
+router = APIRouter(
+    prefix="/api/studies",
+    tags=["studies"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.post("", response_model=StudyCreated, status_code=201)

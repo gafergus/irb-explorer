@@ -3,6 +3,10 @@
 DRAFT — pending SME review.
 Bump PROMPT_VERSION on any text change.
 
+# OPEN: validated against Claude only — non-Anthropic providers (OpenAI/Azure)
+# will need SME validation before this prompt is trusted under those
+# deployments. See multi-provider plan, Phase 2.
+
 Anchored on OHRP "Guidance on Engagement of Institutions in Human
 Subjects Research." This guidance is not currently in the pinned corpus
 under `corpus/ohrp_guidance/` — see SME_REVIEW.md §1.5; SMEs select the
