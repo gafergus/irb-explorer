@@ -221,9 +221,16 @@ function PreviewAndConfirmPanel({
   const cssVars = useMemo(() => synthCssVars(appliedKit), [appliedKit]);
 
   useEffect(() => {
+    const prior = document.getElementById("brand-vars")?.textContent ?? "";
     const fake: any = { kit: appliedKit, css_variables: cssVars, version_id: versionId, source_url: "", logo_url: null, favicon_url: null };
     applyKitToRoot(fake);
     loadFonts(fake);
+    return () => {
+      // Restore prior brand variables on unmount unless we already confirmed
+      // (in which case the parent's ThemeProvider re-fetch will paint the right kit).
+      const style = document.getElementById("brand-vars") as HTMLStyleElement | null;
+      if (style) style.textContent = prior;
+    };
   }, [cssVars, appliedKit, versionId]);
 
   const confirmMutation = useMutation({
