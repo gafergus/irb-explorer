@@ -29,7 +29,8 @@ from db.models import (
 from db.session import SessionLocal
 from deidentify.llm_verification import verify_with_llm
 from deidentify.presidio_pass import deidentify_text
-from llm.client import LLMResult, _persist_blob, _serialize_messages
+from ingest.storage import write_llm_blob as _persist_blob
+from llm.client import LLMResult, _serialize_messages
 
 
 SYNTHETIC = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_phi" / "clinical_excerpt.md"
@@ -60,6 +61,7 @@ def _stub_call(**kwargs: Any) -> LLMResult:
     return LLMResult(
         text=body,
         model=kwargs["model"],
+        provider=kwargs["provider"],
         prompt_id=kwargs["prompt_id"],
         prompt_version=kwargs["prompt_version"],
         input_hash="x",
@@ -77,7 +79,9 @@ def test_audit_log_records_full_deid_path(monkeypatch: pytest.MonkeyPatch) -> No
     assert presidio_result.span_count > 0  # sanity
 
     with SessionLocal() as session:
-        study = Study(title="Audit log test", pi_name="Test PI")
+        # v0.3 schema: Submission.study_id is NOT NULL — every submission
+        # belongs to a Study, so we create one here as test scaffolding.
+        study = Study(title="Test Study", pi_name="Test PI")
         session.add(study)
         session.flush()
         submission = Submission(study_id=study.id, status="parsed")

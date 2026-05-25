@@ -1,0 +1,687 @@
+/**
+ * Admin panel — five tabs over the four runtime-config groups and the
+ * users table.
+ *
+ * Each panel is a controlled form that mirrors the matching
+ * `src/api/admin/settings.py` shape. Secret fields show "********" on
+ * load and are interpreted by the server as "leave unchanged" if
+ * submitted unchanged.
+ */
+
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { toast } from "sonner";
+
+import type {
+  AdminUser,
+  AuthSettings,
+  LLMProvider,
+  LLMSettings,
+  RetentionSettings,
+  StorageSettings,
+} from "@/api/admin";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs";
+import {
+  useAuthSettings,
+  useCurrentUser,
+  useLLMSettings,
+  usePatchUserRole,
+  usePutAuthSettings,
+  usePutLLMSettings,
+  usePutRetentionSettings,
+  usePutStorageSettings,
+  useRetentionSettings,
+  useRunRetentionSweep,
+  useStorageSettings,
+  useUsers,
+} from "@/hooks/useAdmin";
+
+export default function AdminPage() {
+  const me = useCurrentUser();
+
+  if (me.isLoading) {
+    return (
+      <div className="mx-auto max-w-5xl p-8 text-sm text-muted-foreground">
+        Loading…
+      </div>
+    );
+  }
+  if (me.error || !me.data) {
+    return (
+      <div className="mx-auto max-w-5xl p-8 text-sm text-destructive">
+        {String(me.error ?? "Sign-in required")}
+      </div>
+    );
+  }
+  if (me.data.role !== "admin") {
+    return (
+      <div className="mx-auto max-w-5xl p-8">
+        <Card>
+          <CardHeader>
+            <CardTitle>Admin only</CardTitle>
+            <CardDescription>
+              You're signed in as {me.data.email} ({me.data.role}). The
+              admin panel is restricted to administrators.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl p-8">
+      <header className="mb-8 flex items-baseline justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Admin Settings
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Signed in as {me.data.email}
+          </p>
+        </div>
+        <Button asChild variant="outline">
+          <Link to="/">Back to dashboard</Link>
+        </Button>
+      </header>
+
+      <Tabs defaultValue="auth">
+        <TabsList>
+          <TabsTrigger value="auth">Authentication</TabsTrigger>
+          <TabsTrigger value="storage">Storage</TabsTrigger>
+          <TabsTrigger value="llm">LLM Provider</TabsTrigger>
+          <TabsTrigger value="retention">Retention</TabsTrigger>
+          <TabsTrigger value="users">Users</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="auth">
+          <AuthPanel />
+        </TabsContent>
+        <TabsContent value="storage">
+          <StoragePanel />
+        </TabsContent>
+        <TabsContent value="llm">
+          <LLMPanel />
+        </TabsContent>
+        <TabsContent value="retention">
+          <RetentionPanel />
+        </TabsContent>
+        <TabsContent value="users">
+          <UsersPanel />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+// --- Authentication panel --------------------------------------------------
+
+function AuthPanel() {
+  const q = useAuthSettings();
+  const mut = usePutAuthSettings();
+  const [form, setForm] = useState<AuthSettings | null>(null);
+
+  useEffect(() => {
+    if (q.data) setForm(q.data);
+  }, [q.data]);
+
+  if (!form) return <PanelLoading error={q.error} />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>OIDC / SAML</CardTitle>
+        <CardDescription>
+          Choose how analysts authenticate. The bundled Authentik service
+          can act as a SAML→OIDC broker; direct OIDC skips it when the
+          partner IdP speaks OIDC natively.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Field label="Mode">
+          <Select
+            aria-label="Authentication mode"
+            title="Authentication mode"
+            value={form.mode}
+            onChange={(e) =>
+              setForm({ ...form, mode: e.target.value as typeof form.mode })
+            }
+          >
+            <option value="authentik_bundled">
+              Authentik (bundled broker)
+            </option>
+            <option value="direct_oidc">Direct OIDC</option>
+          </Select>
+        </Field>
+        <Field label="OIDC issuer URL">
+          <Input
+            value={form.oidc_issuer ?? ""}
+            placeholder="https://idp.partner.edu/realm"
+            onChange={(e) =>
+              setForm({ ...form, oidc_issuer: e.target.value || null })
+            }
+          />
+        </Field>
+        <Field label="OIDC client ID">
+          <Input
+            value={form.oidc_client_id ?? ""}
+            placeholder="irb-explorer"
+            onChange={(e) =>
+              setForm({ ...form, oidc_client_id: e.target.value || null })
+            }
+          />
+        </Field>
+        <Field
+          label="OIDC client secret"
+          help="Type a new value to change. Leave as “********” to keep the stored value."
+        >
+          <Input
+            type="password"
+            value={form.oidc_client_secret ?? ""}
+            onChange={(e) =>
+              setForm({ ...form, oidc_client_secret: e.target.value || null })
+            }
+          />
+        </Field>
+        <Field
+          label="Allowed email pattern (regex)"
+          help="Leave empty to allow any email the IdP authenticates."
+        >
+          <Input
+            value={form.allowed_email_pattern ?? ""}
+            placeholder=".*@partner\\.edu$"
+            onChange={(e) =>
+              setForm({
+                ...form,
+                allowed_email_pattern: e.target.value || null,
+              })
+            }
+          />
+        </Field>
+        <Field label="Admin emails (comma-separated)">
+          <Input
+            value={form.admin_emails.join(", ")}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                admin_emails: e.target.value
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              })
+            }
+          />
+        </Field>
+        <SaveBar
+          mutation={mut}
+          onClick={() => mut.mutate(form, { onSuccess: () => toast.success("Auth settings saved") })}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+// --- Storage panel ---------------------------------------------------------
+
+function StoragePanel() {
+  const q = useStorageSettings();
+  const mut = usePutStorageSettings();
+  const [form, setForm] = useState<StorageSettings | null>(null);
+
+  useEffect(() => {
+    if (q.data) setForm(q.data);
+  }, [q.data]);
+
+  if (!form) return <PanelLoading error={q.error} />;
+
+  const isS3 = form.backend === "s3";
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Blob storage</CardTitle>
+        <CardDescription>
+          Filesystem is the default. S3-compatible covers MinIO, Ceph,
+          NetApp StorageGRID, DO Spaces, Cloudflare R2.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Field label="Backend">
+          <Select
+            aria-label="Storage backend"
+            title="Storage backend"
+            value={form.backend}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                backend: e.target.value as typeof form.backend,
+              })
+            }
+          >
+            <option value="local">Filesystem (STORAGE_DIR)</option>
+            <option value="s3">S3-compatible</option>
+          </Select>
+        </Field>
+        {isS3 && (
+          <>
+            <Field label="Bucket">
+              <Input
+                value={form.s3_bucket ?? ""}
+                onChange={(e) =>
+                  setForm({ ...form, s3_bucket: e.target.value || null })
+                }
+              />
+            </Field>
+            <Field
+              label="Endpoint URL"
+              help="Leave empty for AWS-native S3; required for MinIO, R2, Spaces, etc."
+            >
+              <Input
+                value={form.s3_endpoint_url ?? ""}
+                placeholder="https://minio.internal:9000"
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    s3_endpoint_url: e.target.value || null,
+                  })
+                }
+              />
+            </Field>
+            <Field label="Region">
+              <Input
+                value={form.s3_region ?? ""}
+                placeholder="us-east-1"
+                onChange={(e) =>
+                  setForm({ ...form, s3_region: e.target.value || null })
+                }
+              />
+            </Field>
+            <Field label="Access key ID">
+              <Input
+                value={form.s3_access_key_id ?? ""}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    s3_access_key_id: e.target.value || null,
+                  })
+                }
+              />
+            </Field>
+            <Field
+              label="Secret access key"
+              help="Leave as “********” to keep the stored value."
+            >
+              <Input
+                type="password"
+                value={form.s3_secret_access_key ?? ""}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    s3_secret_access_key: e.target.value || null,
+                  })
+                }
+              />
+            </Field>
+          </>
+        )}
+        <SaveBar
+          mutation={mut}
+          onClick={() =>
+            mut.mutate(form, {
+              onSuccess: () => toast.success("Storage settings saved"),
+            })
+          }
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+// --- LLM panel -------------------------------------------------------------
+
+const LLM_PROVIDERS: { value: LLMProvider; label: string }[] = [
+  { value: "anthropic_direct", label: "Anthropic (direct)" },
+  { value: "anthropic_bedrock", label: "AWS Bedrock (Claude)" },
+  { value: "anthropic_vertex", label: "GCP Vertex AI (Claude)" },
+  { value: "openai_direct", label: "OpenAI (direct)" },
+  { value: "azure_openai", label: "Azure OpenAI" },
+];
+
+function LLMPanel() {
+  const q = useLLMSettings();
+  const mut = usePutLLMSettings();
+  const [form, setForm] = useState<LLMSettings | null>(null);
+
+  useEffect(() => {
+    if (q.data) setForm(q.data);
+  }, [q.data]);
+
+  if (!form) return <PanelLoading error={q.error} />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>LLM provider</CardTitle>
+        <CardDescription>
+          Provider-specific credentials live in process env (Anthropic
+          API key, AWS/GCP/Azure creds) for now and move into this panel
+          in a follow-up. Model strings are provider-native.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Field label="Provider">
+          <Select
+            aria-label="LLM provider"
+            title="LLM provider"
+            value={form.provider}
+            onChange={(e) =>
+              setForm({ ...form, provider: e.target.value as LLMProvider })
+            }
+          >
+            {LLM_PROVIDERS.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field
+          label="Model"
+          help="Direct Anthropic: claude-opus-4-6. Bedrock: anthropic.claude-opus-4-…-v1:0. Vertex: claude-opus-4-6@2025… OpenAI: gpt-5. Azure: your deployment name."
+        >
+          <Input
+            value={form.model}
+            onChange={(e) => setForm({ ...form, model: e.target.value })}
+          />
+        </Field>
+        <SaveBar
+          mutation={mut}
+          onClick={() =>
+            mut.mutate(form, {
+              onSuccess: () => toast.success("LLM settings saved"),
+            })
+          }
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+// --- Retention panel -------------------------------------------------------
+
+function RetentionPanel() {
+  const q = useRetentionSettings();
+  const mut = usePutRetentionSettings();
+  const sweep = useRunRetentionSweep();
+  const [form, setForm] = useState<RetentionSettings | null>(null);
+
+  useEffect(() => {
+    if (q.data) setForm(q.data);
+  }, [q.data]);
+
+  if (!form) return <PanelLoading error={q.error} />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Retention</CardTitle>
+        <CardDescription>
+          Sweeper deletes blob storage objects past the window and writes
+          a tombstone on the owning DB row. Floor is 1095 days (3 years)
+          per regulatory hygiene; the server rejects shorter windows.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Field
+          label="Originals (days)"
+          help="Applies to uploaded PDFs, parsed JSON, deidentified JSON."
+        >
+          <Input
+            type="number"
+            min={1095}
+            value={form.originals_days}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                originals_days: Number(e.target.value) || form.originals_days,
+              })
+            }
+          />
+        </Field>
+        <Field label="LLM call transcripts (days)">
+          <Input
+            type="number"
+            min={1095}
+            value={form.llm_blobs_days}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                llm_blobs_days:
+                  Number(e.target.value) || form.llm_blobs_days,
+              })
+            }
+          />
+        </Field>
+        <Field
+          label="Sweep schedule (UTC cron)"
+          help="When the retention sweeper runs. Default: 03:00 daily."
+        >
+          <Input
+            value={form.sweep_cron}
+            placeholder="0 3 * * *"
+            onChange={(e) => setForm({ ...form, sweep_cron: e.target.value })}
+          />
+        </Field>
+        <SaveBar
+          mutation={mut}
+          onClick={() =>
+            mut.mutate(form, {
+              onSuccess: () => toast.success("Retention settings saved"),
+              onError: (err) => toast.error(String(err)),
+            })
+          }
+        />
+        <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
+          <div className="text-xs text-muted-foreground">
+            Run the sweeper now to purge past-window blobs and tombstone
+            their rows. Idempotent.
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={sweep.isPending}
+            onClick={() =>
+              sweep.mutate(undefined, {
+                onSuccess: (r) =>
+                  toast.success(
+                    `Swept: ${r.documents_purged} documents, ${r.llm_calls_purged} LLM calls`,
+                  ),
+                onError: (err) => toast.error(String(err)),
+              })
+            }
+          >
+            {sweep.isPending ? "Sweeping…" : "Run sweep now"}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// --- Users panel -----------------------------------------------------------
+
+function UsersPanel() {
+  const q = useUsers();
+  const me = useCurrentUser();
+  const mut = usePatchUserRole();
+
+  if (q.isLoading) return <PanelLoading error={q.error} />;
+  const users = q.data ?? [];
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Users</CardTitle>
+        <CardDescription>
+          Users are created on first OIDC sign-in. Grant the admin role
+          to unlock this panel for additional operators.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="p-0">
+        <table className="w-full text-sm">
+          <thead className="border-b border-border text-left text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2 font-medium">Email</th>
+              <th className="px-4 py-2 font-medium">Institution</th>
+              <th className="px-4 py-2 font-medium">Role</th>
+              <th className="px-4 py-2 font-medium">Last sign-in</th>
+              <th className="px-4 py-2 font-medium">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {users.map((u: AdminUser) => {
+              const isSelf = u.id === me.data?.id;
+              const next = u.role === "admin" ? "user" : "admin";
+              const cannotDemote = isSelf && u.role === "admin";
+              return (
+                <tr key={u.id}>
+                  <td className="px-4 py-2">
+                    {u.email}
+                    {isSelf ? (
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        (you)
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="px-4 py-2 text-muted-foreground">
+                    {u.institution ?? "—"}
+                  </td>
+                  <td className="px-4 py-2">
+                    <span
+                      className={
+                        u.role === "admin"
+                          ? "rounded bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-700"
+                          : "rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+                      }
+                    >
+                      {u.role}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2 text-muted-foreground">
+                    {u.last_login_at
+                      ? new Date(u.last_login_at).toLocaleString()
+                      : "—"}
+                  </td>
+                  <td className="px-4 py-2 text-right">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={cannotDemote || mut.isPending}
+                      onClick={() =>
+                        mut.mutate(
+                          { userId: u.id, role: next },
+                          {
+                            onSuccess: () =>
+                              toast.success(`${u.email} → ${next}`),
+                            onError: (err) => toast.error(String(err)),
+                          },
+                        )
+                      }
+                    >
+                      Make {next}
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
+            {users.length === 0 && (
+              <tr>
+                <td
+                  colSpan={5}
+                  className="px-4 py-6 text-center text-muted-foreground"
+                >
+                  No users yet. They'll appear here after first sign-in.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </CardContent>
+    </Card>
+  );
+}
+
+// --- Shared helpers --------------------------------------------------------
+
+function Field({
+  label,
+  help,
+  children,
+}: {
+  label: string;
+  help?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-1">
+      <Label>{label}</Label>
+      {children}
+      {help ? (
+        <p className="text-xs text-muted-foreground">{help}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function SaveBar({
+  mutation,
+  onClick,
+}: {
+  mutation: { isPending: boolean; error: unknown };
+  onClick: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-end gap-3 pt-2">
+      {mutation.error ? (
+        <span className="text-xs text-destructive">
+          {String(mutation.error)}
+        </span>
+      ) : null}
+      <Button onClick={onClick} disabled={mutation.isPending}>
+        {mutation.isPending ? "Saving…" : "Save"}
+      </Button>
+    </div>
+  );
+}
+
+function PanelLoading({ error }: { error: unknown }) {
+  return (
+    <Card>
+      <CardContent className="p-6 text-sm text-muted-foreground">
+        {error ? (
+          <span className="text-destructive">{String(error)}</span>
+        ) : (
+          "Loading…"
+        )}
+      </CardContent>
+    </Card>
+  );
+}

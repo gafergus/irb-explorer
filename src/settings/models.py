@@ -1,0 +1,68 @@
+"""Pydantic models for the four settings groups exposed in the admin panel.
+
+Field names are stable identifiers — they show up in `audit_events.payload`
+on every change and become OpenAPI schema names. Renames force a migration
++ a UI update.
+
+Secret fields are listed in `_SECRET_FIELDS` (in store.py) so the API layer
+can mask them on read. Storage encryption is uniform regardless.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from config import ProviderName
+
+AuthMode = Literal["authentik_bundled", "direct_oidc"]
+StorageBackend = Literal["local", "s3"]
+
+
+class AuthSettings(BaseModel):
+    """OIDC config. `authentik_bundled` uses the in-stack Authentik service
+    as broker; `direct_oidc` points the app at the partner IdP directly."""
+
+    mode: AuthMode = "authentik_bundled"
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: str | None = None
+    allowed_email_pattern: str | None = None
+    admin_emails: list[str] = Field(default_factory=list)
+
+
+class StorageSettings(BaseModel):
+    """Blob storage backend selection. S3 covers DigitalOcean Spaces,
+    Cloudflare R2, MinIO, NetApp StorageGRID, Ceph — anything with an
+    S3-compatible API."""
+
+    backend: StorageBackend = "local"
+    s3_endpoint_url: str | None = None
+    s3_bucket: str | None = None
+    s3_region: str | None = None
+    s3_access_key_id: str | None = None
+    s3_secret_access_key: str | None = None
+
+
+class LLMSettings(BaseModel):
+    """Default LLM provider + model used by the gateway.
+
+    Per-call overrides remain possible — this group just sets the default.
+    Provider-specific credentials live on src/config.py (process env) for now;
+    they will move into this model when the admin panel ships credential
+    editing UI.
+    """
+
+    provider: ProviderName = "anthropic_direct"
+    model: str = "claude-opus-4-6"
+
+
+class RetentionSettings(BaseModel):
+    """Blob purge windows in days. Defaults to the 3-year regulatory floor
+    agreed with the SME (2026-05-24). Operators can extend but not shorten
+    below 1095 without an explicit confirmation in the UI."""
+
+    originals_days: int = Field(default=1095, ge=1095)
+    llm_blobs_days: int = Field(default=1095, ge=1095)
+    sweep_cron: str = "0 3 * * *"

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 
 from api.stages import mark_intake_complete
 from audit.log import record_event
@@ -23,7 +22,12 @@ from db.models import (
 from db.session import SessionLocal
 from deidentify.llm_verification import verify_with_llm
 from deidentify.presidio_pass import deidentify_text
-from ingest.storage import deidentified_path_for, parsed_path_for
+from ingest.storage import (
+    open_local_copy,
+    read_text,
+    write_deidentified,
+    write_parsed,
+)
 from parsing.docling_parser import ParsedDocument, parse_pdf
 
 log = logging.getLogger(__name__)
@@ -57,11 +61,15 @@ def parse_document_task(document_id: str) -> None:
         session.commit()
 
         try:
-            parsed = parse_pdf(Path(document.original_path))
-            target = parsed_path_for(document.submission_id, document.id)
-            target.write_text(parsed.model_dump_json(indent=2))
+            with open_local_copy(document.original_path) as local_pdf:
+                parsed = parse_pdf(local_pdf)
+            locator = write_parsed(
+                document.submission_id,
+                document.id,
+                parsed.model_dump_json(indent=2),
+            )
 
-            document.parsed_path = str(target)
+            document.parsed_path = locator
             document.parse_status = ParseStatus.DONE
             if submission is not None:
                 submission.status = SubmissionStatus.PARSED
@@ -115,7 +123,7 @@ def deidentify_document_task(document_id: str) -> None:
         session.commit()
 
     try:
-        parsed = ParsedDocument.model_validate_json(Path(document.parsed_path).read_text())
+        parsed = ParsedDocument.model_validate_json(read_text(document.parsed_path))
         text = parsed.full_text_markdown or "\n\n".join(s.text for s in parsed.sections)
 
         presidio_result = deidentify_text(text)
@@ -123,8 +131,9 @@ def deidentify_document_task(document_id: str) -> None:
             presidio_result, submission_id=document.submission_id
         )
 
-        target = deidentified_path_for(document.submission_id, document.id)
-        target.write_text(
+        locator = write_deidentified(
+            document.submission_id,
+            document.id,
             json.dumps(
                 {
                     "redacted_text": verification.redacted_text,
@@ -135,7 +144,7 @@ def deidentify_document_task(document_id: str) -> None:
                     "error_message": verification.error_message,
                 },
                 indent=2,
-            )
+            ),
         )
 
         with SessionLocal() as session:
@@ -143,7 +152,7 @@ def deidentify_document_task(document_id: str) -> None:
             submission = session.get(Submission, document.submission_id) if document else None
             if document is None:
                 return
-            document.deidentified_path = str(target)
+            document.deidentified_path = locator
             document.presidio_span_count = len(verification.presidio_spans)
             document.llm_added_span_count = len(verification.llm_added_spans)
             if verification.needs_human_review:

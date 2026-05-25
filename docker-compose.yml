@@ -1,0 +1,130 @@
+# IRB Explorer — on-prem compose stack.
+#
+# Services:
+#   caddy       — TLS termination + reverse proxy to app. Lets Encrypt by
+#                 default; swap to a mounted internal-CA cert in the
+#                 Caddyfile when the institution requires it.
+#   app         — FastAPI + React build. Runs alembic upgrade head on
+#                 start; serves /api/* and the SPA from one process.
+#   db          — Postgres 17. Bind volume for durable data.
+#   authentik   — SAML/OIDC broker. Always-on; local password users work
+#                 without external federation until the operator wires
+#                 the partner IdP as an Authentik source.
+#   authentik-worker / redis — required Authentik sidecars.
+#
+# Bring up:    `cp .env.example .env`, fill in, then `docker compose up -d`.
+# Image source: `ghcr.io/<org>/irb-explorer:vX` (pinned at release time).
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      APP_HOSTNAME: ${APP_HOSTNAME}
+    depends_on:
+      - app
+      - authentik
+
+  app:
+    image: ${APP_IMAGE:-ghcr.io/glen/irb-explorer:latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://irb:${POSTGRES_PASSWORD}@db:5432/irb
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL}
+      APP_HOSTNAME: ${APP_HOSTNAME}
+      AUTH_ENABLED: "True"
+      SERVE_FRONTEND: "True"
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AWS_REGION: ${AWS_REGION:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      GCP_PROJECT_ID: ${GCP_PROJECT_ID:-}
+      GCP_REGION: ${GCP_REGION:-}
+    volumes:
+      - app_storage:/var/lib/irb-explorer/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: irb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: irb
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U irb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Authentik — SAML/OIDC broker. The operator configures the partner IdP
+  # as a SAML source via Authentik's admin UI on first deploy. Until then,
+  # a local password user (created via Authentik's admin UI) is sufficient
+  # for the bootstrap admin sign-in.
+  authentik-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  authentik:
+    image: ghcr.io/goauthentik/server:2025.2
+    restart: unless-stopped
+    command: server
+    environment:
+      AUTHENTIK_REDIS__HOST: authentik-redis
+      AUTHENTIK_POSTGRESQL__HOST: db
+      AUTHENTIK_POSTGRESQL__USER: irb
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${POSTGRES_PASSWORD}
+      AUTHENTIK_POSTGRESQL__NAME: irb
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+    volumes:
+      - authentik_media:/media
+      - authentik_templates:/templates
+    depends_on:
+      db:
+        condition: service_healthy
+      authentik-redis:
+        condition: service_healthy
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:2025.2
+    restart: unless-stopped
+    command: worker
+    environment:
+      AUTHENTIK_REDIS__HOST: authentik-redis
+      AUTHENTIK_POSTGRESQL__HOST: db
+      AUTHENTIK_POSTGRESQL__USER: irb
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${POSTGRES_PASSWORD}
+      AUTHENTIK_POSTGRESQL__NAME: irb
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+    volumes:
+      - authentik_media:/media
+      - authentik_templates:/templates
+    depends_on:
+      authentik:
+        condition: service_started
+
+volumes:
+  caddy_data:
+  caddy_config:
+  db_data:
+  app_storage:
+  authentik_media:
+  authentik_templates:

@@ -39,11 +39,14 @@ carries a `submission_stages` record per stage with state in
   `pyproject.toml` only.
 - **Pydantic v2** for every LLM input/output schema, settings, parsed
   documents, and API request/response models.
-- **LLM gateway.** Every Anthropic call goes through
+- **LLM gateway.** Every LLM call goes through
   [`src/llm/client.py`](src/llm/client.py). No exceptions — the audit log
   depends on it. The client writes one `llm_calls` row + one
   `audit_events` row + full input/output blobs to
-  `{STORAGE_DIR}/llm/{sha256}.txt` per call.
+  `{STORAGE_DIR}/llm/{sha256}.txt` per call. Callers pass `provider=` (one
+  of `anthropic_direct`, `anthropic_bedrock`, `openai_direct`,
+  `azure_openai`) and a provider-native `model=`; per-vendor SDK handling
+  lives in [`src/llm/providers/`](src/llm/providers/).
 - **Citation gateway.** Every regulatory citation goes through
   [`src/corpus/loader.py`](src/corpus/loader.py). Never hardcode regulation
   text in prompts or code. Citations resolve against the **pinned local
