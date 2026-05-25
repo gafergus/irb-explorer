@@ -121,6 +121,8 @@ export function DocumentsPanel({ study }: Props) {
             <label className="flex flex-col gap-1 text-sm">
               <span className="font-medium">Kind</span>
               <select
+                aria-label="Document kind"
+                title="Document kind"
                 value={kind}
                 onChange={(e) => setKind(e.target.value)}
                 className="h-9 rounded-md border border-border bg-background px-2 text-sm"

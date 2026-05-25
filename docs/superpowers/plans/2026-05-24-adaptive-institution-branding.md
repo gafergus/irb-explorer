@@ -1655,49 +1655,59 @@ The existing `call()` already serializes messages for hashing — image bytes ar
 
 - [ ] **Step 3: Write the test for `call_vision` audit-logging**
 
-Create `tests/branding/test_vision_call.py`:
+Create `tests/branding/test_vision_call.py`. Stubs the Anthropic SDK directly (the existing test pattern — see `tests/deidentify/test_llm_verification.py` for prior art):
 
 ```python
-import json
-
 from db.models import LLMCall
 from db.session import SessionLocal
 from llm.client import LLMResult, call_vision
-from llm.providers import Provider, ProviderName
 
 
-class _StubProvider(Provider):
+class _StubAnthropic:
+    """Mimics the surface of `anthropic.Anthropic` used by client.call()."""
+
     def __init__(self):
-        self.last_messages = None
-    def send(self, *, system, messages, model, max_tokens):
-        self.last_messages = messages
-        from llm.providers import ProviderResult
-        return ProviderResult(text=json.dumps({"ok": True}), input_tokens=10, output_tokens=5)
+        self.messages = self
+        self.last_call_kwargs = None
+
+    def create(self, **kwargs):
+        self.last_call_kwargs = kwargs
+
+        class _Block:
+            text = '{"ok": true}'
+
+        class _Usage:
+            input_tokens = 10
+            output_tokens = 5
+
+        class _Response:
+            content = [_Block()]
+            usage = _Usage()
+
+        return _Response()
 
 
 def test_call_vision_writes_llm_call_row_and_serializes_image():
-    stub = _StubProvider()
+    stub = _StubAnthropic()
     result = call_vision(
-        provider="anthropic_direct",
         prompt_id="brand_extract",
         prompt_version="brand_extract@v1",
         model="claude-opus-4-7",
         system="extract a brand kit",
         user_text="here is a page",
         image_png=b"\x89PNG\r\n\x1a\nfake",
-        provider_factory=lambda _: stub,
+        client_factory=lambda: stub,
     )
     assert isinstance(result, LLMResult)
-    # Image is in messages[0].content[0]
-    assert stub.last_messages[0]["content"][0]["type"] == "image"
+    # Image is the first content block in the user message
+    sent_messages = stub.last_call_kwargs["messages"]
+    assert sent_messages[0]["content"][0]["type"] == "image"
     # Audit row was written
     with SessionLocal() as s:
         rows = s.query(LLMCall).all()
         assert len(rows) == 1
         assert rows[0].prompt_id == "brand_extract"
 ```
-
-Note: this test imports `Provider` and `ProviderResult` from `llm.providers`. Open `src/llm/providers/__init__.py` to confirm the exact names; if `ProviderResult` is named differently (e.g. `Response`), adjust the import.
 
 - [ ] **Step 4: Run tests**
 
@@ -1929,9 +1939,13 @@ from llm.providers import Provider
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-class _StubVisionProvider(Provider):
-    def send(self, *, system, messages, model, max_tokens):
-        from llm.providers import ProviderResult
+class _StubAnthropic:
+    """Stand-in for anthropic.Anthropic.messages.create — see Task 9 Step 3."""
+
+    def __init__(self):
+        self.messages = self
+
+    def create(self, **kwargs):
         payload = BrandKitCandidates(
             primary_candidates=["#a51c30"],
             secondary_candidates=["#1e1e1e"],
@@ -1942,11 +1956,19 @@ class _StubVisionProvider(Provider):
             radius_px=6,
             rationale="dominant CTA is crimson",
         )
-        return ProviderResult(
-            text=payload.model_dump_json(),
-            input_tokens=200,
-            output_tokens=80,
-        )
+
+        class _Block:
+            text = payload.model_dump_json()
+
+        class _Usage:
+            input_tokens = 200
+            output_tokens = 80
+
+        class _Response:
+            content = [_Block()]
+            usage = _Usage()
+
+        return _Response()
 
 
 def test_pipeline_writes_version_with_applied_kit(monkeypatch):
@@ -1960,13 +1982,13 @@ def test_pipeline_writes_version_with_applied_kit(monkeypatch):
     def fake_render(url, **kw):
         return RenderResult(html=html, screenshot_png=png, final_url=url)
 
-    # Inject vision provider via call_vision -> call -> provider_factory.
-    # Pipeline calls llm_client.call_vision directly; monkeypatch it to use stub.
+    # Pipeline calls llm_client.call_vision directly; patch it to inject the
+    # stub Anthropic client.
     from llm import client as llm_client
     real_call_vision = llm_client.call_vision
 
     def vision_with_stub(**kw):
-        return real_call_vision(provider_factory=lambda _: _StubVisionProvider(), **kw)
+        return real_call_vision(client_factory=lambda: _StubAnthropic(), **kw)
 
     monkeypatch.setattr(llm_client, "call_vision", vision_with_stub)
 
@@ -2056,20 +2078,32 @@ from web.app import app
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-class _StubVision(Provider):
-    def send(self, **kw):
-        from llm.providers import ProviderResult
-        return ProviderResult(
-            text=BrandKitCandidates(
-                primary_candidates=["#0066b2"],
-                secondary_candidates=["#1a1a1a"],
-                accent_candidates=["#888888"],
-                heading_font_candidates=[{"family": "Source Sans 3", "source": "google", "weight": 600}],
-                body_font_candidates=[{"family": "Source Sans 3", "source": "google", "weight": 400}],
-                light_dark_intent="light", radius_px=4, rationale="",
-            ).model_dump_json(),
-            input_tokens=100, output_tokens=40,
+class _StubAnthropic:
+    def __init__(self):
+        self.messages = self
+
+    def create(self, **kw):
+        payload = BrandKitCandidates(
+            primary_candidates=["#0066b2"],
+            secondary_candidates=["#1a1a1a"],
+            accent_candidates=["#888888"],
+            heading_font_candidates=[{"family": "Source Sans 3", "source": "google", "weight": 600}],
+            body_font_candidates=[{"family": "Source Sans 3", "source": "google", "weight": 400}],
+            light_dark_intent="light", radius_px=4, rationale="",
         )
+
+        class _Block:
+            text = payload.model_dump_json()
+
+        class _Usage:
+            input_tokens = 100
+            output_tokens = 40
+
+        class _Response:
+            content = [_Block()]
+            usage = _Usage()
+
+        return _Response()
 
 
 def test_extract_endpoint_requires_admin_flag():
@@ -2090,7 +2124,7 @@ def test_extract_endpoint_runs_pipeline(monkeypatch):
 
     from llm import client as llm_client
     real = llm_client.call_vision
-    monkeypatch.setattr(llm_client, "call_vision", lambda **kw: real(provider_factory=lambda _: _StubVision(), **kw))
+    monkeypatch.setattr(llm_client, "call_vision", lambda **kw: real(client_factory=lambda: _StubAnthropic(), **kw))
 
     client = TestClient(app)
     r = client.post("/api/admin/brand/extract", json={"url": "https://beacon.example.org"})

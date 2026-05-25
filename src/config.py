@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # In dev the React app runs on Vite at :5173 and proxies /api to :8000.
     serve_frontend: bool = Field(default=False)
 
+    brand_admin_enabled: bool = False  # OPEN-B1 — gates /api/admin/brand/* until auth lands
+
 
 def get_settings() -> Settings:
     return Settings()
