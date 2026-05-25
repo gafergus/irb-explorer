@@ -182,3 +182,48 @@ def call(
         latency_ms=latency_ms,
         llm_call_id=llm_call_id,
     )
+
+
+def call_vision(
+    *,
+    prompt_id: str,
+    prompt_version: str,
+    model: str,
+    system: str,
+    user_text: str,
+    image_png: bytes,
+    submission_id: str | None = None,
+    max_tokens: int = 2048,
+    client_factory: Callable[[], Anthropic] | None = None,
+) -> LLMResult:
+    """Vision-augmented LLM call. Audits identically to call(); the image
+    bytes are included in the input hash via base64 in the serialized blob."""
+    import base64
+
+    image_b64 = base64.b64encode(image_png).decode("ascii")
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/png",
+                        "data": image_b64,
+                    },
+                },
+                {"type": "text", "text": user_text},
+            ],
+        }
+    ]
+    return call(
+        prompt_id=prompt_id,
+        prompt_version=prompt_version,
+        model=model,
+        system=system,
+        messages=messages,
+        submission_id=submission_id,
+        max_tokens=max_tokens,
+        client_factory=client_factory,
+    )

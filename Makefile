@@ -1,4 +1,4 @@
-.PHONY: install dev test fixtures refresh-corpus verify-corpus-current verify-mcp db-upgrade db-revision lint clean
+.PHONY: install dev test fixtures refresh-corpus verify-corpus-current verify-brand-current verify-mcp db-upgrade db-revision lint clean
 
 PYTHON ?= python3.12
 VENV ?= .venv
@@ -27,6 +27,9 @@ refresh-corpus:
 
 verify-corpus-current:
 	PYTHONPATH=src $(PY) scripts/verify_corpus_current.py
+
+verify-brand-current:
+	PYTHONPATH=src $(PY) scripts/verify_brand_current.py
 
 verify-mcp:
 	PYTHONPATH=src $(PY) scripts/verify_mcp.py

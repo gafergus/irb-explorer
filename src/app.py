@@ -23,9 +23,12 @@ def create_app() -> FastAPI:
     static_dir.mkdir(parents=True, exist_ok=True)
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+    from web.brand_routes import router as brand_router
+
     app.include_router(web_router)
     app.include_router(submissions_router)
     app.include_router(studies_router)
+    app.include_router(brand_router)
 
     # When SERVE_FRONTEND is enabled and the production build exists, mount
     # the React app at root. In development the React app runs on Vite at
