@@ -1,11 +1,16 @@
 # IRB Explorer — SME Review Packet
 
-**Version 0.3 — 2026-05-19.** Adds the Study layer + multi-document intake,
-expands triage from 3 pathways to 7 review types, introduces the document
-requirements matrix (`corpus/document_requirements.yaml`), and adopts
-Rossano's "RNI" (Reportable New Information) terminology in place of
-"Adverse Event." See §10 for the full v0.3 change list. Prior version
-history: v0.2 (Stage rebuild), v0.1 (Phases 1–3 foundation).
+**Version 0.4 — 2026-05-25.** Adds five operational-governance topics that
+landed alongside the recent build: adaptive institution branding (URL-driven
+skin), OIDC auth + user roles, an admin panel for runtime settings, a
+retention sweeper with audit tombstones, and a multi-provider LLM gateway.
+These are early-shipped pieces of what was originally Phase R8, plus a
+cross-cutting branding feature. See **§11** for the full v0.4 governance
+topics and what we need the SMEs to validate. The substantive product
+content (§1–§10) is unchanged from v0.3.
+
+Prior version history: v0.3 (Study layer + 7-type triage + RNI),
+v0.2 (Stage rebuild), v0.1 (Phases 1–3 foundation).
 
 This document is for Michael Rossano and Melissa Scotti who will validate the
 foundational behavior of the IRB Explorer pre-review system before the pilot work begins. Phases 1–3 of the build are complete (see [design.md](design.md)
@@ -357,10 +362,14 @@ Even before the pilot, you can verify the foundation:
 
 | What | How | Expected |
 |------|-----|----------|
-| Every cited section resolves to real text | `make test` (runs the corpus validator) | All 24 tests pass |
+| Every cited section resolves to real text | `make test` (runs the corpus validator) | **187 tests pass** (up from 24 at v0.3) |
 | Citation registry is honest | `python -m corpus.check_mapping validate` | "OK — 22 citations across 13 checks all resolve." |
 | Removing a section file is detected | Move `corpus/cfr_45_46/46_111.md` aside, re-run validator | Exits 1, lists 9 unresolved citations |
 | PDF parsing baseline works | Upload `tests/fixtures/protocols/NCT04650555_BIO300.pdf` via the web UI | Parsed sections + Schedule of Activities table render |
+| Branding pipeline works end-to-end | `BRAND_ADMIN_ENABLED=true make dev` + visit `/admin/brand`, point at `https://www.mit.edu` | Wizard completes; chrome themes; `audit_events` records each step |
+| WCAG-AA refusal works | In Step 3 of the wizard, change the accent to `#d4a017` (gold on white = fails AA) | "Continue" button disables; a suggested substitute hex is offered |
+| Retention sweeper writes tombstones, not hard deletes | Trigger via `POST /api/admin/retention/sweep` with a low test window | `documents.retention_purged_at` and `llm_calls.retention_purged_at` populated; row count unchanged |
+| Audit log captures provider per LLM call | After any LLM call, query `SELECT provider, model FROM llm_calls;` | Provider column populated (`anthropic_direct`, etc.) |
 
 ## 7. What is *not* yet in scope
 
@@ -391,6 +400,11 @@ Carried forward from design.md §10, refreshed for the v0.2 rebuild:
 | 10 | Document requirements matrix accuracy | R5 | OPEN — matrix shipped v0.3, SME validation pending |
 | 11 | Seven-type review taxonomy coverage | R4 | OPEN (NEW in v0.3) |
 | 12 | FDA guidance in/out of scope at R5 | R5 | OPEN (NEW in v0.3) |
+| 13 | Branding extraction policy (public-website vision LLM) | Cross-cut | OPEN (NEW in v0.4) — see §11.1 |
+| 14 | Admin-role provisioning model | R8 / cross-cut | OPEN (NEW in v0.4) — see §11.2 |
+| 15 | Per-kind retention windows (days) | R8 / Privacy office | OPEN (NEW in v0.4) — see §11.4 |
+| 16 | LLM provider acceptance under BAA (5 variants) | R8 / Privacy office | OPEN (NEW in v0.4) — see §11.5 |
+| 17 | Encrypted settings key custody | R8 / IT Security | OPEN (NEW in v0.4) — see §11.6 |
 
 ## 9. What changed in v0.2 — system rebuild
 
@@ -583,8 +597,201 @@ PHI de-id reprioritized per SME guidance (§5 item 10).
 - The 13 v0.1 checks (§2.1–§2.3) + 3 v0.2 jurisdictional gates (§2.4)
   + 7 v0.2 determination outcomes (§2.5). All carry over unchanged.
 
+## 11. What changed in v0.4 — operational governance topics
+
+v0.4 lands five operational subsystems alongside the 6-stage product spine.
+**The 6-stage workflow itself, the regulatory checks, the citations, and
+the hard constraints from §3 are unchanged.** Everything below is
+cross-cutting plumbing that SMEs and the privacy/security office should
+validate before the pilot.
+
+Substantive product changes since v0.3: none. Stages 2–6 logic, the 16
+review checks, and the letter templates are unchanged from v0.3. The new
+items below are governance and operational mechanisms.
+
+### 11.1 Adaptive institution branding — public-website vision LLM
+
+**What ships:** a setup wizard at `/admin/brand` that takes the
+institution's website URL, renders the page in a headless browser, scrapes
+deterministic candidates (favicon, theme-color, Google Fonts links), takes
+a screenshot for k-means dominant-color sampling, and then calls **Claude
+vision** with all of that to rank the best primary/secondary/accent
+colors, the heading and body fonts, the corner-radius language, and the
+light/dark intent. The analyst confirms each token in Step 3, sees a live
+preview in Step 4, and clicks Confirm. The server re-runs a **WCAG-AA**
+contrast check on confirm and refuses any kit with failing tokens (4.5:1
+for text, 3:1 for UI).
+
+Kits are versioned + rollback-able. Every extraction creates an immutable
+`brand_kit_versions` row; the singleton `institution_brand` points to the
+active one. Logos and font files are stored content-addressed in
+`{STORAGE_DIR}/brand/{sha256}.{ext}` — same pattern as LLM blobs.
+
+**What we're asking the SMEs:**
+
+1. **Is the vision-LLM-on-public-institution-website pattern acceptable?**
+   The screenshot is of a publicly-accessible page; no PHI, no consent
+   forms, no protocols are ever sent. But the vision call (a) goes to
+   Anthropic by default, and (b) audit-logs the URL + the screenshot
+   hash. Confirm that's OK, and which provider/account it should run
+   under.
+2. Is the **analyst-confirm gate** before the kit goes live sufficient?
+   (Same pattern as letters: draft → confirm.)
+3. Is the **strict-AA refusal** the right policy, or should there be an
+   explicit-acknowledgement escape hatch for institutions whose
+   canonical brand color happens to fail AA?
+4. Should `verify-brand-current` (drift check) run on a schedule, or
+   stay analyst-triggered?
+
+### 11.2 OIDC auth + users + roles
+
+**What ships:** every API route except `/api/healthz` requires a session.
+OIDC sign-in lands either against the bundled Authentik broker (default)
+or directly against an institutional IdP (configurable in the admin
+panel). The `users` table carries `subject_id` (OIDC `sub` — stable
+identity), `email`, `display_name`, `institution`, and `role ∈
+{user, admin}`. Admin role is required for `/api/admin/*` and the
+branding wizard.
+
+`audit_events` is now joined to `users` via a nullable `user_id_fk`
+column; pre-auth rows keep the legacy string `user_id` field for
+grep-friendly continuity.
+
+**What we're asking the SMEs and IT:**
+
+1. **Which IdP is canonical?** Authentik bundle for the pilot, or
+   direct to the institutional IdP? OAuth/OIDC discovery URL?
+2. **OIDC claim mapping** — which IdP claim maps to `institution`?
+   Which maps to `display_name`? Is `email` stable enough to surface
+   in the audit log?
+3. **Admin-role provisioning** — who decides? Default is "first
+   sign-in is auto-admin if the users table is empty, every subsequent
+   user is `user`-role." Confirm that's acceptable, or specify the
+   real provisioning flow.
+4. **Session lifetime + revocation** — what's the inactivity window?
+   Does sign-out at the IdP revoke the IRB Explorer session? (Today:
+   sessions are JWT-backed with a 12 h lifetime; sign-out clears
+   client cookie only.)
+
+### 11.3 Admin panel — 5 tabs of runtime config
+
+**What ships:** the admin panel at `/admin` (admin-role only) exposes
+runtime configuration through a **Fernet-encrypted** settings store
+(`app_settings` table). Five tabs:
+
+1. **Auth** — OIDC issuer, client id, secret (sealed), mode toggle.
+2. **Storage** — local vs S3-compatible backend, bucket, credentials.
+3. **LLM** — provider + model per call type (de-id verification,
+   jurisdictional gates, branding vision).
+4. **Retention** — sweep cadence + per-document-kind retention windows.
+5. **Users** — list, search, role promotion/demotion.
+
+Settings are read through `src/settings/store.py`; no other code touches
+the table directly. The encryption key (`SETTINGS_ENCRYPTION_KEY`) is
+required at startup.
+
+**What we're asking the SMEs and IT:**
+
+1. **Who has admin access?** Should the IRB Director, the IT Security
+   officer, or both?
+2. **Change-control trail** — every settings change writes an
+   `audit_events` row with the prior value (encrypted). Is that
+   sufficient for an audit, or do we need a separate change-log
+   surface for the compliance office?
+3. **Tab gating** — should *all* admin-role users see all five tabs,
+   or do we need finer-grained sub-roles (e.g., "auth admin" vs "LLM
+   admin" vs "retention admin")?
+
+### 11.4 Retention sweeper + tombstones
+
+**What ships:** a scheduled sweeper (`src/retention/sweeper.py`) that
+deletes the **blob files** for `documents` and `llm_calls` rows whose
+age exceeds the configured per-kind retention window. The DB rows are
+**not** deleted — they receive a tombstone (`retention_purged_at`
+timestamp) so the audit trail survives. Every sweep audit-logs the
+counts per kind.
+
+Configurable per-kind windows in the admin panel:
+
+- **Document kinds** (12 of them: protocols, consents, etc.) — each
+  has its own retention window.
+- **LLM call blobs** — separate window. Hashes remain in the audit log
+  forever.
+
+**What we're asking the SMEs and Privacy:**
+
+1. **The actual windows in days, per kind.** No sensible defaults
+   exist — these need a Records-Management policy. The IRB office's
+   institutional records-retention schedule is the most likely source.
+2. **Should tombstoning survive a determination?** A determined
+   submission's documents — keep the blobs for the appeal window? For
+   the full IRB record-retention period? Forever?
+3. **PHI vs non-PHI tier** — should de-identified documents stay
+   longer than originals? (Currently treated as one tier.)
+4. **Sweeper cadence** — nightly? Weekly? Manually triggered?
+
+### 11.5 Multi-provider LLM gateway
+
+**What ships:** `src/llm/client.py` now accepts a `provider` argument
+on every call. Five provider variants supported:
+
+- `anthropic_direct` — Anthropic's API directly.
+- `anthropic_bedrock` — Anthropic via AWS Bedrock (BAA-eligible).
+- `anthropic_vertex` — Anthropic via GCP Vertex (BAA-eligible).
+- `openai_direct` — OpenAI's API directly.
+- `azure_openai` — OpenAI via Azure (BAA-eligible).
+
+Per-call-type provider selection lives in the admin panel's LLM tab,
+so PHI verification can use a BAA-covered Bedrock endpoint while
+non-PHI brand extraction uses anthropic_direct. The audit log captures
+`provider` on every `llm_calls` row.
+
+**What we're asking the SMEs and Privacy:**
+
+1. **Which providers are acceptable under the institution's BAA?**
+   Today's three BAA-eligible variants are anthropic_bedrock,
+   anthropic_vertex, and azure_openai.
+2. **Default model per call type** — these are settable per
+   institution. We need the SMEs to confirm the defaults aren't
+   silently downgraded.
+3. **Should `anthropic_direct` and `openai_direct` be **disabled** in
+   production, with only the BAA-eligible variants reachable? (Today
+   the admin can pick any of the five.)
+
+### 11.6 Encrypted settings store — key custody
+
+**What ships:** `app_settings` stores per-group config (auth, storage,
+llm, retention) as Fernet-encrypted JSON. The Fernet key is loaded from
+`SETTINGS_ENCRYPTION_KEY` at startup. Without the key, the app refuses
+to start.
+
+**What we're asking the SMEs and IT Security:**
+
+1. **Key custody** — who holds the production key? How is it rotated?
+2. **Key escrow** — is there a recovery path if the key is lost?
+   (Today: the answer is "restore from your secrets-manager backup or
+   re-enter the settings from scratch.")
+3. **Storage-of-keys policy** — institution's secrets-management
+   service (1Password, HashiCorp Vault, AWS Secrets Manager, GCP
+   Secret Manager)?
+
+### 11.7 What did not change in v0.4
+
+- The 6-stage workflow shape. Stage names, ordering semantics,
+  applicability model — unchanged.
+- The hard constraints (§3) — citations resolve, evidence paired,
+  determinations human-gated, audit log complete, letters drafts only.
+  Added an 8th hard constraint: **brand kits are drafts until
+  confirmed; server re-runs WCAG-AA on confirm.**
+- The 13 v0.1 checks (§2.1–§2.3) + 3 v0.2 jurisdictional gates
+  (§2.4) + 7 v0.2 determination outcomes (§2.5) + 7-type triage
+  (§2.8). All carry over unchanged.
+- The pinned local regulatory corpus is still canonical at runtime.
+- All LLM calls (including the new vision call for branding) still
+  go through `src/llm/client.py` with full audit logging.
+
 ---
 
 Comments and corrections back to the engineering team via the project channel
-or by editing this file directly with tracked changes. v0.4 lands when
-SMEs sign off on §5 items 1–11.
+or by editing this file directly with tracked changes. v0.5 lands when
+SMEs sign off on §5 items 1–11 **and** §11.1–§11.6.

@@ -1,10 +1,13 @@
 # IRB Explorer — Phases Ahead (v0.2 rebuild roadmap)
 
-**Version 0.3 — 2026-05-19.** Adjusts Phase R2 (Study layer + multi-doc
-intake), Phase R4 (7 review types, was 3), Phase R5 (consumes the new
-document requirements matrix), and Phase R7 (RNI replaces "Adverse
-Event"). See "v0.3 changes" section below for the full list. Prior:
-v0.2 (rebuild kickoff), v0.1 (Phases 1–3 foundation).
+**Version 0.4 — 2026-05-25.** Phase R8 has shipped most of its
+sub-deliveries early — OIDC auth, admin panel, encrypted settings store,
+retention sweeper, multi-provider LLM gateway, Docker image + GHA build —
+alongside a new cross-cutting **adaptive institution branding** feature.
+None of this changed Stage 2–6 product logic. See "v0.4 changes" section
+below for the full list and the v0.4 SME asks. Prior: v0.3 (Study layer
++ 7-type triage + RNI), v0.2 (rebuild kickoff), v0.1 (Phases 1–3
+foundation).
 
 A companion to [SME_REVIEW.md](SME_REVIEW.md), written for Michael Rossano
 and Melissa Scotti. This document covers what comes *after* the v0.2
@@ -16,29 +19,35 @@ The goal: make the SMEs' workload predictable. For each phase: what
 exists at the end, what artifact the SMEs can review, and what we need
 from the SMEs to unblock it.
 
-## Status today (Phase R1 in progress)
+## Status today (R1, R2, and most of R8 shipped)
 
-The v0.1 foundation (Phases 1–3) is complete: parse, de-identify,
-section-keyed regulatory corpus, citation validator, LLM gateway, audit
-log. **26 tests passing.** The 49-section 45 CFR 46 corpus + the 13-check
-mapping are in place.
+**187 tests passing.** Shipped to `main`:
 
-Phase **R1 in flight** is rewiring the system around the 6-stage
-workflow:
-- Doc updates (this document, design.md, SME_REVIEW.md, CLAUDE.md, README.md).
-- Empty scaffolds for the new modules (jurisdictional, triage, review,
-  determination, postapproval, letters, mcp).
-- New React + Vite + TS + Tailwind + shadcn/ui frontend skeleton.
-- Migration to the eCFR MCP for corpus refresh (refresh-only — never in
-  the runtime hot path).
-- New `submission_stages` table for the applicability model.
-- Decommissioning the old Jinja UI.
+- **R1** — Doc + scaffold realignment + MCP wiring + frontend skeleton
+- **R2** — JSON API, Study layer, multi-doc intake, IntakePanel
+- **R8 (partial, early)** — OIDC auth + users + roles, admin panel
+  (5 tabs), Fernet-encrypted settings store, retention sweeper with
+  tombstones, multi-provider LLM gateway (anthropic_direct +
+  anthropic_bedrock + anthropic_vertex + openai_direct + azure_openai),
+  Dockerfile + GHA build-image workflow (multi-arch, cosign-signed
+  on tag pushes, CPU-only torch). What remains in R8: Arq-based
+  background tasks (today still FastAPI BackgroundTask), Postgres
+  migration (today still SQLite), and the production hosting setup.
+- **Adaptive institution branding (cross-cut, new in v0.4)** — setup
+  wizard at `/admin/brand`, hybrid scrape + Claude vision extraction,
+  WCAG-AA enforcement, versioned + rollback brand kits. See
+  `SME_REVIEW.md` §11.1 for the governance questions.
 
-Phase **R3** (jurisdictional gates) is currently the highest-value next
-unlock for the SMEs to validate. Phase **R5** (the § 46.111 review
-runner) is where the SMEs' product knowledge most directly shapes
-behavior. Phase **R7** (post-approval) is where partner-specific event
-taxonomy comes into play.
+The 49-section 45 CFR 46 corpus + the 13-check mapping are in place;
+the 7-review-type × 12-document-kind matrix
+(`corpus/document_requirements.yaml`) shipped at v0.3.
+
+Phase **R3** (jurisdictional gates) is still the highest-value next
+unlock — still blocked on SME sign-off on the three v1-draft prompts
+and the three v1-draft jurisdictional letter templates. Phase **R5**
+(the § 46.111 review runner) is where the SMEs' product knowledge most
+directly shapes behavior. Phase **R7** (post-approval) is where
+partner-specific event taxonomy comes into play.
 
 ## How to read this document
 
@@ -402,19 +411,22 @@ has to bless.
 
 ## Timeline summary (rebuild phases)
 
-| Phase | What lands | Build days | Calendar estimate |
-|-------|------------|-----------:|-------------------|
-| R1 | Doc + scaffold + MCP wiring | 3 | ~3 days *(complete)* |
-| R2 | JSON API + Study layer + multi-doc intake | 5 | 1–1.5 weeks |
-| R3 | Jurisdictional gates + short-circuit | 4 | 1 week |
-| R4 | Triage (7 review types) + second HITL gate | 4 | ~4 days |
-| R5 | § 46.111 review runner + required-docs check | 7 | 1.5–2 weeks |
-| R6 | Determination + revisions | 4 | 1 week |
-| R7 | Post-approval oversight (CR / Amendment / RNI) | 4 | 1 week |
-| R8 | Hardening + auth + deploy | 4 | 1 week |
-| **Total** | **End-to-end shippable system** | **35** | **~7–10 weeks** |
+| Phase | What lands | Build days | Calendar estimate | Status |
+|-------|------------|-----------:|-------------------|--------|
+| R1 | Doc + scaffold + MCP wiring | 3 | ~3 days | ✅ shipped |
+| R2 | JSON API + Study layer + multi-doc intake | 5 | 1–1.5 weeks | ✅ shipped |
+| R3 | Jurisdictional gates + short-circuit | 4 | 1 week | ⛔ blocked on SME sign-off |
+| R4 | Triage (7 review types) + second HITL gate | 4 | ~4 days | planned |
+| R5 | § 46.111 review runner + required-docs check | 7 | 1.5–2 weeks | planned |
+| R6 | Determination + revisions | 4 | 1 week | planned |
+| R7 | Post-approval oversight (CR / Amendment / RNI) | 4 | 1 week | planned |
+| **R8 (partial)** | Auth + admin + settings + retention + multi-provider LLM + Docker/CI | 4→7 | 1.5 weeks | ✅ mostly shipped |
+| **Branding (cross-cut, v0.4)** | URL-driven institution skin wizard | +2 | parallel | ✅ shipped |
+| **Total** | **End-to-end shippable system** | **40** | **~8–11 weeks** |
 
-*v0.3 added 4 build-days total (R2 +2, R4 +1, R5 +1).*
+*v0.3 added 4 build-days (R2 +2, R4 +1, R5 +1). v0.4 added 5 build-days
+in R8 expansion + the cross-cutting branding work; offset because the
+R8 work landed early in parallel with R2.*
 
 The calendar estimate is conservative because each phase has SME review
 checkpoints; build days measure engineering effort only.
@@ -441,6 +453,12 @@ checkpoints; build days measure engineering effort only.
 | Drug/device boundary cases for triage | SMEs | R4 | OPEN (NEW in v0.3) |
 | RNI subtype taxonomy + reporting checklists | SMEs | R7 | OPEN (NEW in v0.3) |
 | FDA guidance scope decision | SMEs | R5 | OPEN (NEW in v0.3) |
+| **Branding extraction policy** (vision LLM on public website) | SMEs + Privacy | cross-cut | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.1 |
+| **OIDC IdP + claim mapping** | IT / SMEs | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.2 |
+| **Admin-role provisioning model** | SMEs + IT | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.2 |
+| **Per-document-kind retention windows** | Records Mgmt + SMEs | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.4 |
+| **BAA-eligible LLM provider acceptance** | Privacy | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.5 |
+| **Encrypted settings key custody + escrow** | IT Security | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.6 |
 
 The rate-limiting dependency for the *advisory* parts of the system
 (Stages 2–6) is **letter template review and prompt language sign-off**
@@ -463,6 +481,28 @@ application form.
   corpus-refresh time only.
 
 ---
+
+## v0.4 changes (summary)
+
+For SME orientation, the v0.4 deltas to this roadmap:
+
+1. **Most of R8 shipped early in parallel with R2** — OIDC auth, users
+   table + roles, admin panel (5 tabs), Fernet-encrypted settings
+   store, retention sweeper, multi-provider LLM gateway (5 variants),
+   Dockerfile + multi-arch GHA build workflow with cosign-on-tag
+   signing.
+2. **New cross-cutting feature: adaptive institution branding.** A
+   four-step wizard at `/admin/brand` extracts a complete institution
+   skin from a single URL (Playwright + DOM scraper + Claude vision +
+   WCAG-AA), versions it, and applies it to the entire UI via CSS
+   variables. See `SME_REVIEW.md` §11.1.
+3. **No product-logic changes in Stages 2–6.** The 16 review checks,
+   the 6-stage workflow, the letter templates, and the hard
+   constraints from `SME_REVIEW.md` §3 carry over unchanged. v0.4 is
+   operational plumbing, not regulatory scope.
+4. **What's left for R8:** Arq-based background tasks (still
+   FastAPI BackgroundTask today), Postgres migration (still SQLite
+   today), production hosting setup, observability/metrics.
 
 ## v0.3 changes (summary)
 
@@ -506,6 +546,22 @@ here so the roadmap is self-contained:
 9. **Seven-type review taxonomy** (NEW v0.3) — confirm the 7 slots are
    the right shape, or propose further splits.
 10. **FDA guidance scope** (NEW v0.3) — in or out for R5?
+11. **Branding extraction policy** (NEW v0.4) — vision-LLM-on-public-
+    institution-website acceptable? Strict-AA refusal the right
+    default? See `SME_REVIEW.md` §11.1.
+12. **OIDC IdP + admin-role provisioning** (NEW v0.4) — which IdP, how
+    are admins designated? See `SME_REVIEW.md` §11.2.
+13. **Retention windows per document kind** (NEW v0.4) — needs
+    Records-Management input. See `SME_REVIEW.md` §11.4.
+14. **BAA-eligible LLM providers** (NEW v0.4) — which of the 5 variants
+    are acceptable under the institution's BAA, and should
+    non-BAA-eligible variants be disabled in production? See
+    `SME_REVIEW.md` §11.5.
+15. **Encrypted settings key custody** (NEW v0.4) — who holds the
+    Fernet key, how is it rotated, is there an escrow? See
+    `SME_REVIEW.md` §11.6.
 
 Items 1–2 unblock R3. Items 4, 6, 8–9 unblock R4–R5. Items 5–7 unblock
 R6–R7. Item 10 may pull additional regulatory scope into R5.
+**Items 11–15 are required before the pilot regardless of phase** —
+they govern the operational plumbing already in production code.
