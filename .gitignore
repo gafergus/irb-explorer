@@ -36,3 +36,9 @@ data/
 
 # Claude Code brainstorm artifacts
 .superpowers/
+
+# Claude Code worktrees + per-project state
+.claude/
+
+# Corpus reference PDFs (re-downloadable; not the committed CFR text)
+corpus/*.pdf

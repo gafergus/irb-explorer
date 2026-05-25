@@ -20,6 +20,20 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # 0. Widen documents.kind from String(16) to String(32) before the UPDATE
+    #    below renames "application" → "complete_application" (20 chars).
+    #    SQLite doesn't enforce VARCHAR length so this is invisible there,
+    #    but Postgres rejects the longer value otherwise. Migration 0007
+    #    re-runs this widening defensively for any DB that ran 0006 in its
+    #    pre-fix state.
+    with op.batch_alter_table("documents") as batch:
+        batch.alter_column(
+            "kind",
+            existing_type=sa.String(16),
+            type_=sa.String(32),
+            existing_nullable=False,
+        )
+
     # 1. Create studies
     op.create_table(
         "studies",

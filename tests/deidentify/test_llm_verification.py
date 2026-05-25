@@ -28,7 +28,8 @@ def _stub_call_factory(
     invocations: list[dict[str, Any]] = []
 
     def stub(**kwargs: Any) -> LLMResult:
-        from llm.client import _persist_blob, _serialize_messages
+        from ingest.storage import write_llm_blob as _persist_blob
+        from llm.client import _serialize_messages
 
         invocations.append(kwargs)
         body = response_text if len(invocations) == 1 else (
@@ -55,6 +56,7 @@ def _stub_call_factory(
         return LLMResult(
             text=body,
             model=kwargs["model"],
+            provider=kwargs["provider"],
             prompt_id=kwargs["prompt_id"],
             prompt_version=kwargs["prompt_version"],
             input_hash="dummy",
@@ -203,7 +205,8 @@ def test_malformed_then_api_error(presidio_with_residue: DeidResult) -> None:
     invocations: list[dict[str, Any]] = []
 
     def runner(**kwargs: Any) -> LLMResult:
-        from llm.client import _persist_blob, _serialize_messages
+        from ingest.storage import write_llm_blob as _persist_blob
+        from llm.client import _serialize_messages
 
         invocations.append(kwargs)
         if len(invocations) == 1:
@@ -227,6 +230,7 @@ def test_malformed_then_api_error(presidio_with_residue: DeidResult) -> None:
             return LLMResult(
                 text=bad_json,
                 model=kwargs["model"],
+                provider=kwargs["provider"],
                 prompt_id=kwargs["prompt_id"],
                 prompt_version=kwargs["prompt_version"],
                 input_hash="x",

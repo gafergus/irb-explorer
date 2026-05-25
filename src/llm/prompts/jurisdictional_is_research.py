@@ -3,6 +3,10 @@
 DRAFT — pending SME review.
 Bump PROMPT_VERSION on any text change.
 
+# OPEN: validated against Claude only — non-Anthropic providers (OpenAI/Azure)
+# will need SME validation before this prompt is trusted under those
+# deployments. See multi-provider plan, Phase 2.
+
 The runtime injects the pinned regulatory text from
 `corpus.loader.load_section('45_CFR_46.102')` into the user prompt; the
 prompt itself never embeds regulation text.

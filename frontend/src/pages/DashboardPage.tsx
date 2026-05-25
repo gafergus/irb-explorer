@@ -29,9 +29,14 @@ export default function DashboardPage() {
             6-stage advisory pipeline · v0.3
           </p>
         </div>
-        <Button asChild>
-          <Link to="/studies/new">New Study</Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button asChild variant="outline">
+            <Link to="/admin">Admin</Link>
+          </Button>
+          <Button asChild>
+            <Link to="/studies/new">New Study</Link>
+          </Button>
+        </div>
       </header>
 
       <Card>

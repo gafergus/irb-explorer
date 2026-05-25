@@ -1,0 +1,43 @@
+"""First-admin bootstrap.
+
+On every sign-in, check whether the signed-in user matches the configured
+`BOOTSTRAP_ADMIN_EMAIL` *and* no admin user exists yet. If both hold,
+grant the admin role and emit an `auth.bootstrap_admin_granted` audit
+event. Once any admin exists in the users table, the bootstrap email is
+ignored forever.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from audit.log import record_event
+from config import get_settings
+from db.models import User, UserRole
+
+
+def maybe_grant_bootstrap_admin(user: User, session: Session) -> bool:
+    """Promote `user` to admin if they're the configured bootstrap email
+    and no admin exists yet. Returns True if a promotion happened."""
+    email = (get_settings().bootstrap_admin_email or "").strip().lower()
+    if not email or user.email.strip().lower() != email:
+        return False
+
+    if user.role == UserRole.ADMIN:
+        return False
+
+    existing_admin = session.scalar(
+        select(User.id).where(User.role == UserRole.ADMIN).limit(1)
+    )
+    if existing_admin is not None:
+        return False
+
+    user.role = UserRole.ADMIN
+    record_event(
+        event_type="auth.bootstrap_admin_granted",
+        user_id=user.id,
+        payload={"email": user.email, "subject_id": user.subject_id},
+        session=session,
+    )
+    return True
