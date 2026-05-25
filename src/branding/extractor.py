@@ -3,6 +3,11 @@
 Imported lazily so tests that don't exercise Playwright don't pay the
 import cost. Real use is from src/branding/pipeline.py.
 """
+# OPEN-B2: brand-guidelines PDF parsing currently falls through to the
+# existing PDF parsing infra. A dedicated SOP-style prompt would lift
+# extraction quality.
+# OPEN-B3: non-Latin / RTL institutional sites may need self-hosted
+# typography this extractor does not yet vet.
 from __future__ import annotations
 
 from dataclasses import dataclass

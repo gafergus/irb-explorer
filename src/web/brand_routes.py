@@ -1,4 +1,6 @@
 """HTTP routes for institution branding (read-only + admin)."""
+# OPEN-B1: replace BRAND_ADMIN_ENABLED env-flag gating with real RBAC once
+# auth lands (no auth in codebase yet — single-analyst-per-deploy assumed).
 from __future__ import annotations
 
 import os
