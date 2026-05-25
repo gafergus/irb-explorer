@@ -1,5 +1,12 @@
 # IRB Explorer — Phases Ahead (v0.2 rebuild roadmap)
 
+**Version 0.4.1 — 2026-05-25.** Partner IRB application form received
+(NYSPI/NKI/OMH OneAegis xForm; see [SME_REVIEW.md §12](SME_REVIEW.md)).
+This resolves the long-standing form-schema dependency. Phase R3 (field
+extraction + jurisdictional gates) is **now unblocked on the schema
+front**; remaining R3 blockers are SME sign-off on the gate prompts and
+the new §12.2 matrix-validation asks.
+
 **Version 0.4 — 2026-05-25.** Phase R8 has shipped most of its
 sub-deliveries early — OIDC auth, admin panel, encrypted settings store,
 retention sweeper, multi-provider LLM gateway, Docker image + GHA build —
