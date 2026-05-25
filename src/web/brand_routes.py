@@ -97,6 +97,11 @@ def post_confirm(version_id: int, req: ConfirmRequest) -> dict:
         else:
             brand.active_version_id = version_id
         s.commit()
+        for decision in req.per_token_decisions:
+            record_event(
+                event_type="brand.token_chosen",
+                payload={"version_id": version_id, **decision},
+            )
         record_event(
             event_type="brand.kit_confirmed",
             payload={"version_id": version_id, "decisions": req.per_token_decisions},
