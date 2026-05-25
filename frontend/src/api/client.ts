@@ -58,3 +58,40 @@ export async function fetchBrandActive(): Promise<BrandResponse | null> {
   if (!r.ok) throw new Error(`brand fetch failed: ${r.status}`);
   return r.json();
 }
+
+export type ExtractStatus = {
+  version_id: number;
+  status: "ready" | "confirmed";
+  raw_kit: any;
+  applied_kit: BrandKit;
+  contrast_report: { all_pass: boolean; tokens: Array<{
+    token: string; fg: string; bg: string; ratio: number; threshold: number;
+    passes_aa: boolean; suggested?: string;
+  }> };
+};
+
+export async function postBrandExtract(url: string, guidelines_url?: string): Promise<{ version_id: number }> {
+  const r = await fetch("/api/admin/brand/extract", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url, guidelines_url: guidelines_url || null }),
+  });
+  if (!r.ok) throw new Error(`extract failed: ${r.status}`);
+  return r.json();
+}
+
+export async function getBrandExtractStatus(version_id: number): Promise<ExtractStatus> {
+  const r = await fetch(`/api/admin/brand/extract/${version_id}`);
+  if (!r.ok) throw new Error(`status failed: ${r.status}`);
+  return r.json();
+}
+
+export async function postBrandConfirm(version_id: number, applied_kit: BrandKit, per_token_decisions: any[] = []): Promise<{ active_version_id: number }> {
+  const r = await fetch(`/api/admin/brand/version/${version_id}/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ applied_kit, per_token_decisions }),
+  });
+  if (!r.ok) throw new Error(`confirm failed: ${r.status}`);
+  return r.json();
+}
