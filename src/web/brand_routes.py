@@ -2,13 +2,19 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, HttpUrl
+from sqlalchemy import select
 
+from audit.log import record_event
+from branding.contrast import evaluate_kit_against_surface
 from branding.css import render_css_variables
 from branding.models import BrandKit
 from branding.pipeline import extract_and_score
+from config import get_settings
 from db.models import BrandAsset, BrandKitVersion, InstitutionBrand
 from db.session import SessionLocal
 
@@ -59,6 +65,58 @@ def get_extract_status(version_id: int) -> dict:
             "applied_kit": v.applied_kit,
             "contrast_report": v.contrast_report,
         }
+
+
+class ConfirmRequest(BaseModel):
+    applied_kit: dict
+    per_token_decisions: list[dict] = []  # forward-compat audit payload
+
+
+@router.post("/api/admin/brand/version/{version_id}/confirm")
+def post_confirm(version_id: int, req: ConfirmRequest) -> dict:
+    _require_admin_enabled()
+    kit = BrandKit.model_validate(req.applied_kit)
+    report = evaluate_kit_against_surface(kit)
+    if not report["all_pass"]:
+        failing = [t["token"] for t in report["tokens"] if not t["passes_aa"]]
+        raise HTTPException(status_code=422, detail=f"AA failures: {failing}")
+
+    with SessionLocal() as s:
+        version = s.get(BrandKitVersion, version_id)
+        if version is None:
+            raise HTTPException(status_code=404, detail="version not found")
+        version.applied_kit = kit.model_dump(mode="json")
+        version.contrast_report = report
+        version.confirmed_at = datetime.utcnow()
+        brand = s.get(InstitutionBrand, 1)
+        if brand is None:
+            brand = InstitutionBrand(id=1, active_version_id=version_id)
+            s.add(brand)
+        else:
+            brand.active_version_id = version_id
+        s.commit()
+        record_event(
+            event_type="brand.kit_confirmed",
+            payload={"version_id": version_id, "decisions": req.per_token_decisions},
+        )
+        return {"active_version_id": version_id}
+
+
+@router.get("/api/brand/assets/{sha256}")
+def get_asset(sha256: str):
+    with SessionLocal() as s:
+        asset = s.execute(select(BrandAsset).where(BrandAsset.sha256 == sha256)).scalar_one_or_none()
+        if asset is None:
+            raise HTTPException(status_code=404, detail="asset not found")
+    path = get_settings().storage_dir / "brand"
+    match = next(path.glob(f"{sha256}*"), None)
+    if match is None:
+        raise HTTPException(status_code=404, detail="blob missing")
+    return FileResponse(
+        path=match,
+        media_type=asset.mime_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @router.get("/api/brand/active")
