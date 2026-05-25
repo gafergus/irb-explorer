@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import DashboardPage from "./pages/DashboardPage";
 import NewStudyPage from "./pages/NewStudyPage";
 import StudyPage from "./pages/StudyPage";
+import { BrandSetupPage } from "./pages/admin/BrandSetupPage";
 
 export default function App() {
   return (
@@ -9,6 +10,7 @@ export default function App() {
       <Route path="/" element={<DashboardPage />} />
       <Route path="/studies/new" element={<NewStudyPage />} />
       <Route path="/studies/:id" element={<StudyPage />} />
+      <Route path="/admin/brand" element={<BrandSetupPage />} />
       <Route path="/submissions/:id" element={<Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

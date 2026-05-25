@@ -227,3 +227,58 @@ class SubmissionStage(Base):
     short_circuit_source_event_id: Mapped[str | None] = mapped_column(
         ForeignKey("audit_events.id"), nullable=True
     )
+
+
+class InstitutionBrand(Base):
+    __tablename__ = "institution_brand"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    active_version_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("brand_kit_versions.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    active_version: Mapped["BrandKitVersion | None"] = relationship(
+        "BrandKitVersion", foreign_keys=[active_version_id]
+    )
+
+
+class BrandKitVersion(Base):
+    __tablename__ = "brand_kit_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    source_guidelines_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    extracted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    extracted_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    raw_kit: Mapped[dict] = mapped_column(JSON, nullable=False)
+    applied_kit: Mapped[dict] = mapped_column(JSON, nullable=False)
+    contrast_report: Mapped[dict] = mapped_column(JSON, nullable=False)
+    llm_call_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("llm_calls.id"), nullable=True
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    confirmed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    assets: Mapped[list["BrandAsset"]] = relationship(
+        back_populates="version", cascade="all, delete-orphan"
+    )
+
+
+class BrandAsset(Base):
+    __tablename__ = "brand_assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("brand_kit_versions.id"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "logo"|"favicon"|"font_woff2"
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    metadata_json: Mapped[dict] = mapped_column("metadata", JSON, nullable=False, default=dict)
+
+    version: Mapped["BrandKitVersion"] = relationship(back_populates="assets")

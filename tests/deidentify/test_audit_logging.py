@@ -23,6 +23,7 @@ from db.models import (
     DocumentKind,
     LLMCall,
     ParseStatus,
+    Study,
     Submission,
 )
 from db.session import SessionLocal
@@ -76,7 +77,10 @@ def test_audit_log_records_full_deid_path(monkeypatch: pytest.MonkeyPatch) -> No
     assert presidio_result.span_count > 0  # sanity
 
     with SessionLocal() as session:
-        submission = Submission(status="parsed")
+        study = Study(title="Audit log test", pi_name="Test PI")
+        session.add(study)
+        session.flush()
+        submission = Submission(study_id=study.id, status="parsed")
         session.add(submission)
         session.flush()
         document = Document(

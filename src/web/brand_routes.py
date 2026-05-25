@@ -1,0 +1,178 @@
+"""HTTP routes for institution branding (read-only + admin)."""
+# OPEN-B1: replace BRAND_ADMIN_ENABLED env-flag gating with real RBAC once
+# auth lands (no auth in codebase yet — single-analyst-per-deploy assumed).
+from __future__ import annotations
+
+import os
+from datetime import datetime
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, HttpUrl
+from sqlalchemy import select
+
+from audit.log import record_event
+from branding.contrast import evaluate_kit_against_surface
+from branding.css import render_css_variables
+from branding.models import BrandKit
+from branding.pipeline import extract_and_score
+from config import get_settings
+from db.models import BrandAsset, BrandKitVersion, InstitutionBrand
+from db.session import SessionLocal
+
+router = APIRouter()
+
+
+def _resolve_asset_url(session, asset_id: int | None) -> str | None:
+    """Convert a brand_assets.id to the public /api/brand/assets/{sha256} URL."""
+    if asset_id is None:
+        return None
+    asset = session.get(BrandAsset, asset_id)
+    if asset is None:
+        return None
+    return f"/api/brand/assets/{asset.sha256}"
+
+
+def _require_admin_enabled():
+    # OPEN-B1: real RBAC will replace this. Until auth lands, gate via env.
+    if os.environ.get("BRAND_ADMIN_ENABLED", "").lower() not in ("1", "true", "yes"):
+        raise HTTPException(status_code=404, detail="not found")
+
+
+class ExtractRequest(BaseModel):
+    url: HttpUrl
+    guidelines_url: HttpUrl | None = None
+
+
+@router.post("/api/admin/brand/extract")
+def post_extract(req: ExtractRequest, bg: BackgroundTasks) -> dict:
+    _require_admin_enabled()
+    # Sync invocation for now — easier to wire the wizard's status polling.
+    # Move to background after R8 when Arq lands (mirrors pipeline.py pattern).
+    version_id = extract_and_score(str(req.url), guidelines_url=str(req.guidelines_url) if req.guidelines_url else None)
+    return {"version_id": version_id}
+
+
+@router.get("/api/admin/brand/extract/{version_id}")
+def get_extract_status(version_id: int) -> dict:
+    _require_admin_enabled()
+    with SessionLocal() as s:
+        v = s.get(BrandKitVersion, version_id)
+        if v is None:
+            raise HTTPException(status_code=404, detail="version not found")
+        return {
+            "version_id": v.id,
+            "status": "ready" if v.confirmed_at is None else "confirmed",
+            "raw_kit": v.raw_kit,
+            "applied_kit": v.applied_kit,
+            "contrast_report": v.contrast_report,
+        }
+
+
+class ConfirmRequest(BaseModel):
+    applied_kit: dict
+    per_token_decisions: list[dict] = []  # forward-compat audit payload
+
+
+@router.post("/api/admin/brand/version/{version_id}/confirm")
+def post_confirm(version_id: int, req: ConfirmRequest) -> dict:
+    _require_admin_enabled()
+    kit = BrandKit.model_validate(req.applied_kit)
+    report = evaluate_kit_against_surface(kit)
+    if not report["all_pass"]:
+        failing = [t["token"] for t in report["tokens"] if not t["passes_aa"]]
+        raise HTTPException(status_code=422, detail=f"AA failures: {failing}")
+
+    with SessionLocal() as s:
+        version = s.get(BrandKitVersion, version_id)
+        if version is None:
+            raise HTTPException(status_code=404, detail="version not found")
+        version.applied_kit = kit.model_dump(mode="json")
+        version.contrast_report = report
+        version.confirmed_at = datetime.utcnow()
+        brand = s.get(InstitutionBrand, 1)
+        if brand is None:
+            brand = InstitutionBrand(id=1, active_version_id=version_id)
+            s.add(brand)
+        else:
+            brand.active_version_id = version_id
+        s.commit()
+        for decision in req.per_token_decisions:
+            record_event(
+                event_type="brand.token_chosen",
+                payload={"version_id": version_id, **decision},
+            )
+        record_event(
+            event_type="brand.kit_confirmed",
+            payload={"version_id": version_id, "decisions": req.per_token_decisions},
+        )
+        return {"active_version_id": version_id}
+
+
+@router.get("/api/brand/assets/{sha256}")
+def get_asset(sha256: str):
+    with SessionLocal() as s:
+        asset = s.execute(select(BrandAsset).where(BrandAsset.sha256 == sha256)).scalar_one_or_none()
+        if asset is None:
+            raise HTTPException(status_code=404, detail="asset not found")
+    path = get_settings().storage_dir / "brand"
+    match = next(path.glob(f"{sha256}*"), None)
+    if match is None:
+        raise HTTPException(status_code=404, detail="blob missing")
+    return FileResponse(
+        path=match,
+        media_type=asset.mime_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@router.get("/api/admin/brand/versions")
+def list_versions() -> list[dict]:
+    _require_admin_enabled()
+    with SessionLocal() as s:
+        rows = s.query(BrandKitVersion).order_by(BrandKitVersion.id.desc()).all()
+        return [
+            {
+                "id": r.id,
+                "source_url": r.source_url,
+                "extracted_at": r.extracted_at.isoformat(),
+                "confirmed_at": r.confirmed_at.isoformat() if r.confirmed_at else None,
+            }
+            for r in rows
+        ]
+
+
+@router.post("/api/admin/brand/rollback/{version_id}")
+def post_rollback(version_id: int) -> dict:
+    _require_admin_enabled()
+    with SessionLocal() as s:
+        v = s.get(BrandKitVersion, version_id)
+        if v is None or v.confirmed_at is None:
+            raise HTTPException(status_code=404, detail="version not found or not confirmed")
+        brand = s.get(InstitutionBrand, 1)
+        if brand is None:
+            raise HTTPException(status_code=409, detail="no active brand to roll back from")
+        brand.active_version_id = version_id
+        s.commit()
+        record_event(event_type="brand.kit_rolled_back", payload={"version_id": version_id})
+        return {"active_version_id": version_id}
+
+
+@router.get("/api/brand/active")
+def get_active_brand() -> dict:
+    with SessionLocal() as s:
+        brand = s.get(InstitutionBrand, 1)
+        if brand is None or brand.active_version_id is None:
+            raise HTTPException(status_code=404, detail="no active brand kit")
+        version = brand.active_version
+        kit = BrandKit.model_validate(version.applied_kit)
+        logo_url = _resolve_asset_url(s, kit.logo_asset_id)
+        favicon_url = _resolve_asset_url(s, kit.favicon_asset_id)
+        return {
+            "kit": kit.model_dump(mode="json"),
+            "css_variables": render_css_variables(kit),
+            "version_id": version.id,
+            "source_url": version.source_url,
+            "logo_url": logo_url,
+            "favicon_url": favicon_url,
+        }

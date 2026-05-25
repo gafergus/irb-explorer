@@ -28,6 +28,10 @@ dependencies = [
     "spacy>=3.7",
     "anthropic>=0.40",
     "mcp>=1.0",
+    "playwright>=1.45,<2",
+    "wcag-contrast-ratio>=0.9,<1",
+    "Pillow>=10,<12",
+    "scikit-learn>=1.5,<2",
 ]
 
 [project.optional-dependencies]
