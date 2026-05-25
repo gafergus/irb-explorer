@@ -34,6 +34,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Frees ~30GB on the runner by removing pre-installed toolchains we
+      # don't need. Required because the arm64 cross-compile + ML deps
+      # (scikit-learn, Pillow, playwright) otherwise exceed the runner's
+      # default ~14GB free disk.
+      - name: Free runner disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: false
+          swap-storage: true
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
