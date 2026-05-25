@@ -119,6 +119,38 @@ def get_asset(sha256: str):
     )
 
 
+@router.get("/api/admin/brand/versions")
+def list_versions() -> list[dict]:
+    _require_admin_enabled()
+    with SessionLocal() as s:
+        rows = s.query(BrandKitVersion).order_by(BrandKitVersion.id.desc()).all()
+        return [
+            {
+                "id": r.id,
+                "source_url": r.source_url,
+                "extracted_at": r.extracted_at.isoformat(),
+                "confirmed_at": r.confirmed_at.isoformat() if r.confirmed_at else None,
+            }
+            for r in rows
+        ]
+
+
+@router.post("/api/admin/brand/rollback/{version_id}")
+def post_rollback(version_id: int) -> dict:
+    _require_admin_enabled()
+    with SessionLocal() as s:
+        v = s.get(BrandKitVersion, version_id)
+        if v is None or v.confirmed_at is None:
+            raise HTTPException(status_code=404, detail="version not found or not confirmed")
+        brand = s.get(InstitutionBrand, 1)
+        if brand is None:
+            raise HTTPException(status_code=409, detail="no active brand to roll back from")
+        brand.active_version_id = version_id
+        s.commit()
+        record_event(event_type="brand.kit_rolled_back", payload={"version_id": version_id})
+        return {"active_version_id": version_id}
+
+
 @router.get("/api/brand/active")
 def get_active_brand() -> dict:
     with SessionLocal() as s:
