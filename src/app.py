@@ -6,8 +6,8 @@ from fastapi.staticfiles import StaticFiles
 from api.admin import router as admin_router
 from api.auth import router as auth_router
 from api.health import router as health_router
-from api.submissions import router as submissions_router
 from api.studies import router as studies_router
+from api.submissions import router as submissions_router
 from config import get_settings
 from web.routes import router as web_router
 

@@ -1,7 +1,7 @@
 """Tests for the document requirements matrix loader."""
 from __future__ import annotations
 
-from triage.document_requirements import REVIEW_TYPES, DOCUMENT_KINDS, load_requirements
+from triage.document_requirements import DOCUMENT_KINDS, REVIEW_TYPES, load_requirements
 
 
 def test_loader_returns_seven_review_types() -> None:

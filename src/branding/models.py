@@ -8,7 +8,7 @@ block string.
 from __future__ import annotations
 
 import re
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field, GetCoreSchemaHandler, ValidationError
 from pydantic_core import CoreSchema, InitErrorDetails, PydanticCustomError, core_schema
@@ -26,7 +26,7 @@ class HexColor(str):
         return core_schema.no_info_after_validator_function(cls.validate, core_schema.str_schema())
 
     @classmethod
-    def validate(cls, value: str, _info=None) -> "HexColor":
+    def validate(cls, value: str, _info=None) -> HexColor:
         if not isinstance(value, str) or not _HEX_RE.match(value):
             raise ValidationError.from_exception_data(
                 title="HexColor",

@@ -37,18 +37,6 @@ class DocumentOut(BaseModel):
     created_at: datetime
 
 
-class SubmissionSummary(BaseModel):
-    """Minimal summary for the dashboard list."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: str
-    status: str
-    current_stage: str | None = None
-    created_at: datetime
-    document_count: int = 0
-
-
 class SubmissionDetail(BaseModel):
     """Full state for the SubmissionPage."""
 
@@ -61,13 +49,6 @@ class SubmissionDetail(BaseModel):
     documents: list[DocumentOut] = []
     stages: list[StageOut] = []
     corpus_version: str | None = None
-
-
-class SubmissionCreated(BaseModel):
-    id: str
-    status: str
-    current_stage: str | None = None
-    created_at: datetime
 
 
 class StudyCreate(BaseModel):

@@ -26,7 +26,6 @@ def test_clinical_excerpt_detects_critical_identifiers(ground_truth) -> None:
     assert result.span_count > 0, "Presidio should detect identifiers in the loaded fixture"
 
     detected_substrings = {span.text for span in result.spans}
-    must_redact = ground_truth["clinical_excerpt.md"]["must_redact"]
 
     # Reasonable expectation: Presidio catches PERSON, MRN, EMAIL, PHONE
     # consistently. STUDY_SITE_ID is custom-recognizer territory, also expected.

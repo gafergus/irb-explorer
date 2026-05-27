@@ -45,7 +45,7 @@ class _FakeMessages:
 class _FakeAnthropic:
     """Stands in for Anthropic, AnthropicBedrock, and AnthropicVertex."""
 
-    instances: list["_FakeAnthropic"] = []
+    instances: list[_FakeAnthropic] = []
 
     def __init__(self, **kwargs: Any) -> None:
         self.init_kwargs = kwargs
