@@ -28,10 +28,10 @@ from db.models import (
     StageApplicability,
     StageName,
     Study,
+    StudyStatus,
     Submission,
     SubmissionKind,
     SubmissionStage,
-    StudyStatus,
 )
 from db.session import get_session
 from ingest.upload import attach_document

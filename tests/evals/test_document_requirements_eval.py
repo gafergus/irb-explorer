@@ -8,7 +8,6 @@ import yaml
 
 from evals.document_requirements.evaluator import evaluate
 
-
 CASES_PATH = (
     Path(__file__).resolve().parent.parent.parent
     / "evals"

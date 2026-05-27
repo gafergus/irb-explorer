@@ -4,8 +4,8 @@ Runs as a FastAPI BackgroundTask. Writes a brand_kit_versions row with
 confirmed_at = null; analyst confirms via the wizard."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
-from typing import Callable
 
 from audit.log import record_event
 from branding.assets import fetch_and_store_asset
@@ -58,11 +58,20 @@ def extract_and_score(
             event_type="brand.extract_vision_failed",
             payload={"url": url, "error": str(exc)[:200]},
         )
-        fallback_primary = candidates["theme_colors"][0] if candidates["theme_colors"] else (palette[0] if palette else "#000000")
+        fallback_primary = (
+            candidates["theme_colors"][0]
+            if candidates["theme_colors"]
+            else (palette[0] if palette else "#000000")
+        )
         fallback_secondary = palette[1] if len(palette) > 1 else "#1e1e1e"
         fallback_accent = palette[2] if len(palette) > 2 else fallback_primary
-        fallback_font = candidates["google_fonts"][0] if candidates["google_fonts"] else {"family": "Inter", "source": "system", "weight": 400}
-        fallback_body_font = candidates["google_fonts"][1] if len(candidates["google_fonts"]) > 1 else fallback_font
+        _default_font = {"family": "Inter", "source": "system", "weight": 400}
+        fallback_font = candidates["google_fonts"][0] if candidates["google_fonts"] else _default_font
+        fallback_body_font = (
+            candidates["google_fonts"][1]
+            if len(candidates["google_fonts"]) > 1
+            else fallback_font
+        )
         try:
             cand = BrandKitCandidates(
                 primary_candidates=[fallback_primary],

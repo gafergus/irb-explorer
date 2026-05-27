@@ -17,7 +17,7 @@ def _hex_to_rgb01(hex_str: str) -> tuple[float, float, float]:
 
 
 def _rgb01_to_hex(r: float, g: float, b: float) -> str:
-    return "#{:02x}{:02x}{:02x}".format(round(r * 255), round(g * 255), round(b * 255))
+    return f"#{round(r * 255):02x}{round(g * 255):02x}{round(b * 255):02x}"
 
 
 def contrast_ratio(foreground: str, background: str) -> float:

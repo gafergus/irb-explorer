@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app import create_app
 from api import studies as studies_module
+from app import create_app
 
 
 @pytest.fixture
@@ -38,6 +38,7 @@ def test_create_study_rejects_empty_title(client: TestClient) -> None:
 
 def test_create_study_writes_audit_event(client: TestClient) -> None:
     from sqlalchemy import select
+
     from db.models import AuditEvent
     from db.session import SessionLocal
 

@@ -21,7 +21,7 @@ def sample_palette(png_bytes: bytes, *, k: int = 5) -> list[str]:
     order = np.argsort(-counts)
     centers = km.cluster_centers_[order]
     hexes = [
-        "#{:02x}{:02x}{:02x}".format(int(r), int(g), int(b))
+        f"#{int(r):02x}{int(g):02x}{int(b):02x}"
         for r, g, b in centers
     ]
     # Pad to exactly k entries when KMeans converges to fewer unique clusters

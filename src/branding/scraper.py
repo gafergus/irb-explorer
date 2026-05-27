@@ -9,7 +9,6 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urljoin, urlparse
 
-
 _GOOGLE_FONTS_HOST_RE = re.compile(r"fonts\.googleapis\.com/css2?")
 _FAMILY_WEIGHT_RE = re.compile(r"([^:]+)(?::wght@([\d;]+))?")
 

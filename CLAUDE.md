@@ -127,9 +127,9 @@ The user record carries `subject_id` (OIDC `sub` — stable identity),
 `email`, `display_name`, `institution`, `role ∈ {user, admin}`. Admin
 role is required for `/api/admin/*` and `/admin/brand`.
 
-`OPEN-B1` marker in `src/web/brand_routes.py` is the temporary
-`BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard until the
-admin-role check supplants it.
+`OPEN-B1` markers in `src/web/brand_routes.py` and `src/config.py` are
+the temporary `BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard
+until the admin-role check supplants it.
 
 ## eCFR MCP: refresh-only
 
@@ -254,7 +254,7 @@ When you encounter behavior that depends on an open dependency
 (design.md §10 + §10 extensions in SME_ROADMAP.md), leave a `# OPEN:
 <which question>` comment instead of guessing. Active markers:
 
-- `OPEN-B1` in `src/web/brand_routes.py` — replace
+- `OPEN-B1` in `src/web/brand_routes.py` and `src/config.py` — replace
   `BRAND_ADMIN_ENABLED` env-flag with admin-role check from `users`
   table once auth is end-to-end.
 - `OPEN-B2` in `src/branding/extractor.py` — brand-guidelines PDF

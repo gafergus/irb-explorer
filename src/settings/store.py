@@ -14,7 +14,7 @@ settings (e.g. `make dev` with AUTH_ENABLED=False) still load.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel
@@ -165,8 +165,3 @@ def get_group_for_api(group: SettingsGroup) -> dict:
         if data.get(field):
             data[field] = "********"
     return data
-
-
-def settings_for_test(model: BaseModel) -> dict:
-    """Helper: dump a model to dict, useful in test assertions."""
-    return cast(dict, model.model_dump())
