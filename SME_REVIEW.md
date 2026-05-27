@@ -1,5 +1,12 @@
 # IRB Explorer — SME Review Packet
 
+**Version 0.4.1 — 2026-05-25.** Partner IRB application form received from
+the SME. The NYSPI/NKI/OMH IRB Protocol Form (exported from the **OneAegis**
+enterprise platform; 42 pages, 93 sections) is the canonical schema for
+Phase R3+ field extraction. This resolves §8 deps #1 (partner form) and #2
+(eIRB export format). See new **§12** for what the form tells us and the
+concrete matrix-validation asks it raises.
+
 **Version 0.4 — 2026-05-25.** Adds five operational-governance topics that
 landed alongside the recent build: adaptive institution branding (URL-driven
 skin), OIDC auth + user roles, an admin panel for runtime settings, a
@@ -12,11 +19,13 @@ content (§1–§10) is unchanged from v0.3.
 Prior version history: v0.3 (Study layer + 7-type triage + RNI),
 v0.2 (Stage rebuild), v0.1 (Phases 1–3 foundation).
 
-This document is for Michael Rossano and Melissa Scotti who will validate the
-foundational behavior of the IRB Explorer pre-review system before the pilot work begins. Phases 1–3 of the build are complete (see [design.md](design.md)
-§11). Phases 4+ (field extraction, completeness, consistency, triage, 46.111
-checklist, findings workspace, report generation) depend on validation here
-plus the institutional partner's actual application form (design.md §10 Q1).
+This document is for Michael Rossano and Melissa Scotti who will validate
+the foundational behavior of the IRB Explorer pre-review system before the
+pilot work begins. Phases 1–3 of the build are complete (see
+[design.md](design.md) §11). Phase R3+ (field extraction, completeness,
+consistency, triage, 46.111 checklist, findings workspace, report
+generation) is now **unblocked on the form-schema front** and depends only
+on validation here.
 
 ## What this system is and is not
 
@@ -388,8 +397,8 @@ Carried forward from design.md §10, refreshed for the v0.2 rebuild:
 
 | # | Dependency | Blocks | Status |
 |---|------------|--------|--------|
-| 1 | Partner's actual IRB application form | Rebuild Phase R3+ | OPEN |
-| 2 | eIRB export format from partner | Rebuild Phase R2 | OPEN |
+| 1 | Partner's actual IRB application form | Rebuild Phase R3+ | **RESOLVED v0.4.1** (NYSPI/NKI/OMH OneAegis xForm export, provided by SME on 2026-05-25; see §12) |
+| 2 | eIRB export format from partner | Rebuild Phase R2 | **RESOLVED v0.4.1** (OneAegis xForm PDF export is the canonical format; see §12) |
 | 3 | Sync vs async analyst workflow | R8 | OPEN |
 | 4 | PHI policy / BAA confirmation | R1 (defaulted) | OPEN — see §4 |
 | 5 | Hosting environment | R8 | OPEN |
@@ -790,8 +799,97 @@ to start.
 - All LLM calls (including the new vision call for branding) still
   go through `src/llm/client.py` with full audit logging.
 
+## 12. What the partner form tells us (v0.4.1)
+
+The NYSPI IRB Protocol Form lives at
+[tests/fixtures/applications/Example of an IRB application - OMH.pdf](tests/fixtures/applications/README.md).
+This is an export from **OneAegis**, the enterprise IRB platform NYSPI uses
+(the same product family as Huron's IRB suite, related vocabulary).
+
+### 12.1 What's confirmed
+
+- **Submission types** match the v0.3 design: `New Study Application`,
+  `Modification Form`, `Personnel Changes ONLY Modification Form`. No
+  surprises for the Study/Submission layer (SME_REVIEW.md §2.8 + design.md
+  §5.7 hold).
+- **IRB-of-record selection** is built into the form itself: NYSPI / NKI
+  / External. This means **reliance flow is first-class** in the
+  partner's workflow, not an edge case.
+- **Subparts B/C/D applicability** is captured explicitly:
+  - Subpart C (Prisoners) — full applicability check including the
+    "epidemiological research" Secretarial-waiver category, plus a
+    "Will prisoners be randomized into a control group?" gate.
+  - Subpart D (Children) — risk:benefit category selector,
+    Wards-of-the-State subsection.
+  - Subpart B (Pregnant Women, Fetuses, Neonates) — full applicability
+    with sub-distinctions: pregnant women, neonates 0–28 days, "after
+    delivery / placenta / dead fetus / fetal material" (45 CFR 46.206).
+  - "Individuals with impaired decision making" subsection (capacity
+    assessment, who determines competency).
+- **Consent waiver taxonomy** matches: Waiver of Signed Consent,
+  Alteration to Consent, Full Waiver of Consent. Each has its own
+  sub-form.
+- **Drug/device flow** uses the FDA path-aware fields the v0.3 design
+  assumed: IND number, IND holder, FDA correspondence; IDE number, IDE
+  holder, FDA documentation, 510(k)/PMA marketing path, IDE exemption
+  under 21 CFR 812.
+- **Identifiable-information handling** is a top-level field group
+  (data/specimen identifiers retained vs removed; future-research
+  consent option).
+- **Return of clinically relevant results** is a top-level concept (not
+  reducible to a generic safety-monitoring field).
+
+### 12.2 New matrix-validation asks for SMEs
+
+The shipped `corpus/document_requirements.yaml` has 12 document kinds.
+The partner form makes some of those kinds explicit attachment slots and
+adds some that aren't in the matrix yet:
+
+**Likely missing rows in the matrix** (the form has explicit upload
+slots, but our matrix doesn't track them):
+
+| Document kind in OMH form | Currently in matrix? | SME question |
+|---|---|---|
+| Reliance Request | No | Should we track separately, or fold into `complete_application` for reliance studies? |
+| Primary IRB Approval Letter (for reliance) | No | Required when IRB-of-record is External. New row in matrix? |
+| Engagement Checklist (reliance) | No | Same as above. New row? |
+| DSMB / DMC monitoring plan (when not described in protocol) | No | New row, or treat as a `protocol` sub-document? |
+| COI Verification Worksheet | No | Per-person attachment. New row? |
+| CV / Resume (per personnel) | No | Form attaches per-person CV. Out of scope, or new row? |
+
+**Likely matrix rows that need clarification against the form** (matrix
+has the row, but the OMH form does not surface a distinct upload slot):
+
+| Matrix row | OMH form treatment | SME question |
+|---|---|---|
+| `hipaa_auth` | Not a distinct upload; appears to be embedded in consent flow | Does NYSPI ever submit HIPAA auth as a separate document, or is it always combined with consent? |
+| `ifu_user_manual` | Device section captures the device name + manufacturer; no distinct IFU upload field | Does NYSPI require IFU as a separate document, or is the device section sufficient? |
+| `pharmacy_manual` | Not surfaced as a top-level upload in this sample | Required for drug studies at NYSPI? If yes, where in the form does it get attached? |
+| `lab_manual` | Same | Same as above. |
+| `survey` | "Interview/Focus group" appears as a checkbox in Research Procedures but no distinct upload | Where do survey instruments get attached at NYSPI? |
+
+### 12.3 What this lets engineering start
+
+With the form schema in hand, Phase R3+ work can begin. The next
+engineering deliverables (subject to the brainstorming + design pass):
+
+1. A Pydantic schema mirroring the OneAegis xForm field set, derived
+   from the OMH form.
+2. A docling-based field extractor that maps PDF text regions →
+   Pydantic schema fields, with per-field confidence scoring.
+3. Golden-file tests against the OMH PDF and the SIU comparator
+   (`irb-application1.pdf`) to verify the extractor isn't shape-locked
+   to OneAegis.
+4. A first-pass jurisdictional gate runner that consumes extracted
+   Subpart B/C/D fields to produce gate decisions for analyst review.
+
+None of this changes Stages 2–6 logic, the 16 review checks, or the
+hard constraints from §3. It's net-new R3 capability the schema unlock
+enables.
+
 ---
 
 Comments and corrections back to the engineering team via the project channel
 or by editing this file directly with tracked changes. v0.5 lands when
-SMEs sign off on §5 items 1–11 **and** §11.1–§11.6.
+SMEs sign off on §5 items 1–11 **and** §11.1–§11.6 **and** the §12.2
+matrix-validation asks.
