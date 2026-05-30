@@ -1,0 +1,1135 @@
+# SME Asks — Consolidated, Self-Contained Checklist
+
+**For:** Michael Rossano, Melissa Scotti (and where noted, Privacy / IT Security / IT / Records Management).
+**Sources consolidated here:** SME_REVIEW.md §1.5 + §2 + §3 + §4 + §5 + §7 + §11 + §12, SME_ROADMAP.md per-phase asks, design.md §10, the 6 letter template drafts, the citation registry, the document-requirements matrix, and the OHRP guidance directory README.
+**Last updated:** 2026-05-28. Source-doc versions inlined here: SME_REVIEW v0.4.1, SME_ROADMAP v0.4.1.
+
+This document is **self-contained** — every linked source has its key text inlined so SMEs don't need to click through. Repo file paths are still listed for engineering reference.
+
+Status legend:
+- **OPEN** — needs SME input
+- **PARTIAL** — SME guidance received, more needed
+- **RESOLVED** — closed; kept here for traceability
+- **DEFERRED** — SME-acknowledged, scheduled for a later phase
+
+Items marked 🔴 are **rate-limiters** — engineering cannot reasonably ship the dependent code without an SME answer.
+
+---
+
+## A. Foundation — content + vocabulary
+
+### A1. Validate the 16 review checks and their citations 🔴
+
+**Status:** OPEN — never explicitly signed off
+**Blocks:** R3 (jurisdictional gates), R5 (review runner)
+**Files:** `corpus/check_to_section.yaml`, source-of-truth in SME_REVIEW.md §2.1–§2.6
+
+#### A1.1 — Inlined: the full current citation registry
+
+This is the verbatim content of `corpus/check_to_section.yaml`. Engineering modifies the file; SMEs amend the citations.
+
+**§ 46.111 approval criteria (Subpart A — convened review):**
+
+| Check ID | Citations | What the system asks |
+|---|---|---|
+| `risks_minimized` | 45 CFR 46.111(a)(1), (a)(2) | Risks to subjects are minimized by using procedures consistent with sound research design and that do not unnecessarily expose subjects to risk, and by using procedures already being performed for diagnostic or treatment purposes when appropriate. |
+| `risks_reasonable_to_benefits` | 45 CFR 46.111(a)(2) | Risks to subjects are reasonable in relation to anticipated benefits to subjects, if any, and the importance of the knowledge that may reasonably be expected to result. |
+| `equitable_selection` | 45 CFR 46.111(a)(3) | Selection of subjects is equitable, taking into account the purposes of the research and the setting in which it will be conducted. |
+| `informed_consent` | 45 CFR 46.111(a)(4), 46.116 | Informed consent will be sought from each prospective subject or the subject's legally authorized representative, in accordance with and to the extent required by § 46.116. |
+| `documentation_of_consent` | 45 CFR 46.111(a)(5), 46.117 | Informed consent will be appropriately documented or appropriately waived in accordance with § 46.117. |
+| `data_monitoring` | 45 CFR 46.111(a)(6) | When appropriate, the research plan makes adequate provision for monitoring the data collected to ensure the safety of subjects. |
+| `privacy_confidentiality` | 45 CFR 46.111(a)(7) | When appropriate, there are adequate provisions to protect the privacy of subjects and to maintain the confidentiality of data. |
+| `vulnerable_populations_protections` | 45 CFR 46.111(b) | When some or all of the subjects are likely to be vulnerable to coercion or undue influence (children, prisoners, individuals with impaired decision-making capacity, economically or educationally disadvantaged persons), additional safeguards have been included to protect their rights and welfare. |
+
+**Pathway eligibility:**
+
+| Check ID | Citations | What the system asks |
+|---|---|---|
+| `exempt_eligibility` | 45 CFR 46.104 | Eligibility for one of the exempt categories under § 46.104, and any required limited IRB review elements. |
+| `expedited_eligibility` | 45 CFR 46.110 | Eligibility for expedited review under § 46.110: research presents no more than minimal risk and falls within an OHRP-published expedited category. |
+
+**Subpart applicability flags** (flags only at MVP; subpart-specific checklists deferred):
+
+| Check ID | Citations | What the system flags |
+|---|---|---|
+| `subpart_b_applicability` | 45 CFR 46.201, 46.204 | Whether the research involves pregnant women, human fetuses, or neonates such that Subpart B applies. |
+| `subpart_c_applicability` | 45 CFR 46.301, 46.305 | Whether the research involves prisoners as subjects such that Subpart C applies. |
+| `subpart_d_applicability` | 45 CFR 46.401, 46.404, 46.405, 46.406, 46.407 | Whether the research involves children such that Subpart D applies, and which approval category (.404 / .405 / .406 / .407) is in play. |
+
+**Jurisdictional gates (new in v0.2 rebuild — Stage 2):**
+
+| Check ID | Citations | Letter drafted on "No" |
+|---|---|---|
+| `is_research` | 45 CFR 46.102(l) | `not_research` |
+| `human_subjects` | 45 CFR 46.102(e) | `nhsr` (Not Human Subjects Research) |
+| `institution_engaged` | OHRP "Engagement of Institutions" guidance | `not_engaged` |
+
+The third gate's citation lands in `corpus/ohrp_guidance/` once the SMEs choose which version of the engagement guidance is in scope (see A2).
+
+**Determination outcomes (new in v0.2 rebuild — Stage 5):** Each outcome requires evidence + cited rationale even though the outcome itself is the analyst's call:
+
+| Outcome | Citation anchor for letter | Notes |
+|---|---|---|
+| `approved` | 45 CFR 46.111 (criteria satisfied) | Standard approval letter |
+| `contingent` | 45 CFR 46.111 (specific stipulations) | PI revision-stipulation loop |
+| `deferred` | 45 CFR 46.111 (criteria not yet satisfiable) | Returned to PI |
+| `disapproved` | 45 CFR 46.111 (criteria cannot be satisfied) | Returned to PI |
+| `not_research` | 45 CFR 46.102(l) | From Stage 2 short-circuit |
+| `nhsr` | 45 CFR 46.102(e) | From Stage 2 short-circuit |
+| `not_engaged` | OHRP engagement guidance | From Stage 2 short-circuit |
+
+**Post-approval triggers (new in v0.2 — Stage 6):**
+
+| Event kind | Citation anchor | Notes |
+|---|---|---|
+| Continuing review | 45 CFR 46.109(e) | Periodic re-approval |
+| Amendment | 45 CFR 46.103(b)(4) | Re-runs only the affected check(s) |
+| Reportable New Information (RNI) | 45 CFR 46.103(b)(5) | Renamed v0.3 from "Adverse event" per SME Rossano. Huron-aligned umbrella covering unanticipated problems, noncompliance events, and serious adverse events. |
+
+**Totals:** 13 (original) + 3 (jurisdictional) = **16 review checks** wired into the runtime. Determination outcomes (7 types) and post-approval triggers (3 kinds) are workflow constructs, not LLM-backed checks — but each still requires cited rationale on the analyst-facing artifact.
+
+#### A1.2 — Specific questions for SMEs
+
+1. For each .111 check above (8 checks): is the mapped CFR section the right anchor, or should additional sections be cited?
+2. For each pathway eligibility check (2 checks): same question.
+3. For each Subpart applicability flag (3 checks): same question.
+4. For each jurisdictional gate (3 gates): same question; specifically does Gate C cite the right OHRP guidance (see A2 below)?
+5. For each determination outcome (7 outcomes): is the citation anchor right for the letter?
+6. For each post-approval trigger (3 triggers): is the citation right?
+7. Should any check be split, merged, renamed, or have additional citations added?
+
+---
+
+### A2. OHRP guidance scope decision 🔴
+
+**Status:** OPEN — long-running
+**Blocks:** R3 Gate C specifically; R5 if any check needs OHRP-guidance citation
+**Files:** `corpus/ohrp_guidance/README.md` (currently empty)
+
+#### A2.1 — Inlined: the directory README
+
+> # OHRP Guidance Documents
+>
+> This directory holds OHRP guidance documents that supplement 45 CFR 46. **Empty as of corpus version 0.1.0** — the SME picks which guidance documents are in scope before any are added.
+>
+> When guidance lands here, follow the same conventions as `cfr_45_46/`:
+>
+> - One markdown file per guidance document, file name keyed to the document slug
+> - Frontmatter: `section_id`, `citation`, `version`, `source_url`, `retrieved`
+> - Content under `## ` headings, body in markdown
+> - Bump `corpus/VERSION` after SME review
+> - Add citations to `corpus/check_to_section.yaml` where the guidance maps onto an existing review check
+
+#### A2.2 — Candidate OHRP documents (from SME_REVIEW.md §1.5)
+
+- **Engagement of Institutions in Human Subjects Research** — https://www.hhs.gov/ohrp/regulations-and-policy/guidance/guidance-on-engagement-of-institutions/index.html
+- **Informed Consent FAQs** — https://www.hhs.gov/ohrp/regulations-and-policy/guidance/faq/informed-consent/index.html
+- **Vulnerable Populations** (Subpart B/C/D-specific FAQs) — *SME open question (Rossano, v0.2): does this refer to the OHRP FAQ index page at https://www.hhs.gov/ohrp/regulations-and-policy/guidance/faq/, or a specific subpart-D FAQ document?*
+
+#### A2.3 — Already resolved (kept for traceability)
+
+Per SME Rossano (v0.2), "Expedited Review Categories" (1998 + updates) was previously listed as OHRP guidance. **Per the SME, this is not OHRP guidance — it represents the actual regulatory categories.** The 46.110 categories list now travels with the pinned 45 CFR 46 corpus rather than `corpus/ohrp_guidance/`.
+
+#### A2.4 — Specific questions for SMEs
+
+1. Which of the three candidates above enter the pinned corpus for v0.1?
+2. "Vulnerable Populations" question — is this the OHRP FAQ index page, or a specific subpart-D FAQ document? Provide URL.
+3. Any other OHRP guidance documents the IRB office considers canonical?
+
+---
+
+### A3. PHI de-identification policy — RESOLVED (per SME)
+
+**Status:** RESOLVED on 2026-05-28 — SME confirmed **"This will be both"** — Presidio AND LLM-verification ship as production paths. No more open question.
+
+#### A3.1 — Inlined: the current architecture (SME_REVIEW.md §4)
+
+**Stage 1 — Microsoft Presidio (deterministic):** Runs locally. Detects the HIPAA 18 identifiers using built-in recognizers (PERSON, DATE_TIME, LOCATION, US_SSN, EMAIL_ADDRESS, PHONE_NUMBER, URL, IP_ADDRESS, CREDIT_CARD, MEDICAL_LICENSE, US_DRIVER_LICENSE) plus custom recognizers for clinical-trial context (MRN, study-site IDs). Source: https://github.com/microsoft/presidio. spaCy NER backbone (`en_core_web_sm`) for the PERSON recognizer.
+
+**Stage 2 — LLM verification (under BAA — design.md §10 Q4):** Runs the Presidio output through an Anthropic Claude call asking for any remaining identifiers. On malformed output, retries once with a stricter prompt; after a second failure, the document is flagged `needs_human_review` and surfaced in the UI for the analyst.
+
+#### A3.2 — Implication for engineering
+
+- The settings flag `Settings.phi_llm_verification_enabled = True` is the production default.
+- The LLM-verification call goes through the multi-provider gateway — provider selection becomes a Privacy office decision (see G5 below).
+- Per SME Rossano (v0.3 note): "PHI is rarely submitted with initial applications," so the LLM-verification call fires when PHI is actually present, not on every document.
+- No more "SME open question" framing on this; the system ships Presidio + LLM-verification.
+
+---
+
+### A4. Vocabulary discipline — RESOLVED (per SME)
+
+**Status:** RESOLVED on 2026-05-28 — SME confirmed **"Finished"**. The current vocabulary list below is signed off as the canonical enforced/banned terms. No additions or removals.
+
+#### A4.1 — Inlined: current vocabulary (SME_REVIEW.md §3.3 item 5)
+
+**Enforced terms (use these exact words in code, prompts, UI, output):**
+
+- *exempt*
+- *expedited*
+- *convened* (canonical; "Full Board" / "FB" allowed only as colloquial synonym in analyst-facing copy)
+- *minimal risk*
+- *greater than minimal risk*
+- *more than a minor increment over minimal risk* (Subpart D phrase, per SME Rossano v0.2)
+- The seven review-type identifiers: `exempt`, `expedited_other`, `expedited_drug`, `expedited_device`, `convened_other`, `convened_drug`, `convened_device`
+- *Reportable New Information* / *RNI* (Huron-aligned umbrella term)
+
+**Banned terms (never use):**
+
+- *no risk* (use *minimal risk*)
+- *high risk* (use *greater than minimal risk*)
+- *Adverse Event* (alone) — replaced by *RNI*, which captures unanticipated problems + noncompliance + serious adverse events
+- *IRB application* meaning HRP-503 — HRP-503 is a **protocol** template, not the IRB application form
+
+**Implementation:** Enforced by code review and (where automatable) by lint rules in prompt files and UI components. The TypeScript compiler enforces the review-type identifiers via discriminated-union types on `<RiskLevel>` and `<DeterminationOutcome>` props (per CLAUDE.md frontend conventions).
+
+#### A4.2 — Implication for engineering
+
+- The 2-tier finding severity rubric (major / minor only; "informational" dropped) is locked in per SME guidance — see A5.
+- No further vocabulary edits to UI or prompts without SME consultation.
+
+---
+
+### A5. Severity rubric
+
+**Status:** PARTIAL — per SME Rossano (v0.2): "severity maps to .111 criteria; major if criteria fail, minor otherwise; informational tier dropped"
+**Blocks:** R5
+
+#### A5.1 — Inlined: SME guidance from SME_REVIEW.md §5 item 6
+
+> Per SME (Rossano, v0.2): severity should map back to the .111 approval criteria — anything that fails the criteria is major; minor changes that do not affect the criteria can move forward to the convened meeting. The "informational only" tier the engineering draft originally proposed is being dropped pending an example use case from the SMEs.
+
+#### A5.2 — Specific questions to lock in
+
+1. Confirm: **major** = "any finding that fails a .111(a)(1)–(7) or (b) criterion." Yes/no?
+2. Confirm: **minor** = "deficiency that does not affect a .111 criterion (moves forward to convened meeting)." Yes/no?
+3. Confirm: no third "informational" tier. Yes/no?
+4. Per-criterion deviations from the above? (For example: is "equitable selection" handled differently from "risks minimized" in your office's practice?)
+
+---
+
+## B. R3 — Stage 2 Jurisdictional Gates (4 build-days)
+
+### B1. Gate prompt wording sign-off 🔴
+
+**Status:** OPEN
+**Blocks:** R3 ship
+**Files (will be created in R3 PR):** `src/llm/prompts/jurisdictional_a.py`, `_b.py`, `_c.py` — engineering provides v1 drafts for SMEs to amend
+
+#### B1.1 — Workflow
+
+For each gate, engineering writes a draft prompt the LLM is asked. The SME reads the prompt and answers: "is this the right *question* to ask?"
+
+#### B1.2 — Specific questions per gate
+
+**Gate A — Is it research?** (45 CFR 46.102(l))
+
+The regulation: *"A systematic investigation, including research development, testing, and evaluation, designed to develop or contribute to generalizable knowledge."*
+
+1. Which borderline activities should be called *not research* at this institution?
+   - Program evaluation?
+   - Quality improvement?
+   - Case reports?
+   - Public health surveillance?
+2. Any institutional-policy carve-outs that differ from the regulatory definition?
+
+**Gate B — Human subjects?** (45 CFR 46.102(e))
+
+The regulation: *"A living individual about whom an investigator (whether professional or student) conducting research: (i) Obtains information or biospecimens through intervention or interaction with the individual, and uses, studies, or analyzes the information or biospecimens; or (ii) Obtains, uses, studies, analyzes, or generates identifiable private information or identifiable biospecimens."*
+
+1. Sensitive secondary-data uses: what counts as "obtaining identifiable private information" under the 2018 Common Rule revision in your office's practice?
+2. Specimen-only research: when does it cross into human-subjects?
+
+**Gate C — Institution engaged?** (OHRP "Engagement of Institutions" guidance — see A2)
+
+1. Consortium roles: when is a coordinating site "engaged" vs. just a hub?
+2. Subcontracted analyses: data flowed in but no consent at the institution — engaged?
+3. Central IRB arrangements: institution gives up IRB review but is an investigator at site — engaged?
+
+---
+
+### B2. Three jurisdictional letter templates 🔴
+
+**Status:** OPEN — drafts exist (committed to repo); SME has not validated them
+**Blocks:** R3 letter-rendering ship
+**Files:** `src/letters/templates/not_research.md`, `nhsr.md`, `not_engaged.md`
+
+#### B2.1 — Inlined: `not_research.md` (draft v1)
+
+> # IRB Determination — Not Research
+>
+> **Date:** {{ determination_date }}
+> **Submission ID:** {{ submission_id }}
+> **IRB Number:** {{ irb_number }}
+>
+> **To:** {{ pi_name }}, {{ pi_address }}
+>
+> **Re:** {{ study_title }}
+>
+> Dear {{ pi_name }},
+>
+> The Institutional Review Board has reviewed the activity described in the above-referenced submission. After careful review of the protocol and supporting materials, the IRB has determined that the proposed activity **does not meet the federal definition of *research*** under 45 CFR 46.102(l).
+>
+> ## Basis for the Determination
+>
+> 45 CFR 46.102(l) defines *research* as: *"A systematic investigation, including research development, testing, and evaluation, designed to develop or contribute to generalizable knowledge."*
+>
+> Both prongs — systematic investigation **and** intent to contribute to generalizable knowledge — must be present for an activity to qualify as research.
+>
+> {{ rationale }}
+>
+> ## What This Means
+>
+> Because this activity does not meet the definition of research, it is **not subject to the requirements of 45 CFR 46** and does not require IRB review or approval. You may proceed with the activity as planned.
+>
+> If the scope of the activity changes — for example, if you decide later to systematically collect data with the intent to publish or otherwise contribute to generalizable knowledge — please contact the IRB office **before** initiating the new activity.
+>
+> ## Important Reminders
+>
+> - This determination addresses **only** the IRB / human-subjects research question. Other regulatory requirements (HIPAA, FERPA, institutional data-use policies, departmental approvals) may still apply.
+> - Retain a copy of this letter for your records.
+>
+> Sincerely,
+> {{ analyst_name }}, *on behalf of the Institutional Review Board*
+
+#### B2.2 — Inlined: `nhsr.md` (draft v1)
+
+> # IRB Determination — Not Human Subjects Research (NHSR)
+>
+> **Date:** {{ determination_date }}
+> **Submission ID:** {{ submission_id }}
+> **IRB Number:** {{ irb_number }}
+>
+> **To:** {{ pi_name }}, {{ pi_address }}
+> **Re:** {{ study_title }}
+>
+> Dear {{ pi_name }},
+>
+> The Institutional Review Board has reviewed the above-referenced submission. While the activity meets the federal definition of *research* under 45 CFR 46.102(l), the IRB has determined that it **does not involve *human subjects*** as defined in 45 CFR 46.102(e). This determination is commonly abbreviated **NHSR**.
+>
+> ## Basis for the Determination
+>
+> 45 CFR 46.102(e) defines a *human subject* as a living individual about whom an investigator conducting research (i) obtains information or biospecimens through intervention or interaction and uses/studies/analyzes that information or biospecimens; or (ii) obtains, uses, studies, analyzes, or generates identifiable private information or identifiable biospecimens.
+>
+> {{ rationale }}
+>
+> ## What This Means
+>
+> Because the activity does not involve human subjects, it is **not subject to the requirements of 45 CFR 46** and does not require IRB review or continuing oversight.
+>
+> This determination is **specific to the protocol as described in the current submission.** If any of the following changes occur, the activity may move into the human-subjects category and require IRB review **before** the change is implemented:
+>
+> - Investigator-side access to a coding key or any means of re-identifying the data.
+> - Addition of identifiable biospecimens or records.
+> - Direct interaction or intervention with living individuals.
+> - Linkage of currently de-identified data with identifiable sources.
+>
+> ## Important Reminders
+>
+> - HIPAA, FERPA, institutional data-use agreements, and other regulatory regimes may still apply.
+> - Retain a copy of this letter for your records and for any sponsor or publisher who requires documentation of IRB status.
+>
+> Sincerely,
+> {{ analyst_name }}, *on behalf of the Institutional Review Board*
+
+#### B2.3 — Inlined: `not_engaged.md` (draft v1)
+
+> # IRB Determination — Institution Not Engaged
+>
+> **Date:** {{ determination_date }}
+> **Submission ID:** {{ submission_id }}
+> **IRB Number:** {{ irb_number }}
+>
+> **To:** {{ pi_name }}, {{ pi_address }}
+> **Re:** {{ study_title }}
+>
+> Dear {{ pi_name }},
+>
+> The Institutional Review Board has reviewed the above-referenced submission. While the activity meets the federal definition of *research* and involves *human subjects*, the IRB has determined that **this institution is not *engaged*** in the human-subjects research under OHRP's "Guidance on Engagement of Institutions in Human Subjects Research."
+>
+> ## Basis for the Determination
+>
+> OHRP's engagement guidance provides that an institution is engaged in research when its employees or agents, for the purposes of the research, intervene or interact with living individuals, obtain identifiable private information about them, obtain informed consent, or receive a direct federal HHS award supporting the research.
+>
+> {{ rationale }}
+>
+> ## What This Means
+>
+> Because this institution is not engaged in the research, the IRB at this institution **does not have jurisdiction** over the activity and no IRB approval is required from this institution. The IRB of the engaged institution(s) — typically {{ lead_institution_name }} — remains responsible for human-subjects oversight.
+>
+> If any of the following changes, the institution's status may shift to *engaged* and IRB review must be obtained:
+>
+> - Institutional employees begin to interact or intervene with subjects for research purposes.
+> - Institutional employees obtain identifiable private information about subjects.
+> - Institutional employees obtain informed consent of subjects.
+> - This institution begins to receive a direct federal HHS award for the research.
+> - The coding key for shared data becomes accessible to institutional investigators.
+>
+> ## Important Reminders
+>
+> - This determination addresses **only** the IRB engagement question. Data-use agreements, BAAs, MTAs, and other contractual obligations are governed separately.
+> - Retain a copy of this letter for sponsor reporting, journal submissions, and your institutional records.
+>
+> Sincerely,
+> {{ analyst_name }}, *on behalf of the Institutional Review Board*
+
+#### B2.4 — Specific questions per template (all three)
+
+1. **Letterhead** — does the institution have a specific letterhead template the system should use? (Image asset + position?)
+2. **Salutation conventions** — "Dear Dr. [Last Name]" vs. "Dear [Full Name]" vs. other?
+3. **Regulatory citations** — are the current cited sections enough, or are others expected (e.g., institutional HRPP policy citations)?
+4. **Sign-off block** — who signs? IRB chair? IRB office director? What credentials are listed?
+5. **Distribution lines** — who else is CC'd by default (department chair, ORA, sponsor)?
+6. **Tone / wording edits** anywhere in the draft above?
+7. The `{{ rationale }}` slot is LLM-smoothed prose generated from the gate finding. Acceptable, or should it be analyst-authored only?
+
+---
+
+### B3. Override workflow
+
+**Status:** OPEN
+**Files:** SME_ROADMAP.md §R3 ask 4 (inlined below)
+
+#### B3.1 — Inlined: the roadmap's framing
+
+> Override workflow. Confirm that "analyst overrides a short-circuit to send to full-board for second opinion" is the right escape hatch.
+
+#### B3.2 — Specific questions
+
+1. Confirm: "analyst overrides a short-circuit decision to send to full-board for a second opinion" is the right escape hatch from gate decisions. Yes/no?
+2. Should overrides trigger any specific notification (email to IRB chair, audit-log review, etc.) beyond the existing `audit_events` row?
+3. Should the system require a written rationale for any override? Free text? Structured (drop-down of reasons)?
+
+---
+
+## C. R4 — Stage 3 Triage Classification (4 build-days)
+
+### C1. Validation cases — one per review type 🔴
+
+**Status:** OPEN — must come from the paired-submissions fixture set
+**Blocks:** R4 eval suite (not the R4 code itself)
+
+#### C1.1 — Inlined: the 7 review types (from A1.1 above for reference)
+
+`exempt` / `expedited_other` / `expedited_drug` / `expedited_device` / `convened_other` / `convened_drug` / `convened_device`
+
+#### C1.2 — Specific request
+
+For each of the following, provide a real (de-identified) submission the SME would classify into that type, with brief rationale:
+
+- 1 × Exempt
+- 1 × Expedited Other (chart review)
+- 1 × Expedited Drug
+- 1 × Expedited Device
+- 1 × Convened Other
+- 1 × Convened Drug
+- 1 × Convened Device
+- 1 × Subpart B trigger
+- 1 × Subpart D trigger
+- 1 × Hard-call (committee debated) — at least one historical case the SME remembers
+- (Optional but ideal) 3–5 more hard-call cases — these become the cases.yaml seed for `evals/triage/`
+
+---
+
+### C2. Drug/device boundary policy
+
+**Status:** OPEN
+**Files:** SME_ROADMAP.md §R4 ask 3 (inlined below)
+
+#### C2.1 — Inlined: the roadmap's framing
+
+> Drug/device boundary cases. Combination products, IND-exempt trials, off-label use of FDA-cleared devices, software-as-a-medical-device — how does the institution want these classified?
+
+#### C2.2 — Specific questions
+
+1. Combination products (drug + device) — which review pathway?
+2. IND-exempt drug trials — Expedited Drug or Expedited Other?
+3. Off-label use of FDA-cleared devices — Device or Other?
+4. Software-as-a-Medical-Device (SaMD) — Device or Other? Threshold by FDA class?
+5. Any institutional carve-out rules for specific product categories?
+
+---
+
+### C3. Subpart D age threshold policy
+
+**Status:** OPEN
+**Files:** SME_ROADMAP.md §R4 ask 4 (inlined below)
+
+#### C3.1 — Inlined: the roadmap's framing
+
+> Subpart D age threshold — institution policy on how the system should classify "ages 17–18" or pediatric subgroups in adult studies.
+
+#### C3.2 — Specific questions
+
+1. Ages 17–18 enrolled in an adult study — does the system flag Subpart D applicability?
+2. Pediatric subgroups in adult studies — when does Subpart D fire?
+3. What does the institution policy say about emancipated minors? Mature-minor doctrine?
+
+---
+
+### C4. Seven-type review taxonomy coverage
+
+**Status:** OPEN
+**Files:** SME_REVIEW.md §2.8 + §5 item 9
+
+#### C4.1 — Inlined: the 7 slots
+
+(See A1.1 above for the full table.)
+
+#### C4.2 — Specific questions
+
+1. Are the 7 slots the right shape?
+2. Should any pathway be split further? E.g., `convened_other` → `convened_behavioral` / `convened_biospecimens` / `convened_other`?
+3. Should any pathway be merged or renamed?
+
+---
+
+## D. R5 — Stage 4 Review Runner (7 build-days)
+
+### D1. Per-check prompt language sign-off 🔴
+
+**Status:** OPEN
+**Blocks:** R5 ship
+**Files (will be created in R5 PR):** `src/llm/prompts/check_*.py` — engineering provides v1 drafts
+
+#### D1.1 — Process
+
+Engineering drafts one prompt per .111(a)(1)–(7) + (b) check. SMEs review each for whether the system asks the *right question*.
+
+For each check, the SME-facing review format is:
+
+1. The regulatory criterion (verbatim from CFR)
+2. The engineering-drafted question the LLM is asked
+3. SME answer: "When you read a protocol, what *specifically* do you look for that answers this criterion?"
+4. SME answer: "What are common false positives — places where the criterion *looks* like it's failing but in fact isn't?"
+
+#### D1.2 — The 8 checks (citation registry from A1.1 above)
+
+| Check ID | Citation | Criterion text (verbatim from registry) |
+|---|---|---|
+| `risks_minimized` | 46.111(a)(1) | Risks to subjects are minimized by using procedures consistent with sound research design and that do not unnecessarily expose subjects to risk, and by using procedures already being performed for diagnostic or treatment purposes when appropriate. |
+| `risks_reasonable_to_benefits` | 46.111(a)(2) | Risks to subjects are reasonable in relation to anticipated benefits to subjects, if any, and the importance of the knowledge that may reasonably be expected to result. |
+| `equitable_selection` | 46.111(a)(3) | Selection of subjects is equitable, taking into account the purposes of the research and the setting in which it will be conducted. |
+| `informed_consent` | 46.111(a)(4), 46.116 | Informed consent will be sought from each prospective subject or the subject's legally authorized representative, in accordance with and to the extent required by § 46.116. |
+| `documentation_of_consent` | 46.111(a)(5), 46.117 | Informed consent will be appropriately documented or appropriately waived in accordance with § 46.117. |
+| `data_monitoring` | 46.111(a)(6) | When appropriate, the research plan makes adequate provision for monitoring the data collected to ensure the safety of subjects. |
+| `privacy_confidentiality` | 46.111(a)(7) | When appropriate, there are adequate provisions to protect the privacy of subjects and to maintain the confidentiality of data. |
+| `vulnerable_populations_protections` | 46.111(b) | When some or all of the subjects are likely to be vulnerable to coercion or undue influence, additional safeguards have been included to protect their rights and welfare. |
+
+---
+
+### D2. Document requirements matrix sign-off (84 cells + new candidate rows) 🔴
+
+**Status:** PARTIAL — matrix shipped v0.3; new candidate rows surfaced v0.4.1 from partner-form analysis
+**Blocks:** R5 ship
+**Files:** `corpus/document_requirements.yaml`, SME_REVIEW.md §12.2
+
+#### D2.1 — Inlined: the current matrix (verbatim YAML)
+
+```yaml
+# Y = required for this review type
+# M = conditional / "maybe" — required if applicable
+# N = not applicable / not required
+
+exempt:
+  complete_application: Y
+  protocol: M
+  consent: M
+  hipaa_auth: M
+  ib_drug_label: N
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: N
+  pharmacy_manual: N
+  lab_manual: N
+  survey: M
+  recruitment_material: M
+
+expedited_other:
+  complete_application: Y
+  protocol: Y
+  consent: M
+  hipaa_auth: M
+  ib_drug_label: N
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: N
+  pharmacy_manual: N
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+expedited_drug:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: Y
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: N
+  pharmacy_manual: M
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+expedited_device:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: N
+  ifu_user_manual: Y
+  fda_510k_pma_order: Y
+  fda_ind_ide_letter: N
+  pharmacy_manual: N
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+convened_drug:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: Y
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: M
+  pharmacy_manual: M
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+convened_device:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: N
+  ifu_user_manual: Y
+  fda_510k_pma_order: M
+  fda_ind_ide_letter: M
+  pharmacy_manual: M
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+
+convened_other:
+  complete_application: Y
+  protocol: Y
+  consent: Y
+  hipaa_auth: Y
+  ib_drug_label: N
+  ifu_user_manual: N
+  fda_510k_pma_order: N
+  fda_ind_ide_letter: N
+  pharmacy_manual: N
+  lab_manual: M
+  survey: M
+  recruitment_material: M
+```
+
+#### D2.2 — Specific questions — cell-by-cell
+
+For each of the 7 review types × 12 document kinds = 84 cells, confirm Y/M/N. Especially the **conditional (M) cells**: what specific trigger makes them required?
+
+#### D2.3 — Specific questions — likely missing rows
+
+(The partner OMH form has explicit upload slots; the matrix doesn't track them. From SME_REVIEW.md §12.2.)
+
+1. **Reliance Request** — track as new row? Or fold into `complete_application` when IRB-of-record is External?
+2. **Primary IRB Approval Letter** (for reliance studies) — new row?
+3. **Engagement Checklist** (for reliance) — new row?
+4. **DSMB / DMC monitoring plan** (when not described in protocol) — new row, or sub-document of `protocol`?
+5. **COI Verification Worksheet** (per personnel) — new row?
+6. **CV / Resume** (per personnel) — in scope, or out?
+
+#### D2.4 — Specific questions — needs-clarification rows
+
+(Matrix has the row but the OMH form doesn't surface a distinct upload. From SME_REVIEW.md §12.2.)
+
+7. **hipaa_auth** — does NYSPI ever submit HIPAA auth as a separate document, or always combined with consent?
+8. **ifu_user_manual** — required as a separate document at NYSPI, or is the device-info section in the form sufficient?
+9. **pharmacy_manual** — required for drug studies at NYSPI? If yes, where in the form does it get attached?
+10. **lab_manual** — same as pharmacy_manual.
+11. **survey** — where do survey instruments get attached at NYSPI? (Form has "Interview/Focus group" as a research procedure but no distinct upload field.)
+
+---
+
+### D3. FDA guidance scope decision (NEW in v0.3)
+
+**Status:** OPEN
+**Files:** SME_REVIEW.md §5 item 11 + §7
+
+#### D3.1 — Inlined: SME_REVIEW.md §7 (what's currently out of scope)
+
+> ## 7. What is *not* yet in scope
+>
+> Listed for clarity (design.md §13):
+>
+> - 21 CFR Parts 50, 56, 312, 812 (FDA / IND-IDE) — out until human-subjects path is shipped.
+> - Continuing review, modifications, reportable events.
+> - Subpart B/C/D-specific checklists (only applicability flags ship at MVP).
+> - Multi-IRB reliance, COI, CITI verification.
+> - PI self-check UI.
+> - Multi-institution or multi-IRB tenancy.
+
+#### D3.2 — Specific questions
+
+1. For drug/device review types, do the .111 checks need to pull in 21 CFR Parts 50/56/312/812 citations? Yes/no.
+2. If yes: which subset of those sections? (Engineering will add to the pinned corpus.)
+3. If no: confirm FDA guidance stays out-of-scope and the system cites only 45 CFR 46 for drug/device studies.
+
+---
+
+## E. R6 — Stage 5 Determination + Revisions (4 build-days)
+
+### E1. Three outcome letter templates 🔴
+
+**Status:** OPEN — drafts exist (committed to repo); never SME-validated
+**Blocks:** R6 ship
+**Files:** `src/letters/templates/approved.md`, `contingent.md`, `deferred_disapproved.md`
+
+#### E1.1 — Inlined: `approved.md` (draft v1)
+
+> # IRB Determination — Approved
+>
+> **Date:** {{ determination_date }}
+> **Submission ID:** {{ submission_id }}
+> **IRB Number:** {{ irb_number }}
+>
+> **To:** {{ pi_name }}, {{ pi_address }}
+> **Re:** {{ study_title }}
+>
+> Dear {{ pi_name }},
+>
+> The Institutional Review Board has reviewed and **approved** the above-referenced research. The review was conducted under the **{{ pathway }}** pathway pursuant to 45 CFR 46.
+>
+> ## Approval Period
+>
+> This approval is valid through **{{ approval_period_end }}**.
+>
+> [If continuing_review_due_date present:] A continuing review is due no later than **{{ continuing_review_due_date }}**. You will receive reminder notices prior to that date. Continuing review is the responsibility of the principal investigator; if you do not submit a continuing review on time, IRB approval **will lapse** and all research activities — including data analysis on previously collected data — must stop until approval is reinstated.
+>
+> ## What Was Approved
+>
+> The following materials were reviewed and approved as submitted: {{ approved_documents }}
+>
+> Any modification to the protocol, consent forms, recruitment materials, or any other approved document requires **IRB review and approval before implementation.** Use the institution's amendment process for all changes other than minor administrative corrections.
+>
+> ## Investigator Responsibilities
+>
+> As principal investigator, you are responsible for:
+>
+> - Conducting the research in accordance with the approved protocol.
+> - Obtaining and documenting informed consent (where applicable) prior to enrolling each subject.
+> - Promptly reporting to the IRB any **unanticipated problems** involving risks to subjects or others, **serious adverse events**, and any new information that may affect the risk/benefit assessment.
+> - Submitting any **amendments** for IRB review and approval before implementing changes.
+> - Submitting a **continuing review** before the approval period ends.
+> - Notifying the IRB when the research is **closed** or completed.
+>
+> ## Other Regulatory Considerations
+>
+> This approval addresses only the IRB / human-subjects research requirements under 45 CFR 46. Other regulatory requirements — HIPAA, FDA (where applicable), institutional biosafety, conflict of interest, and sponsor-specific obligations — are governed separately.
+>
+> Sincerely,
+> {{ analyst_name }}, *on behalf of the Institutional Review Board*
+
+#### E1.2 — Inlined: `contingent.md` (draft v1)
+
+> # IRB Determination — Contingent Approval
+>
+> **Date:** {{ determination_date }}
+> **Submission ID:** {{ submission_id }}
+> **IRB Number:** {{ irb_number }}
+>
+> **To:** {{ pi_name }}, {{ pi_address }}
+> **Re:** {{ study_title }}
+>
+> Dear {{ pi_name }},
+>
+> The Institutional Review Board has reviewed the above-referenced research under the **{{ pathway }}** pathway and has determined that the study is **approvable contingent on satisfactory response** to the stipulations below. Final approval will be issued once the IRB confirms that all stipulations have been adequately addressed.
+>
+> **You may not begin (or continue, if applicable) any research activity under this study until you receive a final approval letter from the IRB.**
+>
+> ## Stipulations Requiring Response
+>
+> The following items must be addressed before final approval is granted:
+>
+> {{ stipulations }}
+>
+> ## Submitting Your Response
+>
+> Please submit your response through the institution's amendment / revision process by **{{ response_due_date }}**. Your response should:
+>
+> - Address **each** stipulation individually, in the same numbered order as above.
+> - Provide revised study documents (protocol, consent form, recruitment materials, etc.) as needed, with changes tracked or otherwise clearly marked.
+> - Include a brief cover memo explaining how each stipulation has been resolved.
+>
+> If you cannot meet a stipulation as written or believe a stipulation rests on an incorrect premise, please contact the IRB office before submitting your response. We are happy to discuss.
+>
+> ## What Happens Next
+>
+> When the IRB receives your response, an analyst will review it for adequacy. If the response is satisfactory, the IRB will issue a final **Approval** letter and you may begin (or resume) research activities. If the response is not satisfactory, the IRB may issue additional stipulations or move the submission to a different determination.
+>
+> Sincerely,
+> {{ analyst_name }}, *on behalf of the Institutional Review Board*
+
+#### E1.3 — Inlined: `deferred_disapproved.md` (draft v1)
+
+> # IRB Determination — {{ outcome|title }}
+>
+> **Date:** {{ determination_date }}
+> **Submission ID:** {{ submission_id }}
+> **IRB Number:** {{ irb_number }}
+>
+> **To:** {{ pi_name }}, {{ pi_address }}
+> **Re:** {{ study_title }}
+>
+> Dear {{ pi_name }},
+>
+> The Institutional Review Board has reviewed the above-referenced research under the **{{ pathway }}** pathway. The IRB has determined that the study is **{{ outcome }}** at this time.
+>
+> **You may not begin or continue any research activity under this study.** This applies to all enrollment, intervention, data collection, and data analysis on data collected for this study.
+>
+> ## Basis for the Determination
+>
+> The IRB's review identified the following concerns:
+>
+> {{ rationale }}
+>
+> ## What Happens Next
+>
+> [If outcome == 'deferred':] This determination is *deferred*, meaning the IRB has not made a final decision and additional information or substantial revision is required before the IRB can complete its review. You may submit a **revised version of the study** addressing the concerns above. Please submit your revised submission by **{{ resubmission_due_date }}**. A deferred determination is not a final disapproval.
+>
+> [If outcome == 'disapproved':] This determination is *disapproved*, meaning the IRB has concluded that the criteria for approval at 45 CFR 46.111 cannot be satisfied as the study is currently designed. If you believe the IRB's determination is based on a misunderstanding of the protocol or the proposed protections, you may request reconsideration in writing within **{{ reconsideration_window_days }} days** of the date of this letter. You may also submit a **substantively redesigned study** as a new submission.
+>
+> Sincerely,
+> {{ analyst_name }}, *on behalf of the Institutional Review Board*
+
+#### E1.4 — Specific questions per template (same 7 as B2.4 for jurisdictional letters)
+
+1. **Letterhead** — institution-specific letterhead template?
+2. **Salutation conventions** — "Dear Dr. [Last Name]" vs. "Dear [Full Name]" vs. other?
+3. **Regulatory citations** — current cited sections enough, or others expected?
+4. **Sign-off block** — who signs (chair / director)? Credentials listed?
+5. **Distribution lines** — CC list?
+6. **Tone / wording edits** anywhere in the drafts above?
+7. The `{{ rationale }}` slot in `deferred_disapproved.md` is LLM-smoothed prose. Acceptable, or analyst-authored only?
+
+#### E1.5 — Additional questions for the Contingent template
+
+8. **Stipulation listing format** — numbered? Per-criterion sub-headers? Citation per stipulation inline?
+9. Should the Contingent letter restate the .111 criteria that drove the stipulations, or just list the stipulations?
+
+---
+
+### E2. Stipulation language conventions
+
+**Status:** OPEN
+**Files:** SME_ROADMAP.md §R6 ask 2 (inlined below)
+
+#### E2.1 — Inlined: the roadmap's framing
+
+> Stipulation language conventions. What does a typical stipulation look like — its tone, its specificity, whether it carries a deadline?
+
+#### E2.2 — Specific questions
+
+1. What does a typical stipulation look like? Provide 3–5 historical examples (free text or attached document).
+2. Tone — directive ("Revise consent to add X") vs. interrogative ("Clarify whether X is intended")?
+3. Specificity — do stipulations cite line numbers in the source document? Reference specific sections of the consent / protocol?
+4. Does a stipulation typically carry a deadline ("respond within 30 days"), and if so, does the system surface the deadline or is that institutional policy?
+
+---
+
+### E3. PI revision intake workflow
+
+**Status:** OPEN
+**Files:** SME_ROADMAP.md §R6 ask 3 (inlined below)
+
+#### E3.1 — Inlined: the roadmap's framing
+
+> PI revision workflow. When the PI submits revisions, what does that intake actually look like — an email, a portal upload, a smart-form revision? This shapes what `POST /api/revisions` accepts.
+
+#### E3.2 — Specific questions
+
+1. When the PI submits revisions in response to stipulations, what does that intake look like today at NYSPI?
+   - Email to IRB office?
+   - Portal upload (OneAegis)?
+   - Smart-form revision exported back?
+2. Per-stipulation response — does the PI's submission map response-to-stipulation 1:1, or are responses bundled into a single document?
+3. What format does the analyst expect for `POST /api/revisions` payload? (One document per stipulation? A single document with PI's full response? Both?)
+
+---
+
+## F. R7 — Stage 6 Post-Approval (deferred until after R6)
+
+### F1. RNI subtype taxonomy
+
+**Status:** PARTIAL — umbrella term RNI resolved per Rossano v0.3; subtypes still need sign-off
+**Files:** SME_ROADMAP.md §R7 ask 1 (inlined below)
+
+#### F1.1 — Inlined: the roadmap's framing
+
+> RNI subtype taxonomy. The umbrella term is settled; the subtypes the analyst chooses (unanticipated problem / noncompliance / serious adverse event / other) need SME sign-off — including the reporting-checklist content per subtype.
+
+#### F1.2 — Specific questions
+
+1. Confirm the 4 candidate subtypes: `unanticipated_problem`, `noncompliance`, `serious_adverse_event`, `other`. Add/remove?
+2. Per subtype, what reporting-checklist items should the analyst see when classifying an RNI as that subtype?
+3. Per subtype, what's the institutional reporting deadline (24h / 7d / 30d / other)?
+
+---
+
+### F2. Continuing review lookback
+
+**Status:** OPEN
+**Files:** SME_ROADMAP.md §R7 ask 2 (inlined below)
+
+#### F2.1 — Inlined: the roadmap's framing
+
+> Continuing review lookback. What's surfaced in the CR view — findings since last approval, RNI summary, enrollment numbers? What would the analyst expect to see first?
+
+#### F2.2 — Specific questions
+
+1. In the CR view, what's the first thing the analyst expects to see? Findings since last approval? RNI summary? Enrollment numbers? Protocol-deviation summary?
+2. Should CR surface drift between the original `approved_against_corpus_version` and the current corpus?
+
+---
+
+### F3. Amendment scope detection
+
+**Status:** OPEN
+**Files:** SME_ROADMAP.md §R7 ask 3 (inlined below)
+
+#### F3.1 — Inlined: the roadmap's framing
+
+> Amendment scope detection. How does the system decide which Stage 4 checks to re-run when an amendment lands? SME guidance on common amendment types (consent-only, protocol-design, personnel, recruitment) → check sets.
+
+#### F3.2 — Specific questions
+
+1. For each common amendment type, which Stage 4 checks should re-run?
+   - Consent-form amendment → which checks?
+   - Protocol-design amendment → which?
+   - Personnel-change amendment → which (likely none of the .111 checks)?
+   - Recruitment-material amendment → which?
+2. Should the system always re-run "risk:benefit" + "informed consent" on every amendment, or only when the affected document type changed?
+
+---
+
+## G. v0.4 Operational Governance (cross-cutting; required before pilot regardless of phase)
+
+### G1. Branding extraction policy 🔴
+
+**Status:** OPEN
+**Blocks:** pilot deployment
+**Files:** SME_REVIEW.md §11.1 (inlined below)
+
+#### G1.1 — Inlined: what ships today (from SME_REVIEW.md §11.1)
+
+> A setup wizard at `/admin/brand` that takes the institution's website URL, renders the page in a headless browser, scrapes deterministic candidates (favicon, theme-color, Google Fonts links), takes a screenshot for k-means dominant-color sampling, and then calls **Claude vision** with all of that to rank the best primary/secondary/accent colors, the heading and body fonts, the corner-radius language, and the light/dark intent. The analyst confirms each token in Step 3, sees a live preview in Step 4, and clicks Confirm. The server re-runs a **WCAG-AA** contrast check on confirm and refuses any kit with failing tokens (4.5:1 for text, 3:1 for UI).
+>
+> Kits are versioned + rollback-able. Every extraction creates an immutable `brand_kit_versions` row; the singleton `institution_brand` points to the active one. Logos and font files are stored content-addressed in `{STORAGE_DIR}/brand/{sha256}.{ext}` — same pattern as LLM blobs.
+
+#### G1.2 — Specific questions for SMEs + Privacy
+
+1. Is sending a screenshot of the institution's public homepage to Claude vision acceptable? The screenshot is of a publicly-accessible page; no PHI, no consent forms, no protocols are ever sent. But the vision call (a) goes to Anthropic by default, and (b) audit-logs the URL + the screenshot hash. Confirm that's OK.
+2. Which provider account should the vision call run under? (anthropic_direct? bedrock?)
+3. Is the analyst-confirm gate before kit activation sufficient (same draft → confirm pattern as letters)?
+4. Strict WCAG-AA refusal — right policy, or escape-hatch for institutions whose canonical brand color happens to fail AA?
+5. Should `verify-brand-current` (drift check) run on a schedule, or stay analyst-triggered?
+
+---
+
+### G2. OIDC IdP + admin-role provisioning 🔴
+
+**Status:** OPEN
+**Blocks:** pilot deployment
+**Files:** SME_REVIEW.md §11.2 (inlined below)
+
+#### G2.1 — Inlined: what ships today (from SME_REVIEW.md §11.2)
+
+> Every API route except `/api/healthz` requires a session. OIDC sign-in lands either against the bundled Authentik broker (default) or directly against an institutional IdP (configurable in the admin panel). The `users` table carries `subject_id` (OIDC `sub` — stable identity), `email`, `display_name`, `institution`, and `role ∈ {user, admin}`. Admin role is required for `/api/admin/*` and the branding wizard. `audit_events` is now joined to `users` via a nullable `user_id_fk` column; pre-auth rows keep the legacy string `user_id` field for grep-friendly continuity.
+
+#### G2.2 — Specific questions for IT
+
+1. **Which IdP is canonical?** Authentik bundle for the pilot, or direct to the institutional IdP? Provide OIDC discovery URL.
+2. **OIDC claim mapping:**
+   - Which claim → `institution`?
+   - Which claim → `display_name`?
+   - Is `email` stable enough to surface in the audit log?
+3. **Admin-role provisioning** — Default is "first sign-in is auto-admin if the users table is empty, every subsequent user is `user`-role." Confirm that's acceptable, or specify the real provisioning flow.
+4. **Session lifetime + revocation** — what's the inactivity window? Does sign-out at the IdP revoke the IRB Explorer session? (Today: sessions are JWT-backed with a 12h lifetime; sign-out clears client cookie only.)
+
+---
+
+### G3. Admin panel access
+
+**Status:** OPEN
+**Files:** SME_REVIEW.md §11.3 (inlined below)
+
+#### G3.1 — Inlined: what ships today (from SME_REVIEW.md §11.3)
+
+> The admin panel at `/admin` (admin-role only) exposes runtime configuration through a **Fernet-encrypted** settings store (`app_settings` table). Five tabs:
+>
+> 1. **Auth** — OIDC issuer, client id, secret (sealed), mode toggle.
+> 2. **Storage** — local vs S3-compatible backend, bucket, credentials.
+> 3. **LLM** — provider + model per call type (de-id verification, jurisdictional gates, branding vision).
+> 4. **Retention** — sweep cadence + per-document-kind retention windows.
+> 5. **Users** — list, search, role promotion/demotion.
+>
+> Settings are read through `src/settings/store.py`; no other code touches the table directly. The encryption key (`SETTINGS_ENCRYPTION_KEY`) is required at startup.
+
+#### G3.2 — Specific questions
+
+1. **Who has admin access?** IRB Director? IT Security officer? Both?
+2. **Change-control trail** — every settings change writes an `audit_events` row with the prior value (encrypted). Is that sufficient for an audit, or do we need a separate change-log surface for the compliance office?
+3. **Tab gating** — should *all* admin-role users see all five tabs, or do we need finer-grained sub-roles (e.g., "auth admin" vs "LLM admin" vs "retention admin")?
+
+---
+
+### G4. Per-document-kind retention windows 🔴
+
+**Status:** OPEN
+**Blocks:** pilot deployment
+**Files:** SME_REVIEW.md §11.4 (inlined below)
+
+#### G4.1 — Inlined: what ships today (from SME_REVIEW.md §11.4)
+
+> A scheduled sweeper (`src/retention/sweeper.py`) that deletes the **blob files** for `documents` and `llm_calls` rows whose age exceeds the configured per-kind retention window. The DB rows are **not** deleted — they receive a tombstone (`retention_purged_at` timestamp) so the audit trail survives. Every sweep audit-logs the counts per kind.
+>
+> Configurable per-kind windows in the admin panel:
+>
+> - **Document kinds** (12 of them: protocols, consents, etc.) — each has its own retention window.
+> - **LLM call blobs** — separate window. Hashes remain in the audit log forever.
+
+#### G4.2 — Specific questions for Privacy + Records Mgmt + SMEs
+
+1. **The actual windows in days, per document kind.** No sensible defaults exist — these need a Records-Management policy. Provide per kind:
+   - `complete_application` — ____ days
+   - `protocol` — ____ days
+   - `consent` — ____ days
+   - `hipaa_auth` — ____ days
+   - `ib_drug_label` — ____ days
+   - `ifu_user_manual` — ____ days
+   - `fda_510k_pma_order` — ____ days
+   - `fda_ind_ide_letter` — ____ days
+   - `pharmacy_manual` — ____ days
+   - `lab_manual` — ____ days
+   - `survey` — ____ days
+   - `recruitment_material` — ____ days
+2. **LLM call blob retention window** (separate from documents) — ____ days?
+3. **Should tombstoning survive a determination?** A determined submission's documents — keep the blobs for the appeal window? For the full IRB record-retention period? Forever?
+4. **PHI vs non-PHI tier** — should de-identified documents stay longer than originals? (Currently treated as one tier.)
+5. **Sweeper cadence** — nightly? Weekly? Manually triggered?
+
+---
+
+### G5. BAA-eligible LLM providers 🔴
+
+**Status:** OPEN
+**Blocks:** pilot deployment
+**Files:** SME_REVIEW.md §11.5 (inlined below)
+
+#### G5.1 — Inlined: what ships today (from SME_REVIEW.md §11.5)
+
+> `src/llm/client.py` now accepts a `provider` argument on every call. Five provider variants supported:
+>
+> - `anthropic_direct` — Anthropic's API directly.
+> - `anthropic_bedrock` — Anthropic via AWS Bedrock (BAA-eligible).
+> - `anthropic_vertex` — Anthropic via GCP Vertex (BAA-eligible).
+> - `openai_direct` — OpenAI's API directly.
+> - `azure_openai` — OpenAI via Azure (BAA-eligible).
+>
+> Per-call-type provider selection lives in the admin panel's LLM tab, so PHI verification can use a BAA-covered Bedrock endpoint while non-PHI brand extraction uses anthropic_direct. The audit log captures `provider` on every `llm_calls` row.
+
+#### G5.2 — Specific questions for Privacy
+
+1. **Which providers are acceptable under the institution's BAA?** Today's three BAA-eligible variants are `anthropic_bedrock`, `anthropic_vertex`, and `azure_openai`.
+2. **Default model per call type** — these are settable per institution. Confirm the defaults aren't silently downgraded.
+3. **Should `anthropic_direct` and `openai_direct` be disabled in production**, with only the BAA-eligible variants reachable? (Today the admin can pick any of the five.) — Especially relevant now that A3 confirmed LLM-verification de-id ships in production.
+
+---
+
+### G6. Encrypted settings key custody 🔴
+
+**Status:** OPEN
+**Blocks:** pilot deployment
+**Files:** SME_REVIEW.md §11.6 (inlined below)
+
+#### G6.1 — Inlined: what ships today (from SME_REVIEW.md §11.6)
+
+> `app_settings` stores per-group config (auth, storage, llm, retention) as Fernet-encrypted JSON. The Fernet key is loaded from `SETTINGS_ENCRYPTION_KEY` at startup. Without the key, the app refuses to start.
+
+#### G6.2 — Specific questions for IT Security
+
+1. **Key custody** — who holds the production key? How is it rotated?
+2. **Key escrow** — is there a recovery path if the key is lost? (Today: the answer is "restore from your secrets-manager backup or re-enter the settings from scratch.")
+3. **Storage-of-keys policy** — institution's secrets-management service (1Password, HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager)?
+
+---
+
+## H. R8 — Deploy (after R6/R7)
+
+### H1. Hosting decision
+
+**Status:** OPEN
+**Files:** design.md §10 Q5 (inlined below)
+
+#### H1.1 — Inlined: design.md §10 framing
+
+> **Hosting environment.** Cloud, on-prem, hybrid. Affects auth, storage, and LLM provider choice.
+
+#### H1.2 — Specific questions
+
+1. Cloud, on-prem, or hybrid? Affects auth, storage, LLM-provider BAA path.
+2. If cloud — which provider (AWS / GCP / Azure / other)?
+3. If on-prem — Kubernetes? Docker compose on a VM? Other?
+
+---
+
+### H2. Privacy office sign-off on de-id flow
+
+**Status:** PARTIAL — see A3 (architecture is "both Presidio + LLM-verification" per SME); Privacy office still needs to ratify the LLM call provider
+**Files:** design.md §10 Q4 + SME_REVIEW.md §4 + A3 above
+
+#### H2.1 — Specific questions
+
+1. A3 confirmed the architecture is Presidio + LLM-verification. Privacy office needs to ratify: which BAA-eligible provider runs the LLM-verification call? (Cross-reference G5.)
+2. Any required compensating controls (audit-log review cadence, automated PHI-leak detection, etc.) before the LLM-verification ships to production?
+
+---
+
+## I. Resolved (kept for traceability)
+
+- **Post-approval event taxonomy** → CR / Amendment / RNI per Rossano v0.3 (replaces "Adverse Event")
+- **Severity rubric tiers** → 2-tier (major/minor); informational dropped per Rossano v0.2
+- **PHI de-id approach** → **RESOLVED 2026-05-28**: ship **both** Presidio and LLM-verification paths (see A3)
+- **Vocabulary discipline** → **RESOLVED 2026-05-28**: current vocabulary list locked in, no additions/removals (see A4)
+- **Partner IRB application form** → OneAegis xForm export received 2026-05-25 (PR #9), see §12 of SME_REVIEW.md
+- **eIRB export format** → OneAegis xForm PDF (same drop as above)
+- **"Expedited Review Categories"** → not OHRP guidance per Rossano v0.2 — it represents the actual regulatory categories; lives under `corpus/cfr_45_46/` not `corpus/ohrp_guidance/`
+
+---
+
+## Suggested SME review order (rate-limiter view)
+
+If SME time is the bottleneck (it usually is), do these first since they unblock the most engineering:
+
+1. **A1** (16 checks + citations) and **A2** (OHRP scope) — both block R3
+2. **B1** + **B2** (gate prompts + 3 jurisdictional letters) — engineering needs v1 drafts back to ship R3
+3. **G4** (retention windows), **G5** (BAA providers), **G6** (key custody) — pilot-deployment blockers; need Privacy/IT lead time
+4. **D2** (matrix + new candidate rows) — engineering can ship R5 against a v1 matrix and iterate
+5. **D1** (per-check prompts) — same; engineering ships v1, SMEs iterate
+6. **C1** (validation cases per review type) — needed to validate R4 outputs but not to ship R4 code
+7. **E1** + **E2** (outcome letters + stipulation conventions) — needed for R6 ship
+8. **F1**–**F3** — deferrable until after R6
+
+---
+
+## Self-containment notes
+
+- Every link in this document points to a repo file path for engineering reference; the substantive text from each linked source is inlined here so the SME never needs to open the source file.
+- This is the **running consolidated view**. The source-of-truth SME packets (SME_REVIEW.md, SME_ROADMAP.md, design.md) live in the repo and remain canonical. Bumps to those packets supersede entries here — when that happens, re-sync this document.
+- The two RESOLVED items added 2026-05-28 (A3 PHI, A4 vocabulary) should be back-ported into SME_REVIEW.md proper in the next doc-sync PR.
