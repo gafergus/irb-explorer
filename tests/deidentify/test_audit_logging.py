@@ -32,7 +32,6 @@ from deidentify.presidio_pass import deidentify_text
 from ingest.storage import write_llm_blob as _persist_blob
 from llm.client import LLMResult, _serialize_messages
 
-
 SYNTHETIC = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_phi" / "clinical_excerpt.md"
 
 

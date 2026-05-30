@@ -36,7 +36,7 @@ class StructureNode:
     type: str  # "part" | "subpart" | "section" | "subject_group"
     identifier: str
     label: str
-    children: tuple["StructureNode", ...] = ()
+    children: tuple[StructureNode, ...] = ()
 
 
 @dataclass(slots=True, frozen=True)

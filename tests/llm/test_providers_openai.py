@@ -48,7 +48,7 @@ class _FakeChatCompletions:
 
 
 class _FakeOpenAIClient:
-    instances: list["_FakeOpenAIClient"] = []
+    instances: list[_FakeOpenAIClient] = []
 
     def __init__(self, **kwargs: Any) -> None:
         self.init_kwargs = kwargs

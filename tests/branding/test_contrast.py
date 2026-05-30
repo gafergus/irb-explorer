@@ -1,4 +1,4 @@
-from branding.contrast import contrast_ratio, suggest_substitute, evaluate_kit_against_surface
+from branding.contrast import contrast_ratio, evaluate_kit_against_surface, suggest_substitute
 from branding.models import BrandKit, FontRef
 
 

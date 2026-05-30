@@ -113,8 +113,9 @@ def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
 
 
 def _apply_migrations() -> None:
-    from alembic import command
     from alembic.config import Config
+
+    from alembic import command
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
