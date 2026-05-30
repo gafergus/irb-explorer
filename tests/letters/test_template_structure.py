@@ -129,9 +129,9 @@ def test_jurisdictional_prompts_importable_with_required_attrs() -> None:
 
 
 def test_render_user_prompt_substitutes_known_tokens() -> None:
-    from llm.prompts.jurisdictional_is_research import render_user_prompt as render_a
     from llm.prompts.jurisdictional_human_subjects import render_user_prompt as render_b
     from llm.prompts.jurisdictional_institution_engaged import render_user_prompt as render_c
+    from llm.prompts.jurisdictional_is_research import render_user_prompt as render_a
 
     out_a = render_a(
         submission_text="<<SUBMISSION_A>>",

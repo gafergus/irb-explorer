@@ -33,6 +33,11 @@ data/
 .DS_Store
 .idea/
 .vscode/
+~$*
+
+# Local demo recordings + Word renders of SME packets (kept locally, not committed)
+*.mov
+*.docx
 
 # Claude Code brainstorm artifacts
 .superpowers/

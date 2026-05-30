@@ -54,26 +54,6 @@ export function useCreateStudy() {
   });
 }
 
-export function usePatchStudy(id: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (
-      body: Partial<Pick<StudyCreate, "title" | "pi_name" | "description">>,
-    ) =>
-      jsonOrThrow<StudyDetail>(
-        await fetch(`${API}/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-      ),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["studies"] });
-      qc.invalidateQueries({ queryKey: ["studies", id] });
-    },
-  });
-}
-
 export function useAttachDocument(id: string) {
   const qc = useQueryClient();
   return useMutation({

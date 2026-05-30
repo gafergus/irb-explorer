@@ -1,4 +1,4 @@
-from db.models import InstitutionBrand, BrandKitVersion, BrandAsset
+from db.models import BrandAsset, BrandKitVersion, InstitutionBrand
 from db.session import SessionLocal
 
 

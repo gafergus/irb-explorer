@@ -11,7 +11,7 @@ by section ID.
 from __future__ import annotations
 
 import re
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 import yaml
@@ -70,7 +70,7 @@ def section_id_to_filename(section_id: str) -> str:
     return section_number.replace(".", "_") + ".md"
 
 
-@lru_cache(maxsize=None)
+@cache
 def _read_file(path: Path) -> RegulationSection:
     if not path.exists():
         raise SectionNotFound(f"corpus file missing: {path}")

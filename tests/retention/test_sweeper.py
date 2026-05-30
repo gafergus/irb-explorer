@@ -5,15 +5,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-import pytest
 from sqlalchemy import select
 
 from db.models import (
+    AuditEvent,
     Document,
     DocumentKind,
     LLMCall,
     LLMCallStatus,
-    AuditEvent,
     Study,
     StudyStatus,
     Submission,

@@ -65,8 +65,17 @@ markers = [
 ]
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "N"]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI uses `Depends()` / `File()` calls in default args by design.
+# Tests that exercise auth dependencies follow the same pattern.
+"src/api/**.py" = ["B008"]
+"src/web/**.py" = ["B008"]
+"tests/**.py" = ["B008", "E501", "E702"]
+# `SessionLocal` is the canonical SQLAlchemy factory-style name.
+"src/db/session.py" = ["N802"]
