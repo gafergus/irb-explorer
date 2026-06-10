@@ -117,15 +117,20 @@ JURISDICTIONAL_PROMPT_MODULES = (
 def test_jurisdictional_prompts_importable_with_required_attrs() -> None:
     import importlib
 
+    # SME answer packet B1 approved gates A/B at v1 (text unchanged from
+    # v1-draft); gate C bumped to v2 when the embedded OHRP fallback was
+    # replaced with corpus injection (guidance ingested per A2).
+    expected_versions = {
+        "llm.prompts.jurisdictional_is_research": "v1",
+        "llm.prompts.jurisdictional_human_subjects": "v1",
+        "llm.prompts.jurisdictional_institution_engaged": "v2",
+    }
     for module_name in JURISDICTIONAL_PROMPT_MODULES:
         module = importlib.import_module(module_name)
         for attr in ("PROMPT_ID", "PROMPT_VERSION", "SYSTEM", "render_user_prompt"):
             assert hasattr(module, attr), f"{module_name}: missing {attr}"
         assert callable(module.render_user_prompt)
-        assert "draft" in module.PROMPT_VERSION.lower(), (
-            f"{module_name}: PROMPT_VERSION {module.PROMPT_VERSION!r} should still "
-            f"contain 'draft' until SME sign-off"
-        )
+        assert module.PROMPT_VERSION == expected_versions[module_name]
 
 
 def test_render_user_prompt_substitutes_known_tokens() -> None:
@@ -151,18 +156,17 @@ def test_render_user_prompt_substitutes_known_tokens() -> None:
     assert "<<SUBMISSION_B>>" in out_b
     assert "{{" not in out_b
 
-    # Gate C without OHRP guidance falls back to the embedded operative summary.
-    out_c = render_c(submission_text="<<SUBMISSION_C>>")
-    assert "<<SUBMISSION_C>>" in out_c
-    assert "OHRP ENGAGEMENT CRITERIA" in out_c
-    assert "{{" not in out_c
-
-    # Gate C with explicit guidance text uses it instead.
-    out_c_with = render_c(
+    # Gate C injects the pinned OHRP guidance exactly like gates A/B inject
+    # 46.102 (v2 removed the embedded operative-summary fallback).
+    out_c = render_c(
         submission_text="<<SUBMISSION_C>>",
-        ohrp_guidance_text="<<OHRP_PINNED_GUIDANCE>>",
+        regulation_text="<<OHRP_PINNED_GUIDANCE>>",
+        corpus_version="0.2.0",
     )
-    assert "<<OHRP_PINNED_GUIDANCE>>" in out_c_with
+    assert "<<SUBMISSION_C>>" in out_c
+    assert "<<OHRP_PINNED_GUIDANCE>>" in out_c
+    assert "0.2.0" in out_c
+    assert "{{" not in out_c
 
 
 def test_strict_suffix_appended_on_retry() -> None:

@@ -1,6 +1,6 @@
 """Stage 2 Gate B — Does the research involve human subjects under 45 CFR 46.102(e)?
 
-DRAFT — pending SME (Michale Rossano, Melissa Scotti) review.
+SME-approved (answer packet B1) — text unchanged from v1-draft.
 Bump PROMPT_VERSION on any text change.
 
 # OPEN: validated against Claude only — non-Anthropic providers (OpenAI/Azure)
@@ -14,7 +14,7 @@ regulatory text from `corpus.loader.load_section('45_CFR_46.102')`.
 from __future__ import annotations
 
 PROMPT_ID = "jurisdictional_human_subjects"
-PROMPT_VERSION = "v1-draft"
+PROMPT_VERSION = "v1"
 
 RESPONSE_SCHEMA_DESCRIPTION = """{
   "result": "yes" | "no" | "needs_review",

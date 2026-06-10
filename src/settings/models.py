@@ -53,10 +53,15 @@ class LLMSettings(BaseModel):
     Provider-specific credentials live on src/config.py (process env) for now;
     they will move into this model when the admin panel ships credential
     editing UI.
+
+    Per-call-type entries (``jurisdictional_*``) let operators route a
+    specific call type to a different provider/model than the default.
     """
 
     provider: ProviderName = "anthropic_direct"
     model: str = "claude-opus-4-6"
+    jurisdictional_provider: ProviderName = "anthropic_direct"
+    jurisdictional_model: str = "claude-sonnet-4-6"
 
 
 class RetentionSettings(BaseModel):
