@@ -1,6 +1,6 @@
 """Stage 2 Gate A — Is the activity research under 45 CFR 46.102(l)?
 
-DRAFT — pending SME review.
+SME-approved (answer packet B1) — text unchanged from v1-draft.
 Bump PROMPT_VERSION on any text change.
 
 # OPEN: validated against Claude only — non-Anthropic providers (OpenAI/Azure)
@@ -15,7 +15,7 @@ prompt itself never embeds regulation text.
 from __future__ import annotations
 
 PROMPT_ID = "jurisdictional_is_research"
-PROMPT_VERSION = "v1-draft"
+PROMPT_VERSION = "v1"
 
 # Output schema the runner expects. Keep aligned with
 # api.schemas.JurisdictionalCheckResult once that lands in R3.

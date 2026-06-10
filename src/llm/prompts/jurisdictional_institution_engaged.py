@@ -1,6 +1,5 @@
 """Stage 2 Gate C — Is the institution engaged in the research?
 
-DRAFT — pending SME review.
 Bump PROMPT_VERSION on any text change.
 
 # OPEN: validated against Claude only — non-Anthropic providers (OpenAI/Azure)
@@ -8,17 +7,19 @@ Bump PROMPT_VERSION on any text change.
 # deployments. See multi-provider plan, Phase 2.
 
 Anchored on OHRP "Guidance on Engagement of Institutions in Human
-Subjects Research." This guidance is not currently in the pinned corpus
-under `corpus/ohrp_guidance/` — see SME_REVIEW.md §1.5; SMEs select the
-canonical version. Until that lands, the prompt embeds the OHRP
-operative criteria as a fallback. Once the guidance enters the corpus,
-the runtime injects it the same way Gates A/B inject 46.102.
+Subjects Research." The guidance is in the pinned corpus as
+``OHRP_GUIDANCE_engagement`` under `corpus/ohrp_guidance/` (SME answer
+packet A2, 2026-06-10). The runtime injects it via
+`corpus.loader.load_section('OHRP_GUIDANCE_engagement')` exactly the way
+Gates A/B inject 46.102 — the prompt itself never embeds guidance text.
+v2 removed the embedded operative-criteria fallback that v1-draft
+carried while the guidance was pending corpus ingestion.
 """
 
 from __future__ import annotations
 
 PROMPT_ID = "jurisdictional_institution_engaged"
-PROMPT_VERSION = "v1-draft"
+PROMPT_VERSION = "v2"
 
 RESPONSE_SCHEMA_DESCRIPTION = """{
   "result": "yes" | "no" | "needs_review",
@@ -117,9 +118,11 @@ Never invent evidence. Quote verbatim from the submission.
 
 PROMPT_V1_USER_TEMPLATE = """Below is the de-identified text of an IRB
 submission that has been classified as research involving human subjects
-(Gates A and B = yes).
+(Gates A and B = yes), plus the pinned OHRP engagement guidance.
 
-{{ohrp_guidance_section}}
+----- OHRP ENGAGEMENT GUIDANCE (pinned, version {{corpus_version}}) -----
+{{regulation_text}}
+----- END GUIDANCE -----
 
 ----- SUBMISSION (de-identified) -----
 {{submission_text}}
@@ -141,43 +144,26 @@ CRITICAL: your previous reply was not valid JSON or did not match the
 schema. Output ONLY the JSON object. No prose. No markdown fences."""
 
 
-_OHRP_FALLBACK = """----- OHRP ENGAGEMENT CRITERIA (operative summary) -----
-An institution is engaged in human subjects research when its employees
-or agents, for the purposes of the research, do any of the following:
-  (a) intervene or interact with living individuals;
-  (b) obtain individually identifiable private information about
-      living individuals;
-  (c) obtain the informed consent of human subjects; or
-  (d) receive a direct federal HHS award to support the research, even
-      if subrecipients carry out the activities.
-
-Source: OHRP "Guidance on Engagement of Institutions in Human Subjects
-Research." (Until the SME selects which version of this guidance enters
-the pinned corpus, this operative summary is used in place of full
-guidance text.)
------ END OHRP ENGAGEMENT CRITERIA -----"""
-
-
 def render_user_prompt(
     *,
     submission_text: str,
-    ohrp_guidance_text: str | None = None,
+    regulation_text: str,
+    corpus_version: str,
     strict: bool = False,
 ) -> str:
     """Render the user prompt for Gate C.
 
-    `ohrp_guidance_text` is the pinned guidance from
-    `corpus.loader.load_section(...)`. If None (guidance not yet in the
-    corpus), the prompt falls back to the operative summary embedded
-    above. Bumping the OHRP guidance version that lands in the corpus
-    requires bumping PROMPT_VERSION here (the audit trail must capture
-    which guidance text was in scope).
+    `regulation_text` is the body of the pinned OHRP engagement guidance
+    from `corpus.loader.load_section('OHRP_GUIDANCE_engagement')` —
+    injected exactly the way Gates A/B inject 45 CFR 46.102. The
+    parameter name matches Gates A/B so the runner treats all three
+    gates uniformly.
     """
-    guidance_block = ohrp_guidance_text or _OHRP_FALLBACK
     out = (
         PROMPT_V1_USER_TEMPLATE
         .replace("{{submission_text}}", submission_text)
-        .replace("{{ohrp_guidance_section}}", guidance_block)
+        .replace("{{regulation_text}}", regulation_text)
+        .replace("{{corpus_version}}", corpus_version)
         .replace("{response_schema}", RESPONSE_SCHEMA_DESCRIPTION)
     )
     if strict:
