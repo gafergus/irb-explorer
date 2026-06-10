@@ -5,6 +5,20 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.5 — Cross-institutional signal substrate (2026-06-10).** New
+cross-cutting §21: content-free signal subsystem — the SME-owned
+suggestion catalog (`corpus/suggestion_catalog.yaml`), `signal.*`
+events riding `audit_events` (no new table), structural enforcement of
+the content-free invariant, opaque instance identity, the two-cadence
+rule, the consent-gated operator-pull export, and the locked contract
+for the future R3/R5/R6 emitter call sites. §3.3 adds a 9th hard
+constraint: no protocol content in the signal stream. §7 annotated
+with the derived `suggestion_id` columns planned for `findings` /
+`jurisdictional_checks` (documented now, no migration) and the
+`TelemetrySettings` group + consent record fields. No Stage 2–6
+product-logic changes; no emit call is wired into a product path yet
+(gated on SME sign-offs B1/B2/D1/E1).
+
 **v0.4 — Operational subsystems landed (2026-05-25).** Most of what was
 originally scoped under Phase R8 (auth, admin, settings, retention,
 multi-provider LLM, Docker/CI) shipped early in parallel with R2, plus a
@@ -87,30 +101,40 @@ Secondary user: Principal Investigator. Uses the system for self-check before su
 
 ### 3.3 Hard Constraints
 
-- No hallucinated regulatory citations. Every cited section ID must exist
-  in the pinned local corpus and resolve to real text. The eCFR MCP is a
-  refresh tool, not a runtime citation source.
-- No finding without paired evidence: source document excerpt and
-  regulatory section.
-- No automated determination. Every finding, classification, and letter is
-  advisory pending analyst confirmation. **Letters are drafted, never
-  auto-issued.**
-- All LLM calls logged with input, output, model, **provider**, prompt
-  version, and the regulation sections fed in. The v0.4 multi-provider
-  gateway logs the provider variant (anthropic_direct, anthropic_bedrock,
-  anthropic_vertex, openai_direct, azure_openai) on every row. Vision
-  calls (branding extraction) follow the same audit path.
-- Vocabulary discipline: use IRB terminology (exempt, expedited, convened,
-  minimal risk, greater than minimal risk, RNI). Do not use informal
-  categories like "no risk" or "high risk" or the deprecated "Adverse
-  Event" anywhere in the UI or output.
-- Stage applicability is recorded (`applicable` / `not_applicable` /
-  `skipped` / `pending`) so the audit trail distinguishes "we evaluated
-  this and it doesn't apply" from "we didn't get to it" (§5.13).
-- **Brand kits are drafts until confirmed (v0.4).** The setup wizard at
-  `/admin/brand` writes `brand_kit_versions` rows with `confirmed_at =
-  null`. The server re-runs WCAG-AA on confirm and refuses any kit with
-  failing tokens. See §15.
+Numbered 1–9; the CLAUDE.md "Hard constraints" list mirrors this
+itemization 1:1.
+
+1. **No hallucinated regulatory citations.** Every cited section ID must
+   exist in the pinned local corpus and resolve to real text. The eCFR
+   MCP is a refresh tool, not a runtime citation source.
+2. **No finding without paired evidence:** source document excerpt and
+   regulatory section.
+3. **No automated determination.** Every finding, classification, and
+   letter is advisory pending analyst confirmation.
+4. **All LLM calls logged** with input, output, model, **provider**,
+   prompt version, and the regulation sections fed in. The v0.4
+   multi-provider gateway logs the provider variant (anthropic_direct,
+   anthropic_bedrock, anthropic_vertex, openai_direct, azure_openai) on
+   every row. Vision calls (branding extraction) follow the same audit
+   path.
+5. **Vocabulary discipline:** use IRB terminology (exempt, expedited,
+   convened, minimal risk, greater than minimal risk, RNI). Do not use
+   informal categories like "no risk" or "high risk" or the deprecated
+   "Adverse Event" anywhere in the UI or output.
+6. **Letters are drafts until confirmed.** Letters are drafted, never
+   auto-issued.
+7. **Brand kits are drafts until confirmed (v0.4).** The setup wizard at
+   `/admin/brand` writes `brand_kit_versions` rows with `confirmed_at =
+   null`. The server re-runs WCAG-AA on confirm and refuses any kit with
+   failing tokens. See §15.
+8. **Stage applicability is recorded** (`applicable` / `not_applicable` /
+   `skipped` / `pending`) so the audit trail distinguishes "we evaluated
+   this and it doesn't apply" from "we didn't get to it" (§5.13).
+9. **No protocol content in the signal stream (v0.5).** `signal.*`
+   telemetry events and the export bundle carry only catalog IDs, enum
+   codes, integer counts, and hash/opaque references — never document
+   text, excerpts, finding prose, analyst notes, or PHI. Enforced by
+   schema + structural tests (§21.4), not prompt discipline.
 
 ### 3.4 What "IRB Application" Means
 
@@ -514,6 +538,23 @@ convenience), `parent_submission_id` (amendments / CRs / AEs link to
 parent), `latest_determination_id`, `approved_against_corpus_version`.
 
 Hashes for input and output rather than full text in `llm_calls` if storage becomes a concern; keep the full text addressable in object storage with the hash as the key.
+
+**v0.5 annotation — derived `suggestion_id` (documented now, no
+migration).** When R5 and R3 land, `findings` will carry a derived
+`suggestion_id` (`review.check.{check_id}` from its `check_id`) and
+`jurisdictional_checks` a derived `suggestion_id` from its gate, so
+`signal.*` events (§21) join cleanly back to their product rows. The
+columns ship with the R3/R5 migrations, not before.
+
+**v0.5 annotation — telemetry settings.** Runtime signal controls live
+in the encrypted settings store (§17) as the `TelemetrySettings`
+group, not in a table of their own: `export_enabled`,
+`data_rights_consent`, plus the consent record fields
+(`consent_recorded_by`, `consent_recorded_at`,
+`consent_clause_version`) and the opaque `instance_id`. Consent fields
+are settable only via `POST /api/admin/signal/consent`; `instance_id`
+is written only by `telemetry.instance.get_instance_id`. See §21.5 and
+§21.7.
 
 ## 8. Project Layout
 
@@ -1268,6 +1309,186 @@ Steps:
 - Arq migration for background tasks (today: FastAPI BackgroundTask
   + sync extraction).
 - Postgres migration from SQLite (R8).
+
+---
+
+# v0.5 subsystems
+
+## 21. Cross-Institutional Signal (content-free)
+
+### 21.1 Goal
+
+Accumulate a content-free record of which suggestions the system
+surfaces and how analysts disposition them — locally, on the audit log
+already required for the customer's own compliance need — so that
+aggregate telemetry can later cross the institutional boundary under
+an explicit data-rights consent. One mechanism, two purposes: the
+customer's audit trail and the vendor's cross-account signal. The
+strategy rationale lives in `docs/strategy/signal-and-moat.md`
+(internal, not SME-facing).
+
+Nothing here changes Stage 2–6 product logic, and no emit call is
+wired into a product path yet (§21.9). The substrate ships ahead of
+R3/R5/R6 because the signal is not retrofittable: every suggestion
+needs a stable ID and every analyst action a content-free event from
+the first deployment.
+
+### 21.2 Suggestion IDs + catalog (`corpus/suggestion_catalog.yaml`)
+
+Every suggestion the system can surface has a stable dotted ID:
+
+```
+{stage}.{producer}.{key}
+```
+
+e.g. `juris.gate.is_research`, `triage.classification`,
+`review.check.informed_consent`, `review.required_docs`,
+`determination.outcome`. Catalog v0.1.0 registers 19 IDs: 3
+jurisdictional gates, triage, 13 review checks (one per
+`check_to_section.yaml` key), required-docs, and determination
+outcome. No `postapproval.*` IDs exist yet — they await the F1 RNI
+subtype sign-off.
+
+The catalog is an **SME-owned taxonomy YAML**, sitting alongside the
+other SME-owned taxonomy files (`check_to_section.yaml`,
+`document_requirements.yaml`). Each entry pins its legal
+`outcome_codes`; catalog-level `reason_codes` and
+`disposition_actions` lists are shared across all entries (both marked
+`# OPEN: SME asks B3` pending ratification). `review.check.*` IDs must
+resolve to real keys in `check_to_section.yaml`; `python -m
+telemetry.check_catalog validate` exits non-zero otherwise, and the
+same logic runs in the pytest suite.
+
+### 21.3 Event family — `signal.*` rides `audit_events`
+
+No new table. Two event types, written exclusively through
+`src/telemetry/emit.py`, which validates against the catalog and then
+calls the existing `audit.log.record_event` chokepoint:
+
+- `signal.suggestion_surfaced` — payload: `suggestion_id`,
+  `suggestion_version`, `outcome_code`, optional `llm_call_id` +
+  `model`.
+- `signal.suggestion_dispositioned` — payload: `suggestion_id`,
+  `suggestion_version`, `action`, `reason_code`, optional
+  `latency_to_action_ms`.
+
+Plus `signal.consent_recorded`, written by the consent endpoint
+(§21.7). An unknown `suggestion_id`, an `outcome_code` outside the
+entry's list, or a `reason_code` outside the catalog list raises
+`ValueError` before any DB write.
+
+Local rows keep `submission_id` / `user_id` — that is the customer's
+own audit need, and intentional. The export (§21.7) aggregates them
+away. Because `audit_events` carries no `retention_purged_at` column,
+the signal survives the retention sweeper's content purge (§18): the
+document blobs and LLM blobs go; the content-free event rows stay.
+
+### 21.4 The content-free invariant — enforced, not promised
+
+Signal events carry **only** catalog IDs, enum codes, integers, and opaque
+identifiers — never free text. Enforcement is structural:
+
+- **Types.** `SuggestionSurfaced` / `SuggestionDispositioned`
+  (`src/telemetry/models.py`) are frozen Pydantic models with
+  `extra="forbid"` — no field can be smuggled in at call sites.
+- **Pattern-constrained identifiers.** Every str field carries a
+  regex + max length (dotted catalog ID, semver, UUID4, model-name
+  shape). Prose does not match.
+- **Structural test walker.** `annotation_contains_forbidden_str`
+  recursively walks every field annotation; any `str` leaf not in the
+  `ALLOWED_STR_FIELDS` allowlist registry fails CI, and prose-shaped
+  field names (`note`, `rationale`, `excerpt`, …) are unconditionally
+  forbidden via `PROSE_FIELD_NAMES`. Adding a str field requires a
+  conscious allowlist entry with a justification comment.
+- **Write-path governance.** `PUT /api/admin/settings/telemetry`
+  accepts **only** `{export_enabled}` (`extra="forbid"` → 422 on anything
+  else). Consent fields cannot be flipped through the generic settings
+  surface — the consent-bypass hole is closed by construction.
+
+### 21.5 Instance identity
+
+`telemetry.instance.get_instance_id()` returns a stable opaque UUID4,
+generated once and persisted in the `TelemetrySettings` group via the
+settings store. No hostname, IP, or installation path is embedded —
+the ID carries no meaning beyond "this installation is distinct from
+that one." The vendor maps instance → customer out-of-band; the export
+bundle itself carries no institutional identity.
+
+### 21.6 Two cadences, never collapsed
+
+- **Signal accumulates continuously, locally, in.** Every surfaced
+  suggestion and disposition lands on the local audit log as it
+  happens. It leaves the instance only on explicit operator action
+  (§21.7).
+- **Corpus/logic updates flow periodically, out.** `make
+  refresh-corpus` (§14) pushes regulatory updates into the instance,
+  operator-driven.
+
+These are separate mechanisms on separate schedules. Do not build a
+path that piggybacks signal upload on corpus refresh, or vice versa —
+that collapses the "your data never leaves except when you pull the
+bundle" guarantee.
+
+### 21.7 Consent gate + operator-pull export
+
+- `POST /api/admin/signal/consent` records data-rights consent — who,
+  when, which clause version. The `signal.consent_recorded` audit
+  event is written **before** the consent state persists, so a storage
+  failure cannot produce consent-without-audit-record. Consent fields
+  are settable only here (§21.4).
+- `GET /api/admin/signal/export` returns the content-free bundle —
+  **409** unless both `export_enabled` *and* `data_rights_consent` are
+  true. Export is operator-pull only; there is no scheduled or
+  automatic upload path, and none should be added.
+- The bundle (`telemetry.export.build_export_bundle`) aggregates per
+  `suggestion_id`: surfaced count plus outcome / action / reason-code
+  histograms; envelope fields are `instance_id`, `corpus_version`,
+  `catalog_version`, and month-coarse period dates. **No**
+  `submission_id`, `user_id`, `llm_call_id`, free text, or
+  fine-grained timestamps.
+- Review-type slicing is deliberately absent: current payloads carry
+  no review-type field, so the dimension is not derivable
+  content-free. Future emitters may add a review-type enum dimension.
+- Known future nicety (not yet implemented): a `signal.export_pulled`
+  audit event recording each bundle pull.
+
+### 21.8 Module naming
+
+The module is `src/telemetry/`, **not** `src/signal/` — under the flat
+`PYTHONPATH=src` layout a `src/signal/` package would shadow the
+stdlib `signal` module. The event-type namespace strings remain
+`signal.*`.
+
+### 21.9 Future emitter call sites (contract locked now)
+
+No product path emits yet — R3/R5/R6 are gated on SME sign-offs
+(B1/B2/D1/E1). A test-exercised reference emitter proves the path.
+When the stages land, the call sites are:
+
+- **R3 (Stage 2 gates).** Each gate run emits
+  `signal.suggestion_surfaced` for its `juris.gate.*` ID with outcome
+  `yes` / `no` / `needs_review`; the analyst's Accept / Override emits
+  `signal.suggestion_dispositioned`. This **relates to, and must not
+  duplicate**, the existing `stage.applicability_override` event: the
+  override event records the workflow fact, the signal event records
+  the content-free suggestion disposition.
+- **R5 (Stage 4).** The checklist runner emits surfaced per
+  `review.check.{check_id}`; severity travels as outcome code
+  (`fail_major` / `fail_minor`, per the SME 2-tier rubric). The
+  findings workspace emits dispositioned with `action` +
+  `reason_code`. The required-docs check emits `review.required_docs`.
+- **R6 (Stage 5).** `determination.outcome` surfaced + dispositioned
+  on the analyst's outcome choice.
+- **R7 (Stage 6).** RNI suggestion IDs deferred pending F1; no
+  `postapproval.*` catalog entries exist yet.
+
+### 21.10 Open dependencies
+
+- `# OPEN: SME asks B3` — reason codes + disposition actions in the
+  catalog are proposed, not ratified (SME_ASKS.md B3.3).
+- Consent-clause wording — SME/counsel ask, SME_ASKS.md G7.
+- RNI subtype taxonomy (SME_ASKS.md F1) blocks `postapproval.*`
+  catalog entries.
 
 ---
 

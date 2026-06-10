@@ -2,7 +2,7 @@
 
 **For:** Michael Rossano, Melissa Scotti (and where noted, Privacy / IT Security / IT / Records Management).
 **Sources consolidated here:** SME_REVIEW.md §1.5 + §2 + §3 + §4 + §5 + §7 + §11 + §12, SME_ROADMAP.md per-phase asks, design.md §10, the 6 letter template drafts, the citation registry, the document-requirements matrix, and the OHRP guidance directory README.
-**Last updated:** 2026-05-28. Source-doc versions inlined here: SME_REVIEW v0.4.1, SME_ROADMAP v0.4.1.
+**Last updated:** 2026-06-10. Source-doc versions inlined here: SME_REVIEW v0.4.1, SME_ROADMAP v0.4.2. New this update: B3.3 (proposed reason-code enums from `corpus/suggestion_catalog.yaml`) and G7 (signal consent-clause wording) — both tied to the cross-institutional signal subsystem, design.md §21.
 
 This document is **self-contained** — every linked source has its key text inlined so SMEs don't need to click through. Repo file paths are still listed for engineering reference.
 
@@ -18,9 +18,9 @@ Items marked 🔴 are **rate-limiters** — engineering cannot reasonably ship t
 
 ## A. Foundation — content + vocabulary
 
-### A1. Validate the 16 review checks and their citations 🔴
+### A1. Validate the 16 review checks and their citations
 
-**Status:** OPEN — never explicitly signed off
+**Status:** **RESOLVED 2026-06-08** — all 16 check citations confirmed per SME answer packet (Rossano/Scotti 06.08.26); no check split, merged, or renamed (A1.2 Q7: "No"). Kept for traceability.
 **Blocks:** R3 (jurisdictional gates), R5 (review runner)
 **Files:** `corpus/check_to_section.yaml`, source-of-truth in SME_REVIEW.md §2.1–§2.6
 
@@ -399,6 +399,36 @@ The regulation: *"A living individual about whom an investigator (whether profes
 1. Confirm: "analyst overrides a short-circuit decision to send to full-board for a second opinion" is the right escape hatch from gate decisions. Yes/no?
 2. Should overrides trigger any specific notification (email to IRB chair, audit-log review, etc.) beyond the existing `audit_events` row?
 3. Should the system require a written rationale for any override? Free text? Structured (drop-down of reasons)?
+
+#### B3.3 — Proposed reason-code enums (engineering candidate for Q3's "structured drop-down")
+
+**Added 2026-06-10.** Engineering has shipped a content-free signal subsystem (design.md §21) that records how analysts disposition system suggestions. That subsystem needs the override rationale in the **structured** form from Q3: enum codes can leave the instance in aggregate; free text never can. (A free-text note can still exist locally alongside the code — it stays in the local audit trail and never enters the signal stream.)
+
+The proposed enums live in [`corpus/suggestion_catalog.yaml`](corpus/suggestion_catalog.yaml) — the SME-reviewable registry, marked `# OPEN: SME asks B3` — and are inlined here:
+
+| Reason code | Intended meaning |
+|---|---|
+| `false_positive` | The suggestion was simply wrong |
+| `evidence_insufficient` | Right question, but the cited evidence doesn't support the call |
+| `local_policy` | Institutional policy / SOP dictates different handling |
+| `duplicate` | Already covered by another finding or decision |
+| `analyst_judgment` | Professional judgment; none of the above |
+
+| Disposition action | Intended meaning |
+|---|---|
+| `accept` | Take the suggestion as-is |
+| `modify` | Take it with edits |
+| `reject` | Discard it |
+| `override` | Reverse a gate short-circuit / classification |
+| `needs_clarification` | Punt to the PI or a second opinion |
+
+To keep these verbs from blurring against B3.2 Q1: `override` means reversing a gate short-circuit or classification outcome (the escape hatch B3.2 Q1 asks about), while `needs_clarification` means sending for a second opinion or more information without reversing anything.
+
+Specific questions:
+
+1. Are the five reason codes the right set — should any be split, merged, or renamed? (Renames are cheap now; after pilot data accumulates, a rename requires a catalog version bump.)
+2. Are the five disposition actions the right verbs for the analyst controls across gates, triage, findings, and determination?
+3. Should the system *require* a reason code on every override, or only on gate-short-circuit overrides?
 
 ---
 
@@ -1070,6 +1100,24 @@ For each of the 7 review types × 12 document kinds = 84 cells, confirm Y/M/N. E
 
 ---
 
+### G7. Signal consent-clause wording (NEW 2026-06-10) 🔴
+
+**Status:** OPEN
+**Blocks:** the first signal export at any pilot site (the export endpoint returns 409 without a recorded consent)
+**Files:** design.md §21.7, `src/api/admin/signal.py`, `corpus/suggestion_catalog.yaml`
+
+#### G7.1 — Inlined: what ships today
+
+> The system records, on its own audit log, content-free events about which suggestions it surfaced and how analysts dispositioned them — catalog IDs, enum codes, and counts only; no document text, excerpts, finding prose, or PHI (this is a hard constraint enforced by schema + tests, design.md §3.3 item 9). `POST /api/admin/signal/consent` records data-rights consent (who, when, which clause version) and writes a `signal.consent_recorded` audit event before the consent state persists. `GET /api/admin/signal/export` returns the aggregate bundle — per-suggestion counts and histograms, an opaque instance UUID, corpus/catalog versions, month-coarse dates — and responds 409 unless both the export toggle and the recorded consent are in place. Export is operator-pull only; nothing leaves the instance automatically.
+
+#### G7.2 — Specific questions for SMEs / counsel
+
+1. **Clause wording.** Draft the data-rights consent language presented in the admin panel's Signal tab. The technically accurate framing engineering can stand behind: "content-free — your protocols, determinations, and PHI never leave the instance; here is exactly what is collected" (the export bundle schema is inspectable and enforced in code).
+2. **Clause versioning.** The consent record pins a `clause_version`. Who owns bumping it, and does a bump require re-consent before the next export?
+3. **Reference rights.** Should reference/citation rights be negotiated in the same clause or kept separate from the data-rights clause?
+
+---
+
 ## H. R8 — Deploy (after R6/R7)
 
 ### H1. Hosting decision
@@ -1117,7 +1165,7 @@ For each of the 7 review types × 12 document kinds = 84 cells, confirm Y/M/N. E
 
 If SME time is the bottleneck (it usually is), do these first since they unblock the most engineering:
 
-1. **A1** (16 checks + citations) and **A2** (OHRP scope) — both block R3
+1. **A2** (OHRP scope) — blocks R3. (**A1**, the 16 checks + citations, was resolved 2026-06-08 and no longer blocks.)
 2. **B1** + **B2** (gate prompts + 3 jurisdictional letters) — engineering needs v1 drafts back to ship R3
 3. **G4** (retention windows), **G5** (BAA providers), **G6** (key custody) — pilot-deployment blockers; need Privacy/IT lead time
 4. **D2** (matrix + new candidate rows) — engineering can ship R5 against a v1 matrix and iterate

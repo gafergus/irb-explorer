@@ -1,5 +1,11 @@
 # IRB Explorer — Phases Ahead (v0.2 rebuild roadmap)
 
+**Version 0.4.2 — 2026-06-10.** R3 ask 4 (override workflow) gains a
+note: the override-rationale capture should be the structured
+reason-code drop-down proposed in `corpus/suggestion_catalog.yaml`,
+pending the SME_ASKS.md B3 answer. See design.md §21
+(cross-institutional signal, new in v0.5 of the design doc).
+
 **Version 0.4.1 — 2026-05-25.** Partner IRB application form received
 (NYSPI/NKI/OMH OneAegis xForm; see [SME_REVIEW.md §12](SME_REVIEW.md)).
 This resolves the long-standing form-schema dependency. Phase R3 (field
@@ -169,6 +175,13 @@ regulatory citations.
    §1.5 question from SME_REVIEW.md, now bound to a specific blocker.)
 4. **Override workflow.** Confirm that "analyst overrides a short-circuit
    to send to full-board for second opinion" is the right escape hatch.
+   *(v0.4.2 note: the override-rationale capture should be the
+   structured drop-down — the five reason codes proposed in
+   `corpus/suggestion_catalog.yaml` — pending the SME_ASKS.md B3 Q3
+   answer. The content-free signal subsystem (design.md §21) requires
+   the structured form: enum codes can leave the instance in aggregate;
+   free text never can. A free-text note can still exist locally
+   alongside the code.)*
 
 ---
 

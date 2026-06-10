@@ -1,5 +1,5 @@
 /**
- * Admin panel — five tabs over the four runtime-config groups and the
+ * Admin panel — six tabs over the five runtime-config groups and the
  * users table.
  *
  * Each panel is a controlled form that mirrors the matching
@@ -42,13 +42,16 @@ import {
   useCurrentUser,
   useLLMSettings,
   usePatchUserRole,
+  usePostSignalConsent,
   usePutAuthSettings,
   usePutLLMSettings,
   usePutRetentionSettings,
   usePutStorageSettings,
+  usePutTelemetryExportEnabled,
   useRetentionSettings,
   useRunRetentionSweep,
   useStorageSettings,
+  useTelemetrySettings,
   useUsers,
 } from "@/hooks/useAdmin";
 
@@ -108,6 +111,7 @@ export default function AdminPage() {
           <TabsTrigger value="llm">LLM Provider</TabsTrigger>
           <TabsTrigger value="retention">Retention</TabsTrigger>
           <TabsTrigger value="users">Users</TabsTrigger>
+          <TabsTrigger value="signal">Signal</TabsTrigger>
         </TabsList>
 
         <TabsContent value="auth">
@@ -124,6 +128,9 @@ export default function AdminPage() {
         </TabsContent>
         <TabsContent value="users">
           <UsersPanel />
+        </TabsContent>
+        <TabsContent value="signal">
+          <SignalPanel />
         </TabsContent>
       </Tabs>
     </div>
@@ -624,6 +631,234 @@ function UsersPanel() {
             )}
           </tbody>
         </table>
+      </CardContent>
+    </Card>
+  );
+}
+
+// --- Signal panel ----------------------------------------------------------
+
+function SignalPanel() {
+  const q = useTelemetrySettings();
+  const toggleMut = usePutTelemetryExportEnabled();
+  const consentMut = usePostSignalConsent();
+
+  const [consentedBy, setConsentedBy] = useState("");
+  const [clauseVersion, setClauseVersion] = useState("");
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportPending, setExportPending] = useState(false);
+
+  if (q.isLoading || !q.data) return <PanelLoading error={q.error} />;
+
+  const cfg = q.data;
+  const consentRecorded = cfg.data_rights_consent;
+
+  async function handleDownload() {
+    setExportError(null);
+    setExportPending(true);
+    try {
+      const res = await fetch("/api/admin/signal/export");
+      if (res.status === 409) {
+        const body = await res.json().catch(() => ({}));
+        setExportError(
+          (body as { detail?: string }).detail ??
+            "Export not available (409 Conflict).",
+        );
+        return;
+      }
+      if (!res.ok) {
+        setExportError(`Export failed: ${res.status} ${res.statusText}`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      const today = new Date().toISOString().slice(0, 10);
+      anchor.href = url;
+      anchor.download = `signal-bundle-${today}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(String(err));
+    } finally {
+      setExportPending(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Signal</CardTitle>
+        <CardDescription>
+          The signal bundle is content-free — it contains counts and rates
+          keyed to rule IDs. It never includes protocol text, PHI, submission
+          narratives, or individual determinations (outcome counts are
+          aggregated per rule ID only).
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+
+        {/* Status card */}
+        <section className="rounded-md border border-border p-4 space-y-2 text-sm">
+          <h3 className="font-medium">Status</h3>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-muted-foreground">
+            <span>Export enabled</span>
+            <span className={cfg.export_enabled ? "text-emerald-700 font-medium" : ""}>
+              {cfg.export_enabled ? "Yes" : "No"}
+            </span>
+            <span>Data-rights consent</span>
+            <span className={consentRecorded ? "text-emerald-700 font-medium" : ""}>
+              {consentRecorded ? "Recorded" : "Not recorded"}
+            </span>
+            {consentRecorded && (
+              <>
+                <span>Consent recorded by</span>
+                <span>{cfg.consent_recorded_by ?? "—"}</span>
+                <span>Consent recorded at</span>
+                <span>
+                  {cfg.consent_recorded_at
+                    ? new Date(cfg.consent_recorded_at).toLocaleString()
+                    : "—"}
+                </span>
+                <span>Clause version</span>
+                <span>{cfg.consent_clause_version ?? "—"}</span>
+              </>
+            )}
+            <span>Instance ID</span>
+            <span className="font-mono text-xs">{cfg.instance_id ?? "—"}</span>
+          </div>
+        </section>
+
+        {/* Export toggle */}
+        <section className="space-y-1">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <Label htmlFor="signal-export-toggle">Enable export</Label>
+              <p className="text-xs text-muted-foreground">
+                Allow the operator to download the signal bundle. Requires
+                data-rights consent to be recorded before a download is
+                permitted.
+              </p>
+            </div>
+            <input
+              id="signal-export-toggle"
+              type="checkbox"
+              className="h-4 w-4"
+              checked={cfg.export_enabled}
+              disabled={toggleMut.isPending}
+              onChange={(e) =>
+                toggleMut.mutate(e.target.checked, {
+                  onSuccess: () =>
+                    toast.success(
+                      e.target.checked
+                        ? "Export enabled"
+                        : "Export disabled",
+                    ),
+                  onError: (err) => toast.error(String(err)),
+                })
+              }
+            />
+          </div>
+        </section>
+
+        {/* Consent form */}
+        <section className="space-y-3 border-t border-border pt-4">
+          <h3 className="font-medium text-sm">Data-rights consent</h3>
+          {consentRecorded ? (
+            <p className="text-sm text-muted-foreground">
+              Consent was recorded by{" "}
+              <span className="font-medium text-foreground">
+                {cfg.consent_recorded_by}
+              </span>{" "}
+              on{" "}
+              {cfg.consent_recorded_at
+                ? new Date(cfg.consent_recorded_at).toLocaleString()
+                : "—"}{" "}
+              (clause: {cfg.consent_clause_version ?? "—"}).
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Record the name of the person accepting the data-sharing
+                clause and the clause version identifier from your data
+                agreement. This creates a permanent audit-log entry.
+              </p>
+              <Field label="Consented by (full name or employee ID)">
+                <Input
+                  value={consentedBy}
+                  placeholder="J. Smith"
+                  onChange={(e) => setConsentedBy(e.target.value)}
+                />
+              </Field>
+              <Field label="Clause version">
+                <Input
+                  value={clauseVersion}
+                  placeholder="v1.0"
+                  onChange={(e) => setClauseVersion(e.target.value)}
+                />
+              </Field>
+              <div className="flex items-center justify-end gap-3">
+                {consentMut.error ? (
+                  <span className="text-xs text-destructive">
+                    {String(consentMut.error)}
+                  </span>
+                ) : null}
+                <Button
+                  disabled={
+                    consentMut.isPending ||
+                    consentedBy.trim().length === 0 ||
+                    clauseVersion.trim().length === 0
+                  }
+                  onClick={() =>
+                    consentMut.mutate(
+                      {
+                        consented_by: consentedBy.trim(),
+                        clause_version: clauseVersion.trim(),
+                      },
+                      {
+                        onSuccess: () => {
+                          toast.success("Consent recorded");
+                          setConsentedBy("");
+                          setClauseVersion("");
+                        },
+                        onError: (err) => toast.error(String(err)),
+                      },
+                    )
+                  }
+                >
+                  {consentMut.isPending ? "Recording…" : "Record consent"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Download */}
+        <section className="border-t border-border pt-4 space-y-2">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium">Download signal bundle</p>
+              <p className="text-xs text-muted-foreground">
+                Counts and rates keyed to rule IDs — never protocol text,
+                PHI, or individual determinations. Requires export enabled
+                and data-rights consent.
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              disabled={exportPending}
+              onClick={handleDownload}
+            >
+              {exportPending ? "Preparing…" : "Download signal bundle"}
+            </Button>
+          </div>
+          {exportError ? (
+            <p className="text-xs text-destructive">{exportError}</p>
+          ) : null}
+        </section>
+
       </CardContent>
     </Card>
   );

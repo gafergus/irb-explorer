@@ -7,6 +7,15 @@ edit non-secret fields without re-entering the password.
 
 All writes flow through src/settings/store.set_group, which emits
 `settings.changed` audit events with field-name deltas only.
+
+Governance note (telemetry): PUT /settings/telemetry accepts ONLY
+``export_enabled``.  Consent fields (``data_rights_consent``,
+``consent_recorded_by``, ``consent_recorded_at``, ``consent_clause_version``)
+are settable exclusively via POST /api/admin/signal/consent, which writes the
+required ``signal.consent_recorded`` audit event.  ``instance_id`` is written
+only by ``telemetry.instance.get_instance_id`` on first call.  Requests that
+include any of these protected fields are rejected with 422 (Pydantic
+``extra="forbid"``).
 """
 
 from __future__ import annotations
@@ -14,7 +23,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from auth.dependency import AuthUser, require_admin
 from settings.models import (
@@ -22,6 +31,7 @@ from settings.models import (
     LLMSettings,
     RetentionSettings,
     StorageSettings,
+    TelemetrySettings,
 )
 from settings.store import (
     SECRET_FIELDS,
@@ -121,3 +131,43 @@ def put_retention_settings(
     cfg = get_group(SettingsGroup.RETENTION)
     assert isinstance(cfg, RetentionSettings)
     return cfg
+
+
+class TelemetryExportToggle(BaseModel):
+    """Narrow write model for PUT /settings/telemetry.
+
+    Only ``export_enabled`` may be set here.  Consent fields and
+    ``instance_id`` are governed by their own dedicated endpoints and are
+    explicitly excluded; any request body that includes them is rejected with
+    422 by Pydantic's ``extra="forbid"`` policy.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    export_enabled: bool
+
+
+@router.get("/telemetry", response_model=TelemetrySettings)
+def get_telemetry_settings() -> TelemetrySettings:
+    cfg = get_group(SettingsGroup.TELEMETRY)
+    assert isinstance(cfg, TelemetrySettings)
+    return cfg
+
+
+@router.put("/telemetry", response_model=TelemetrySettings)
+def put_telemetry_settings(
+    body: TelemetryExportToggle,
+    current_user: Annotated[AuthUser, Depends(require_admin)],
+) -> TelemetrySettings:
+    """Toggle ``export_enabled`` only.
+
+    Consent fields are set exclusively via POST /api/admin/signal/consent.
+    ``instance_id`` is written only by ``telemetry.instance.get_instance_id``.
+    """
+    cfg = get_group(SettingsGroup.TELEMETRY)
+    assert isinstance(cfg, TelemetrySettings)
+    updated = cfg.model_copy(update={"export_enabled": body.export_enabled})
+    set_group(SettingsGroup.TELEMETRY, updated, user_id=current_user.id)
+    result = get_group(SettingsGroup.TELEMETRY)
+    assert isinstance(result, TelemetrySettings)
+    return result
