@@ -264,7 +264,8 @@ When you add a stage transition (any code path that flips
 `submission_stages.applicability`), record an `audit_events` row with
 `event_type` namespaced under the stage (e.g. `juris.gate_decided`,
 `triage.classified`, `determination.outcome_chosen`,
-`stage.applicability_short_circuit`, `stage.applicability_override`).
+`stage.applicability_activated`, `stage.applicability_short_circuit`,
+`stage.applicability_override`).
 Branding events follow the same pattern: `brand.extract_started`,
 `brand.extract_completed`, `brand.extract_vision_failed`,
 `brand.token_chosen`, `brand.kit_confirmed`, `brand.kit_rolled_back`,
