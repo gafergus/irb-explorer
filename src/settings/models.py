@@ -10,6 +10,7 @@ can mask them on read. Storage encryption is uniform regardless.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -66,3 +67,22 @@ class RetentionSettings(BaseModel):
     originals_days: int = Field(default=1095, ge=1095)
     llm_blobs_days: int = Field(default=1095, ge=1095)
     sweep_cron: str = "0 3 * * *"
+
+
+class TelemetrySettings(BaseModel):
+    """Controls for the telemetry (signal) subsystem.
+
+    ``export_enabled`` + ``data_rights_consent`` must both be True before the
+    export endpoint returns data. Consent fields are set by the consent POST
+    endpoint and are read-only from the admin UI perspective. ``instance_id``
+    is an opaque UUID4 generated once and persisted here by
+    ``telemetry.instance.get_instance_id``; it carries no identifying
+    information.
+    """
+
+    export_enabled: bool = False
+    data_rights_consent: bool = False
+    consent_recorded_by: str | None = None
+    consent_recorded_at: datetime | None = None
+    consent_clause_version: str | None = None
+    instance_id: str | None = None

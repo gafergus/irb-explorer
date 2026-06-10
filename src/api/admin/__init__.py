@@ -11,6 +11,7 @@ from auth.dependency import require_admin
 
 from .retention import router as retention_router
 from .settings import router as settings_router
+from .signal import router as signal_router
 from .users import router as users_router
 
 router = APIRouter(
@@ -21,5 +22,6 @@ router = APIRouter(
 router.include_router(settings_router)
 router.include_router(users_router)
 router.include_router(retention_router)
+router.include_router(signal_router)
 
 __all__ = ["router"]
