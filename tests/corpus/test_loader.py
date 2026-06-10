@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+import corpus.loader as _loader_mod
 from corpus.loader import (
     SectionNotFound,
+    clear_cache,
     list_sections,
     load_section,
     parent_section_id,
@@ -59,3 +63,89 @@ def test_parent_section_id_strips_subsections() -> None:
 def test_filename_mapping() -> None:
     assert section_id_to_filename("45_CFR_46.111") == "46_111.md"
     assert section_id_to_filename("45_CFR_46.111(a)(1)") == "46_111.md"
+
+
+# ---------------------------------------------------------------------------
+# OHRP guidance documents (A2-approved set, 2026-06-10)
+# ---------------------------------------------------------------------------
+
+
+def test_load_ohrp_engagement_guidance() -> None:
+    section = load_section("OHRP_GUIDANCE_engagement")
+    assert section.section_id == "OHRP_GUIDANCE_engagement"
+    assert section.citation == (
+        "OHRP Guidance: Engagement of Institutions in Human Subjects Research (2008)"
+    )
+    assert section.version.startswith("ohrp-")
+    assert section.source_url.startswith("https://www.hhs.gov/ohrp/")
+    assert section.retrieved is not None
+    # Distinctive language from the real 2008 guidance.
+    assert "obtain the informed consent of human subjects" in section.body
+    assert "Institutions Not Engaged in Human Subjects Research" in section.body
+
+
+def test_load_ohrp_informed_consent_faq() -> None:
+    section = load_section("OHRP_GUIDANCE_informed_consent_faq")
+    assert section.section_id == "OHRP_GUIDANCE_informed_consent_faq"
+    assert section.citation == "OHRP Guidance: Informed Consent FAQs"
+    assert section.version.startswith("ohrp-")
+    assert section.source_url.startswith("https://www.hhs.gov/ohrp/")
+    assert "What are the basic elements of informed consent?" in section.body
+
+
+def test_load_ohrp_vulnerable_populations_faq() -> None:
+    section = load_section("OHRP_GUIDANCE_vulnerable_populations_faq")
+    assert section.section_id == "OHRP_GUIDANCE_vulnerable_populations_faq"
+    assert section.version.startswith("ohrp-")
+    assert section.source_url.startswith("https://www.hhs.gov/ohrp/")
+    # Anchor on stable structural signals rather than cosmetic nav-link labels
+    # that HHS may rename in a site reorganisation:
+    #   - the section_id/citation fields come from our frontmatter (immutable)
+    #   - URL slugs embedded in the page links are durable identifiers
+    #   - the intro sentence is regulatory boilerplate unchanged since 2009
+    assert section.citation == "OHRP Guidance: Frequently Asked Questions (index)"
+    assert "children-research" in section.body or "children" in section.body.lower()
+    assert "prisoner-research" in section.body or "prisoner" in section.body.lower()
+    # Intro boilerplate present on every version of the FAQ index page.
+    assert "OHRP's current thinking" in section.body
+
+
+def test_ohrp_index_raises_on_duplicate_section_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_ohrp_index must raise ValueError naming both files when two .md files
+    in the OHRP guidance directory declare the same section_id."""
+    _FRONTMATTER = (
+        '---\n'
+        'section_id: "OHRP_GUIDANCE_duplicate"\n'
+        'citation: "Test duplicate citation"\n'
+        'version: "ohrp-2026-01-01"\n'
+        'source_url: "https://www.hhs.gov/ohrp/test"\n'
+        'retrieved: "2026-01-01"\n'
+        '---\n'
+        '# Test\n\nBody text.\n'
+    )
+    (tmp_path / "alpha.md").write_text(_FRONTMATTER)
+    (tmp_path / "beta.md").write_text(_FRONTMATTER)
+
+    monkeypatch.setattr(_loader_mod, "OHRP_DIR", tmp_path)
+    clear_cache()
+    try:
+        with pytest.raises(ValueError, match="duplicate section_id"):
+            load_section("OHRP_GUIDANCE_duplicate")
+    finally:
+        # Restore cache so subsequent tests see the real corpus.
+        clear_cache()
+        monkeypatch.undo()
+
+
+def test_unknown_ohrp_id_raises() -> None:
+    with pytest.raises(SectionNotFound):
+        load_section("OHRP_GUIDANCE_nonexistent")
+
+
+def test_list_sections_includes_ohrp_guidance() -> None:
+    ids = list_sections()
+    assert "OHRP_GUIDANCE_engagement" in ids
+    assert "OHRP_GUIDANCE_informed_consent_faq" in ids
+    assert "OHRP_GUIDANCE_vulnerable_populations_faq" in ids

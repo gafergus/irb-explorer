@@ -17,6 +17,9 @@ def test_critical_checks_present() -> None:
     aligned."""
     mapping = load_check_mapping()
     required = {
+        "is_research",
+        "human_subjects",
+        "institution_engaged",
         "risks_minimized",
         "risks_reasonable_to_benefits",
         "equitable_selection",
@@ -38,3 +41,11 @@ def test_critical_checks_present() -> None:
 def test_46_111_a_1_cited_by_risks_minimized() -> None:
     mapping = load_check_mapping()
     assert "45_CFR_46.111(a)(1)" in mapping["risks_minimized"].citations
+
+
+def test_jurisdictional_gate_citations() -> None:
+    """The A1-signed Stage 2 gate citation list, exactly."""
+    mapping = load_check_mapping()
+    assert mapping["is_research"].citations == ["45_CFR_46.102(l)"]
+    assert mapping["human_subjects"].citations == ["45_CFR_46.102(e)"]
+    assert mapping["institution_engaged"].citations == ["OHRP_GUIDANCE_engagement"]

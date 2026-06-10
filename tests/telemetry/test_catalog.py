@@ -1,11 +1,13 @@
 """Tests for the suggestion catalog loader and validator.
 
 Guards the same contract as tests/corpus/test_mapping_validates.py:
-every review.check.* ID in the catalog must resolve to a real key in
-corpus/check_to_section.yaml. A rename there will fail CI visibly.
+every review.check.* and juris.gate.* ID in the catalog must resolve to a
+real key in corpus/check_to_section.yaml. A rename there will fail CI visibly.
 
-Note: juris.gate.* IDs are NOT cross-referenced against check_to_section.yaml
-— they live in the jurisdictional-gate prompt layer only.
+The juris.gate.* keys (is_research, human_subjects, institution_engaged)
+entered check_to_section.yaml with the R3 gate citations (SME answer packet
+A1; OHRP guidance ingestion approved in A2, 2026-06-10), so they are
+cross-referenced exactly like review.check.* IDs.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ def test_catalog_validates_clean() -> None:
 
 
 # ---------------------------------------------------------------------------
-# review.check.* IDs resolve to real check_to_section.yaml keys
+# review.check.* and juris.gate.* IDs resolve to real check_to_section.yaml keys
 # ---------------------------------------------------------------------------
 
 
@@ -64,21 +66,27 @@ def test_every_review_check_id_resolves_to_real_check() -> None:
     assert not bad, f"review.check.* IDs not in check_to_section.yaml: {bad}"
 
 
-def test_juris_gate_ids_are_not_in_check_to_section() -> None:
-    """Document the known boundary: juris.gate.* IDs are defined in the
-    jurisdictional-gate prompt layer, NOT in check_to_section.yaml, which
-    covers 46.111 review checks and triage eligibility checks only.
-
-    This test guards the boundary explicitly so future contributors don't
-    accidentally try to cross-reference juris.gate.* against check_to_section.
-    """
+def test_juris_gate_ids_resolve_to_check_to_section_keys() -> None:
+    """The R3 gate citations put the three gate keys into
+    check_to_section.yaml (SME answer packets A1/A2), so juris.gate.* IDs are
+    cross-referenced there exactly like review.check.* IDs."""
     check_mapping = load_check_mapping()
-    gate_keys = ["is_research", "human_subjects", "institution_engaged"]
-    for key in gate_keys:
-        assert key not in check_mapping, (
-            f"juris.gate key {key!r} now appears in check_to_section.yaml — "
-            "update the catalog validator to cross-reference it there"
-        )
+    catalog = load_catalog()
+    bad: list[str] = []
+    for sid in catalog.suggestions:
+        if sid.startswith("juris.gate."):
+            gate_key = sid[len("juris.gate."):]
+            if gate_key not in check_mapping:
+                bad.append(sid)
+    assert not bad, f"juris.gate.* IDs not in check_to_section.yaml: {bad}"
+
+
+def test_gate_keys_cite_signed_off_sections() -> None:
+    """A1-signed gate citation list — exact contents."""
+    check_mapping = load_check_mapping()
+    assert check_mapping["is_research"].citations == ["45_CFR_46.102(l)"]
+    assert check_mapping["human_subjects"].citations == ["45_CFR_46.102(e)"]
+    assert check_mapping["institution_engaged"].citations == ["OHRP_GUIDANCE_engagement"]
 
 
 # ---------------------------------------------------------------------------
@@ -112,15 +120,19 @@ def test_required_docs_id_present() -> None:
     assert "review.required_docs" in catalog.suggestions
 
 
-def test_review_check_ids_cover_all_check_mapping_keys() -> None:
+def test_catalog_ids_cover_all_check_mapping_keys() -> None:
     """Every key in check_to_section.yaml must have a corresponding
-    review.check.* entry in the catalog."""
+    review.check.* (Stage 4) or juris.gate.* (Stage 2) entry in the catalog."""
     catalog = load_catalog()
     check_mapping = load_check_mapping()
     catalog_check_ids = {
         sid[len("review.check."):]
         for sid in catalog.suggestions
         if sid.startswith("review.check.")
+    } | {
+        sid[len("juris.gate."):]
+        for sid in catalog.suggestions
+        if sid.startswith("juris.gate.")
     }
     missing = set(check_mapping.keys()) - catalog_check_ids
     assert not missing, f"check_to_section.yaml keys missing from catalog: {missing}"
@@ -271,6 +283,17 @@ def test_validation_detects_empty_outcome_codes_on_juris_gate() -> None:
     bad = {"juris.gate.is_research": {"outcome_codes": []}}
     problems = _validate_suggestions(bad)
     assert len(problems) > 0
+
+
+def test_validation_detects_nonexistent_juris_gate() -> None:
+    """A juris.gate.* ID whose gate key is not in check_to_section.yaml must
+    produce problems — same cross-reference rule as review.check.*."""
+    from telemetry.catalog import _validate_suggestions
+
+    bad = {"juris.gate.nonexistent_gate_xyz": {"outcome_codes": ["yes", "no"]}}
+    problems = _validate_suggestions(bad)
+    assert len(problems) > 0
+    assert any("nonexistent_gate_xyz" in p for p in problems)
 
 
 def test_validation_detects_non_dict_payload() -> None:
