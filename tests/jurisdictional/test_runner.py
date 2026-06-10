@@ -347,7 +347,8 @@ def test_rerun_replaces_undecided_checks_in_place():
         assert check.llm_call_id != first[gate]  # LLM fields replaced in place
 
 
-def test_rerun_with_analyst_decision_raises():
+def test_rerun_with_terminal_analyst_decision_raises():
+    """A gate with a terminal (yes/no) analyst decision blocks the whole run."""
     submission_id = _seed_submission(_default_docs())
     run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
 
@@ -366,6 +367,42 @@ def test_rerun_with_analyst_decision_raises():
     with pytest.raises(GateRunnerError):
         run_gates(submission_id, provider_factory=_factory(stub))
     assert stub.calls == []  # refused before burning any LLM calls
+
+
+def test_rerun_with_needs_review_resets_analyst_fields():
+    """A gate with a needs_review analyst decision is re-runnable; the re-run
+    resets analyst_* fields to NULL so the fresh LLM result awaits a fresh
+    HITL decision."""
+    submission_id = _seed_submission(_default_docs())
+    run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+
+    # Manually set analyst_decision = needs_review on IS_RESEARCH.
+    with SessionLocal() as s:
+        row = s.scalars(
+            select(JurisdictionalCheck).where(
+                JurisdictionalCheck.submission_id == submission_id,
+                JurisdictionalCheck.gate == GateName.IS_RESEARCH.value,
+            )
+        ).one()
+        original_llm_call_id = row.llm_call_id
+        row.analyst_decision = "needs_review"
+        row.analyst_action = "needs_clarification"
+        row.analyst_reason_code = "evidence_insufficient"
+        s.commit()
+
+    # Re-run should succeed (needs_review is non-terminal).
+    stub = _SeqProvider()
+    run_gates(submission_id, provider_factory=_factory(stub))
+    assert stub.calls != []  # LLM calls were made
+
+    # Analyst fields reset to NULL; LLM fields replaced.
+    checks = _checks_by_gate(submission_id)
+    check = checks[GateName.IS_RESEARCH]
+    assert check.analyst_decision is None
+    assert check.analyst_action is None
+    assert check.analyst_reason_code is None
+    assert check.analyst_decided_at is None
+    assert check.llm_call_id != original_llm_call_id  # fresh LLM result
 
 
 def test_unknown_submission_raises():

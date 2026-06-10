@@ -40,6 +40,7 @@ from db.models import (
     DeidStatus,
     Document,
     GateName,
+    GateResult,
     JurisdictionalCheck,
     StageName,
     Submission,
@@ -72,7 +73,7 @@ GATE_ORDER: tuple[GateName, ...] = (
     GateName.INSTITUTION_ENGAGED,
 )
 
-GATE_SUGGESTION_IDS: dict[str, str] = {
+GATE_SUGGESTION_IDS: dict[GateName, str] = {
     gate: f"juris.gate.{gate}" for gate in GATE_ORDER
 }
 
@@ -222,19 +223,28 @@ def run_gates(
 
 
 def _refuse_decided_gates(session: Session, submission_id: str) -> None:
-    """Decided gates are immutable — refuse the whole run up front so no
-    LLM calls are burned before the conflict surfaces."""
-    decided = (
+    """Refuse the run if any gate carries a TERMINAL analyst decision (yes/no).
+
+    Terminal decisions are immutable — refuse the whole run up front so no
+    LLM calls are burned before the conflict surfaces. Gates with a
+    `needs_review` analyst decision are explicitly non-terminal: a re-run
+    resets their `analyst_*` fields to NULL (via the existing upsert path
+    in `_upsert_check`) so the fresh LLM result awaits a fresh decision.
+    """
+    terminal_decided = (
         session.query(JurisdictionalCheck)
         .filter_by(submission_id=submission_id)
         .filter(JurisdictionalCheck.analyst_decision.is_not(None))
+        .filter(
+            JurisdictionalCheck.analyst_decision != GateResult.NEEDS_REVIEW.value
+        )
         .all()
     )
-    if decided:
-        gates = sorted(row.gate for row in decided)
+    if terminal_decided:
+        gates = sorted(row.gate for row in terminal_decided)
         raise GateRunnerError(
-            f"submission {submission_id} has analyst-decided gates {gates}; "
-            "decided gates are immutable — re-running is not allowed"
+            f"submission {submission_id} has terminally-decided gates {gates}; "
+            "terminal decisions (yes/no) are immutable — re-running is not allowed"
         )
 
 
@@ -353,21 +363,38 @@ def _upsert_check(
     prompt_version: str,
     citation_section_id: str,
 ) -> None:
-    """Write the gate's check row, replacing an undecided row in place
-    (the unique constraint on (submission, gate) forbids duplicates)."""
+    """Write the gate's check row, replacing an undecided or needs_review row
+    in place (the unique constraint on (submission, gate) forbids duplicates).
+
+    When the existing row carries a `needs_review` analyst decision the
+    `analyst_*` fields are reset to NULL — the fresh LLM result awaits a
+    fresh HITL decision. Terminal decisions (yes/no) are immutable; that
+    guard fires in `_refuse_decided_gates` before any gate runs, so this
+    path should only ever see NULL or needs_review.
+    """
     row = (
         session.query(JurisdictionalCheck)
         .filter_by(submission_id=submission_id, gate=gate)
         .one_or_none()
     )
-    if row is not None and row.analyst_decision is not None:
+    if row is not None and row.analyst_decision not in (
+        None,
+        GateResult.NEEDS_REVIEW.value,
+    ):
         raise GateRunnerError(
-            f"gate {gate} for submission {submission_id} already carries an "
-            "analyst decision; decided gates are immutable"
+            f"gate {gate} for submission {submission_id} already carries a "
+            "terminal analyst decision; decided gates are immutable"
         )
     if row is None:
         row = JurisdictionalCheck(submission_id=submission_id, gate=gate)
         session.add(row)
+    elif row.analyst_decision == GateResult.NEEDS_REVIEW.value:
+        # Re-run resets analyst fields — fresh LLM result awaits fresh decision.
+        row.analyst_decision = None
+        row.analyst_action = None
+        row.analyst_reason_code = None
+        row.analyst_user_id = None
+        row.analyst_decided_at = None
     if payload is not None:
         row.result = payload.result
         row.evidence_excerpt = payload.evidence_excerpt
