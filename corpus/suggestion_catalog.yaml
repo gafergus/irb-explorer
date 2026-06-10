@@ -1,0 +1,215 @@
+# Suggestion catalog — versioned registry of every suggestion ID the system
+# can emit and every legal reason/disposition code.
+#
+# This file is SME-reviewable and sits alongside the other SME-owned taxonomy
+# YAMLs (check_to_section.yaml, document_requirements.yaml).
+#
+# OPEN: SME asks B3 — reason codes pending SME ratification (override-rationale format).
+# Do not treat them as final until the SME sign-off cycle is complete.
+#
+# Suggestion IDs follow {stage}.{producer}.{key}.
+# review.check.* IDs must match keys in check_to_section.yaml exactly.
+# juris.gate.* IDs are NOT keys in check_to_section.yaml — only review.check.* IDs are cross-referenced there.
+# postapproval.* entries are explicitly out of scope until SME sign-off.
+
+version: "0.1.0"
+
+suggestions:
+
+  # -------------------------------------------------------------------------
+  # Stage 2 — Jurisdictional gates
+  # Keyed to the three gate keys in corpus/check_to_section.yaml.
+  # -------------------------------------------------------------------------
+
+  juris.gate.is_research:
+    description: "Whether the activity meets the regulatory definition of research."
+    outcome_codes:
+      - "yes"
+      - "no"
+      - needs_review
+
+  juris.gate.human_subjects:
+    description: "Whether the research involves human subjects as defined in 45 CFR 46.102(e)."
+    outcome_codes:
+      - "yes"
+      - "no"
+      - needs_review
+
+  juris.gate.institution_engaged:
+    description: "Whether the institution is engaged in the research within the meaning of 45 CFR 46."
+    outcome_codes:
+      - "yes"
+      - "no"
+      - needs_review
+
+  # -------------------------------------------------------------------------
+  # Stage 3 — Triage classification
+  # Seven review-type outcomes (vocab per design.md conventions).
+  # -------------------------------------------------------------------------
+
+  triage.classification:
+    description: "Triage classification into one of the seven review-type pathways."
+    outcome_codes:
+      - exempt
+      - expedited_other
+      - expedited_drug
+      - expedited_device
+      - convened_other
+      - convened_drug
+      - convened_device
+
+  # -------------------------------------------------------------------------
+  # Stage 4 — Review checks
+  # One entry per key in corpus/check_to_section.yaml. Outcome codes use the
+  # SME-resolved 2-tier severity rubric (major / minor only).
+  # -------------------------------------------------------------------------
+
+  review.check.risks_minimized:
+    description: "Risks to subjects are minimized per 45 CFR 46.111(a)(1)-(2)."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.risks_reasonable_to_benefits:
+    description: "Risks are reasonable in relation to anticipated benefits per 45 CFR 46.111(a)(2)."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.equitable_selection:
+    description: "Selection of subjects is equitable per 45 CFR 46.111(a)(3)."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.informed_consent:
+    description: "Informed consent will be sought in accordance with 45 CFR 46.116."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.documentation_of_consent:
+    description: "Informed consent will be documented or waived per 45 CFR 46.117."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.data_monitoring:
+    description: "Adequate provision for monitoring data safety per 45 CFR 46.111(a)(6)."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.privacy_confidentiality:
+    description: "Adequate provisions to protect privacy and maintain confidentiality per 45 CFR 46.111(a)(7)."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.vulnerable_populations_protections:
+    description: "Additional safeguards for vulnerable populations per 45 CFR 46.111(b)."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.exempt_eligibility:
+    description: "Eligibility for an exempt category under 45 CFR 46.104."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.expedited_eligibility:
+    description: "Eligibility for expedited review under 45 CFR 46.110."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.subpart_b_applicability:
+    description: "Whether Subpart B (pregnant women/fetuses/neonates) applies."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.subpart_c_applicability:
+    description: "Whether Subpart C (prisoners) applies."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  review.check.subpart_d_applicability:
+    description: "Whether Subpart D (children) applies and which approval category."
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
+  # -------------------------------------------------------------------------
+  # Stage 4 — Required documents check
+  # -------------------------------------------------------------------------
+
+  review.required_docs:
+    description: "Whether required and conditional documents are present for this review type."
+    outcome_codes:
+      - complete
+      - missing_required
+      - missing_conditional
+
+  # -------------------------------------------------------------------------
+  # Stage 5 — Determination outcome
+  # Seven determination outcomes (vocab per design.md conventions).
+  # -------------------------------------------------------------------------
+
+  determination.outcome:
+    description: "Final determination outcome for the submission."
+    outcome_codes:
+      - approved
+      - contingent
+      - deferred
+      - disapproved
+      - not_research
+      - nhsr
+      - not_engaged
+
+# ---------------------------------------------------------------------------
+# Shared reason codes and disposition actions
+# OPEN: SME asks B3 — pending SME ratification.
+# ---------------------------------------------------------------------------
+
+reason_codes:
+  - false_positive
+  - evidence_insufficient
+  - local_policy
+  - duplicate
+  - analyst_judgment
+
+disposition_actions:
+  - accept
+  - modify
+  - reject
+  - override
+  - needs_clarification
