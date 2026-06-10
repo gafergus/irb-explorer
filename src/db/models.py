@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -244,6 +244,90 @@ class SubmissionStage(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     short_circuit_source_event_id: Mapped[str | None] = mapped_column(
         ForeignKey("audit_events.id"), nullable=True
+    )
+
+
+class GateName(StrEnum):
+    IS_RESEARCH = "is_research"
+    HUMAN_SUBJECTS = "human_subjects"
+    INSTITUTION_ENGAGED = "institution_engaged"
+
+
+class GateResult(StrEnum):
+    YES = "yes"
+    NO = "no"
+    NEEDS_REVIEW = "needs_review"
+
+
+class AnalystAction(StrEnum):
+    """Purposeful subset of the catalog's ``disposition_actions``.
+
+    ``modify`` and ``reject`` belong to Stage 4 finding disposition, not to
+    ternary gate decisions (yes / no / needs_review).  Gate decisions only
+    admit accept, override, and needs_clarification.
+    """
+
+    ACCEPT = "accept"
+    OVERRIDE = "override"
+    NEEDS_CLARIFICATION = "needs_clarification"
+
+
+class JurisdictionalCheck(Base):
+    """Per-gate LLM result + analyst decision for Stage 2 jurisdictional checks.
+
+    One row per gate per submission. The LLM populates `result`, `evidence_excerpt`,
+    `reasoning`, `confidence`, and `citation_section_id`; the analyst's HITL
+    decision is recorded in the `analyst_*` fields. Until an analyst acts, all
+    analyst fields are null — see design.md §3.3 constraint 3.
+    """
+
+    __tablename__ = "jurisdictional_checks"
+    __table_args__ = (
+        UniqueConstraint(
+            "submission_id",
+            "gate",
+            name="uq_jurisdictional_checks_submission_gate",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), index=True, nullable=False
+    )
+    gate: Mapped[str] = mapped_column(
+        String(24), nullable=False
+    )  # is_research | human_subjects | institution_engaged
+    result: Mapped[str] = mapped_column(
+        String(16), nullable=False
+    )  # yes | no | needs_review
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confidence: Mapped[str | None] = mapped_column(
+        String(8), nullable=True
+    )  # low | medium | high
+    citation_section_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # Analyst HITL decision — null until analyst acts
+    analyst_decision: Mapped[str | None] = mapped_column(
+        String(16), nullable=True
+    )  # analyst's final yes | no | needs_review
+    analyst_action: Mapped[str | None] = mapped_column(
+        String(24), nullable=True
+    )  # accept | override | needs_clarification
+    analyst_reason_code: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    analyst_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    analyst_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
     )
 
 
