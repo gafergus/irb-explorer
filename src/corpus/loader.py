@@ -3,6 +3,8 @@
 Per design.md §3.3: every cited section ID must resolve to a real file in this
 corpus. Subsection IDs like ``45_CFR_46.111(a)(1)`` resolve to the parent
 section file (``46.111``) — the parent body contains all subsections.
+``OHRP_GUIDANCE_*`` IDs resolve against the guidance documents under
+``corpus/ohrp_guidance/`` by frontmatter ``section_id``.
 
 Hard constraint: no vector retrieval, no LLM lookup. Plain on-disk files keyed
 by section ID.
@@ -25,6 +27,8 @@ VERSION_FILE = CORPUS_DIR / "VERSION"
 
 _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)", re.DOTALL)
 _PARENT_ID_RE = re.compile(r"^(45_CFR_\d+\.\d+)(?:\([^)]+\))*$")
+
+OHRP_ID_PREFIX = "OHRP_GUIDANCE_"
 
 
 class SectionNotFound(KeyError):
@@ -101,12 +105,42 @@ def _read_file(path: Path) -> RegulationSection:
     )
 
 
+@cache
+def _ohrp_index() -> dict[str, Path]:
+    """Map ``OHRP_GUIDANCE_*`` section IDs to files under ``corpus/ohrp_guidance/``.
+
+    Guidance filenames are document slugs (not derivable from the section ID),
+    so resolution goes through each file's frontmatter ``section_id``.
+    """
+    index: dict[str, Path] = {}
+    for path in sorted(OHRP_DIR.glob("*.md")):
+        if path.name == "README.md":
+            continue
+        section = _read_file(path)
+        if section.section_id in index:
+            raise ValueError(
+                f"duplicate section_id '{section.section_id}' in OHRP guidance: "
+                f"first seen in '{index[section.section_id].name}', "
+                f"also in '{path.name}'"
+            )
+        index[section.section_id] = path
+    return index
+
+
 def load_section(section_id: str) -> RegulationSection:
-    """Load a regulation section by canonical ID.
+    """Load a regulation section or OHRP guidance document by canonical ID.
 
     Subsection references (``45_CFR_46.111(a)(1)``) resolve to the parent file.
+    ``OHRP_GUIDANCE_*`` IDs resolve via frontmatter under ``corpus/ohrp_guidance/``.
     Raises ``SectionNotFound`` if no corpus file maps to ``section_id``.
     """
+    if section_id.startswith(OHRP_ID_PREFIX):
+        path = _ohrp_index().get(section_id)
+        if path is None:
+            raise SectionNotFound(
+                f"no OHRP guidance file for {section_id} (looked in {OHRP_DIR})"
+            )
+        return _read_file(path)
     filename = section_id_to_filename(section_id)
     path = CFR_DIR / filename
     if not path.exists():
@@ -120,6 +154,7 @@ def list_sections() -> list[str]:
     for path in sorted(CFR_DIR.glob("*.md")):
         section = _read_file(path)
         ids.append(section.section_id)
+    ids.extend(sorted(_ohrp_index()))
     return ids
 
 
@@ -133,4 +168,5 @@ def current_corpus_version() -> str:
 def clear_cache() -> None:
     """Drop cached reads. Use in tests after mutating files on disk."""
     _read_file.cache_clear()
+    _ohrp_index.cache_clear()
     current_corpus_version.cache_clear()

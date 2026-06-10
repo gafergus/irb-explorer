@@ -11,8 +11,9 @@
 # Suggestion IDs ride the check registry signed off by the SMEs in A1
 # (2026-06-08 answer packet — no check split, merged, or renamed), so the
 # IDs themselves are stable; only the reason/disposition codes below remain open.
-# review.check.* IDs must match keys in check_to_section.yaml exactly.
-# juris.gate.* IDs are NOT keys in check_to_section.yaml — only review.check.* IDs are cross-referenced there.
+# review.check.* and juris.gate.* IDs must match keys in check_to_section.yaml
+# exactly — both are cross-referenced there by the catalog validator (the gate
+# keys entered check_to_section.yaml with the R3 gate citations, SME packet A1/A2).
 # postapproval.* entries are explicitly out of scope until SME sign-off.
 
 version: "0.1.0"

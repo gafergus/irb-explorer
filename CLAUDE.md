@@ -290,7 +290,6 @@ When you encounter behavior that depends on an open dependency
   does not yet vet.
 - `src/parsing/vision_fallback.py` — `NotImplementedError` until LLM
   client exercise.
-- `corpus/ohrp_guidance/README.md` — empty pending SME selection (Q6).
 
 ## Common operations
 
