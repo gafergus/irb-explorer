@@ -68,3 +68,24 @@ export interface CurrentUser {
   institution: string | null;
   role: UserRole;
 }
+
+export interface TelemetrySettings {
+  export_enabled: boolean;
+  data_rights_consent: boolean;
+  consent_recorded_by?: string | null;
+  consent_recorded_at?: string | null;
+  consent_clause_version?: string | null;
+  instance_id?: string | null;
+}
+
+export interface ConsentState {
+  data_rights_consent: boolean;
+  consent_recorded_by: string | null;
+  consent_recorded_at: string | null;
+  consent_clause_version: string | null;
+}
+
+export interface ConsentRequest {
+  consented_by: string;
+  clause_version: string;
+}

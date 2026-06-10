@@ -7,10 +7,13 @@ import {
 import type {
   AdminUser,
   AuthSettings,
+  ConsentRequest,
+  ConsentState,
   CurrentUser,
   LLMSettings,
   RetentionSettings,
   StorageSettings,
+  TelemetrySettings,
   UserRole,
 } from "@/api/admin";
 
@@ -181,5 +184,49 @@ export function usePatchUserRole() {
         }),
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "users"] }),
+  });
+}
+
+// --- Telemetry / Signal settings -------------------------------------------
+
+export function useTelemetrySettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "telemetry"],
+    queryFn: async () =>
+      jsonOrThrow<TelemetrySettings>(
+        await fetch(`${ADMIN}/settings/telemetry`),
+      ),
+  });
+}
+
+export function usePutTelemetryExportEnabled() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (export_enabled: boolean) =>
+      jsonOrThrow<TelemetrySettings>(
+        await fetch(`${ADMIN}/settings/telemetry`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ export_enabled }),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "telemetry"] }),
+  });
+}
+
+export function usePostSignalConsent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: ConsentRequest) =>
+      jsonOrThrow<ConsentState>(
+        await fetch(`${ADMIN}/signal/consent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "telemetry"] }),
   });
 }
