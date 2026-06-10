@@ -8,6 +8,9 @@
 # Do not treat them as final until the SME sign-off cycle is complete.
 #
 # Suggestion IDs follow {stage}.{producer}.{key}.
+# Suggestion IDs ride the check registry signed off by the SMEs in A1
+# (2026-06-08 answer packet — no check split, merged, or renamed), so the
+# IDs themselves are stable; only the reason/disposition codes below remain open.
 # review.check.* IDs must match keys in check_to_section.yaml exactly.
 # juris.gate.* IDs are NOT keys in check_to_section.yaml — only review.check.* IDs are cross-referenced there.
 # postapproval.* entries are explicitly out of scope until SME sign-off.

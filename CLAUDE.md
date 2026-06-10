@@ -5,9 +5,10 @@ Orientation for Claude Code working in this repo. The full design lives in
 [SME_REVIEW.md](SME_REVIEW.md); the forward-looking phase plan is
 [SME_ROADMAP.md](SME_ROADMAP.md). This file is the operational quick-ref.
 
-## Status snapshot (post-v0.3.x bundle)
+## Status snapshot (post-v0.5 signal substrate)
 
-Shipped to `main` since the last CLAUDE.md update:
+Shipped since the last CLAUDE.md update (v0.3.x bundle on `main`, plus
+the v0.5 signal substrate on this branch):
 
 - **v0.3 baseline** (PR #1) — Study layer, multi-doc intake, 7-type triage
   scaffolding, RNI terminology.
@@ -23,17 +24,24 @@ Shipped to `main` since the last CLAUDE.md update:
   workflow.
 - **CI fixes** (PR #5, #6) — free runner disk + CPU-only PyTorch so the
   multi-arch container image builds without dragging in CUDA.
+- **v0.5 signal substrate** (this branch, `feat/signal-substrate`) —
+  cross-cutting `src/telemetry/` subsystem: SME-owned suggestion
+  catalog, `signal.*` events riding the audit log, content-free
+  invariant enforced structurally, consent-gated operator-pull export,
+  Signal admin tab. Migrations chain unchanged (no new table).
 
-**187 tests passing.** Migrations chain `0001 → 0007 → 0009 (branding) →
+**285 tests passing.** Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
 the file's `down_revision`).
 
-Phase R3+ field extraction is still blocked on the partner's actual IRB
-application form (design.md §10 Q1, Q2). Do not start R3 work without
-those artifacts.
+The partner's IRB application form arrived 2026-05-25 (OneAegis xForm
+export, PR #9), so R3+ is no longer blocked on artifacts. R3 *ship* is
+gated on SME sign-off of the gate prompts and jurisdictional letters
+(SME asks B1/B2); R5 ship on D1/E1. Building to draft against those
+items is fine; shipping is not.
 
 ## The 6-Stage Architecture
 
@@ -61,6 +69,12 @@ Cross-cutting subsystems land alongside the 6-stage spine:
 - **Retention** (`src/retention/`) — scheduled sweeper that tombstones
   `documents.retention_purged_at` and `llm_calls.retention_purged_at`
   per the active retention policy. Audit-logged.
+- **Signal** (`src/telemetry/`) — content-free cross-institutional
+  signal: SME-owned suggestion catalog
+  (`corpus/suggestion_catalog.yaml`), `signal.*` events riding the
+  audit log, consent-gated operator-pull export. Module is named
+  `telemetry` (not `signal`) to avoid shadowing the stdlib `signal`
+  module under flat `PYTHONPATH=src`. See design.md §21.
 
 ## Conventions
 
@@ -202,6 +216,10 @@ Wired into code, not prompt-discipline:
    server-side at confirm time; refuses any failing token).
 8. **Stage applicability is tracked, not implicit.** Recording
    `not_applicable` is required when a stage is short-circuited.
+9. **No protocol content in the signal stream.** `signal.*` events and
+   the export bundle carry catalog IDs, enum codes, integer counts, and
+   hash references only — enforced by schema (`extra="forbid"`, no
+   free-text fields) + structural tests, not prompt discipline.
 
 ## Test fixtures
 
@@ -246,7 +264,10 @@ When you add a stage transition (any code path that flips
 Branding events follow the same pattern: `brand.extract_started`,
 `brand.extract_completed`, `brand.extract_vision_failed`,
 `brand.token_chosen`, `brand.kit_confirmed`, `brand.kit_rolled_back`,
-`brand.drift_detected`.
+`brand.drift_detected`. Signal events likewise:
+`signal.suggestion_surfaced`, `signal.suggestion_dispositioned`,
+`signal.consent_recorded` — emitted only via `src/telemetry/emit.py`
+(the consent event via `src/api/admin/signal.py`).
 
 ## When to leave a marker
 
@@ -278,10 +299,11 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (187 tests)
+make test                        # full Python suite (285 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
+PYTHONPATH=src .venv/bin/python -m telemetry.check_catalog validate
 
 # Setup wizard for institution branding (after first deploy):
 #   export BRAND_ADMIN_ENABLED=true
@@ -309,6 +331,10 @@ for the ML deps (scikit-learn, spacy, Pillow, etc.).
   `make refresh-corpus`, never hand-edit. SME owns content review.
 - `corpus/check_to_section.yaml` — product knowledge owned by the SME.
   Code changes are fine; *citation list* changes need SME sign-off.
+- `corpus/suggestion_catalog.yaml` — suggestion-ID taxonomy + reason
+  codes; SME-owned content review (same class as check_to_section.yaml).
+  Code may regenerate/extend it via PRs, but changes to the ID list or
+  reason-code list need SME sign-off.
 - `corpus/cfr_45_46/_meta.yaml` — corpus pin date. Updated by
   `scripts/refresh_corpus.py` only.
 - `corpus/document_requirements.yaml` — SME-owned matrix of which
