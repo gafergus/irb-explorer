@@ -4,6 +4,221 @@
  */
 
 export interface paths {
+    "/api/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Me
+         * @description Identify the caller. Used by the frontend on app load to decide
+         *     whether to render the login flow or the workspace.
+         */
+        get: operations["me_api_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Auth Settings */
+        get: operations["get_auth_settings_api_admin_settings_auth_get"];
+        /** Put Auth Settings */
+        put: operations["put_auth_settings_api_admin_settings_auth_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Storage Settings */
+        get: operations["get_storage_settings_api_admin_settings_storage_get"];
+        /** Put Storage Settings */
+        put: operations["put_storage_settings_api_admin_settings_storage_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/llm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Llm Settings */
+        get: operations["get_llm_settings_api_admin_settings_llm_get"];
+        /** Put Llm Settings */
+        put: operations["put_llm_settings_api_admin_settings_llm_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Retention Settings */
+        get: operations["get_retention_settings_api_admin_settings_retention_get"];
+        /** Put Retention Settings */
+        put: operations["put_retention_settings_api_admin_settings_retention_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Telemetry Settings */
+        get: operations["get_telemetry_settings_api_admin_settings_telemetry_get"];
+        /**
+         * Put Telemetry Settings
+         * @description Toggle ``export_enabled`` only.
+         *
+         *     Consent fields are set exclusively via POST /api/admin/signal/consent.
+         *     ``instance_id`` is written only by ``telemetry.instance.get_instance_id``.
+         */
+        put: operations["put_telemetry_settings_api_admin_settings_telemetry_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Users */
+        get: operations["list_users_api_admin_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Role */
+        patch: operations["patch_role_api_admin_users__user_id__role_patch"];
+        trace?: never;
+    };
+    "/api/admin/retention/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sweep */
+        post: operations["sweep_api_admin_retention_sweep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/signal/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Consent
+         * @description Record data-rights consent.
+         *
+         *     Sets ``data_rights_consent=True`` and captures who recorded it, when,
+         *     and which clause version was accepted. Writes one ``signal.consent_recorded``
+         *     audit event (the local audit record — identifying info is intentional here).
+         */
+        post: operations["post_consent_api_admin_signal_consent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/signal/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Export
+         * @description Return the content-free telemetry export bundle.
+         *
+         *     Returns 409 unless both ``export_enabled`` AND ``data_rights_consent``
+         *     are True in the TelemetrySettings group.
+         */
+        get: operations["get_export_api_admin_signal_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/submissions/{submission_id}": {
         parameters: {
             query?: never;
@@ -91,16 +306,211 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/brand/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Extract */
+        post: operations["post_extract_api_admin_brand_extract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/extract/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Extract Status */
+        get: operations["get_extract_status_api_admin_brand_extract__version_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/version/{version_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Confirm */
+        post: operations["post_confirm_api_admin_brand_version__version_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brand/assets/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Asset */
+        get: operations["get_asset_api_brand_assets__sha256__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Versions */
+        get: operations["list_versions_api_admin_brand_versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/rollback/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Rollback */
+        post: operations["post_rollback_api_admin_brand_rollback__version_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brand/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Active Brand */
+        get: operations["get_active_brand_api_brand_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AuthSettings
+         * @description OIDC config. `authentik_bundled` uses the in-stack Authentik service
+         *     as broker; `direct_oidc` points the app at the partner IdP directly.
+         */
+        AuthSettings: {
+            /**
+             * Mode
+             * @default authentik_bundled
+             * @enum {string}
+             */
+            mode: "authentik_bundled" | "direct_oidc";
+            /** Oidc Issuer */
+            oidc_issuer?: string | null;
+            /** Oidc Client Id */
+            oidc_client_id?: string | null;
+            /** Oidc Client Secret */
+            oidc_client_secret?: string | null;
+            /** Allowed Email Pattern */
+            allowed_email_pattern?: string | null;
+            /** Admin Emails */
+            admin_emails?: string[];
+        };
+        /**
+         * AuthUser
+         * @description Request-scoped, route-handler-visible user. Decoupled from the
+         *     SQLAlchemy model so handlers don't accidentally hold the session.
+         */
+        AuthUser: {
+            /** Id */
+            id: string;
+            /** Subject Id */
+            subject_id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name?: string | null;
+            /** Institution */
+            institution?: string | null;
+            role: components["schemas"]["UserRole"];
+        };
         /** Body_attach_document_to_study_api_studies__study_id__documents_post */
         Body_attach_document_to_study_api_studies__study_id__documents_post: {
             /** File */
             file: string;
             /** Kind */
             kind: string;
+        };
+        /** ConfirmRequest */
+        ConfirmRequest: {
+            /** Applied Kit */
+            applied_kit: {
+                [key: string]: unknown;
+            };
+            /**
+             * Per Token Decisions
+             * @default []
+             */
+            per_token_decisions: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** ConsentRequest */
+        ConsentRequest: {
+            /** Consented By */
+            consented_by: string;
+            /** Clause Version */
+            clause_version: string;
+        };
+        /**
+         * ConsentState
+         * @description Returned by POST /consent — the updated consent state, no secrets.
+         */
+        ConsentState: {
+            /** Data Rights Consent */
+            data_rights_consent: boolean;
+            /** Consent Recorded By */
+            consent_recorded_by: string | null;
+            /** Consent Recorded At */
+            consent_recorded_at: string | null;
+            /** Consent Clause Version */
+            consent_clause_version: string | null;
         };
         /** DocumentOut */
         DocumentOut: {
@@ -128,10 +538,96 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * ExportBundle
+         * @description Content-free telemetry export bundle.
+         *
+         *     Contains ONLY aggregate counts and opaque identifiers — no submission_id,
+         *     user_id, llm_call_id, free text, or fine-grained timestamps.
+         */
+        ExportBundle: {
+            /** Instance Id */
+            instance_id: string;
+            /** Corpus Version */
+            corpus_version: string;
+            /** Catalog Version */
+            catalog_version: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /** Suggestions */
+            suggestions: components["schemas"]["SuggestionAggregate"][];
+        };
+        /** ExtractRequest */
+        ExtractRequest: {
+            /**
+             * Url
+             * Format: uri
+             */
+            url: string;
+            /** Guidelines Url */
+            guidelines_url?: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * LLMSettings
+         * @description Default LLM provider + model used by the gateway.
+         *
+         *     Per-call overrides remain possible — this group just sets the default.
+         *     Provider-specific credentials live on src/config.py (process env) for now;
+         *     they will move into this model when the admin panel ships credential
+         *     editing UI.
+         */
+        LLMSettings: {
+            /**
+             * Provider
+             * @default anthropic_direct
+             * @enum {string}
+             */
+            provider: "anthropic_direct" | "anthropic_bedrock" | "anthropic_vertex" | "openai_direct" | "azure_openai";
+            /**
+             * Model
+             * @default claude-opus-4-6
+             */
+            model: string;
+        };
+        /**
+         * RetentionSettings
+         * @description Blob purge windows in days. Defaults to the 3-year regulatory floor
+         *     agreed with the SME (2026-05-24). Operators can extend but not shorten
+         *     below 1095 without an explicit confirmation in the UI.
+         */
+        RetentionSettings: {
+            /**
+             * Originals Days
+             * @default 1095
+             */
+            originals_days: number;
+            /**
+             * Llm Blobs Days
+             * @default 1095
+             */
+            llm_blobs_days: number;
+            /**
+             * Sweep Cron
+             * @default 0 3 * * *
+             */
+            sweep_cron: string;
+        };
+        /** RolePatch */
+        RolePatch: {
+            role: components["schemas"]["UserRole"];
         };
         /** StageOut */
         StageOut: {
@@ -145,6 +641,30 @@ export interface components {
             entered_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+        };
+        /**
+         * StorageSettings
+         * @description Blob storage backend selection. S3 covers DigitalOcean Spaces,
+         *     Cloudflare R2, MinIO, NetApp StorageGRID, Ceph — anything with an
+         *     S3-compatible API.
+         */
+        StorageSettings: {
+            /**
+             * Backend
+             * @default local
+             * @enum {string}
+             */
+            backend: "local" | "s3";
+            /** S3 Endpoint Url */
+            s3_endpoint_url?: string | null;
+            /** S3 Bucket */
+            s3_bucket?: string | null;
+            /** S3 Region */
+            s3_region?: string | null;
+            /** S3 Access Key Id */
+            s3_access_key_id?: string | null;
+            /** S3 Secret Access Key */
+            s3_secret_access_key?: string | null;
         };
         /** StudyCreate */
         StudyCreate: {
@@ -292,6 +812,112 @@ export interface components {
             /** Stages */
             stages: components["schemas"]["StageOut"][];
         };
+        /**
+         * SuggestionAggregate
+         * @description Content-free aggregate counts for one suggestion ID across the period.
+         */
+        SuggestionAggregate: {
+            /** Suggestion Id */
+            suggestion_id: string;
+            /** Surfaced Count */
+            surfaced_count: number;
+            /** Outcome Counts */
+            outcome_counts: {
+                [key: string]: number;
+            };
+            /** Action Counts */
+            action_counts: {
+                [key: string]: number;
+            };
+            /** Reason Code Counts */
+            reason_code_counts: {
+                [key: string]: number;
+            };
+        };
+        /** SweepResult */
+        SweepResult: {
+            /** Documents Purged */
+            documents_purged: number;
+            /** Llm Calls Purged */
+            llm_calls_purged: number;
+            /** Blob Delete Failures */
+            blob_delete_failures: number;
+            /**
+             * Ran At
+             * Format: date-time
+             */
+            ran_at: string;
+        };
+        /**
+         * TelemetryExportToggle
+         * @description Narrow write model for PUT /settings/telemetry.
+         *
+         *     Only ``export_enabled`` may be set here.  Consent fields and
+         *     ``instance_id`` are governed by their own dedicated endpoints and are
+         *     explicitly excluded; any request body that includes them is rejected with
+         *     422 by Pydantic's ``extra="forbid"`` policy.
+         */
+        TelemetryExportToggle: {
+            /** Export Enabled */
+            export_enabled: boolean;
+        };
+        /**
+         * TelemetrySettings
+         * @description Controls for the telemetry (signal) subsystem.
+         *
+         *     ``export_enabled`` + ``data_rights_consent`` must both be True before the
+         *     export endpoint returns data. Consent fields are set by the consent POST
+         *     endpoint and are read-only from the admin UI perspective. ``instance_id``
+         *     is an opaque UUID4 generated once and persisted here by
+         *     ``telemetry.instance.get_instance_id``; it carries no identifying
+         *     information.
+         */
+        TelemetrySettings: {
+            /**
+             * Export Enabled
+             * @default false
+             */
+            export_enabled: boolean;
+            /**
+             * Data Rights Consent
+             * @default false
+             */
+            data_rights_consent: boolean;
+            /** Consent Recorded By */
+            consent_recorded_by?: string | null;
+            /** Consent Recorded At */
+            consent_recorded_at?: string | null;
+            /** Consent Clause Version */
+            consent_clause_version?: string | null;
+            /** Instance Id */
+            instance_id?: string | null;
+        };
+        /** UserOut */
+        UserOut: {
+            /** Id */
+            id: string;
+            /** Subject Id */
+            subject_id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string | null;
+            /** Institution */
+            institution: string | null;
+            role: components["schemas"]["UserRole"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Login At */
+            last_login_at: string | null;
+        };
+        /**
+         * UserRole
+         * @enum {string}
+         */
+        UserRole: "user" | "admin";
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -314,10 +940,546 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    me_api_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthUser"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_auth_settings_api_admin_settings_auth_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_auth_settings_api_admin_settings_auth_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_storage_settings_api_admin_settings_storage_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_storage_settings_api_admin_settings_storage_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_llm_settings_api_admin_settings_llm_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_llm_settings_api_admin_settings_llm_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LLMSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_retention_settings_api_admin_settings_retention_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_retention_settings_api_admin_settings_retention_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_telemetry_settings_api_admin_settings_telemetry_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetrySettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_telemetry_settings_api_admin_settings_telemetry_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelemetryExportToggle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetrySettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_users_api_admin_users_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_role_api_admin_users__user_id__role_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RolePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sweep_api_admin_retention_sweep_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SweepResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_consent_api_admin_signal_consent_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_export_api_admin_signal_export_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportBundle"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_submission_api_submissions__submission_id__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 submission_id: string;
             };
@@ -348,7 +1510,9 @@ export interface operations {
     list_studies_api_studies_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -363,12 +1527,23 @@ export interface operations {
                     "application/json": components["schemas"]["StudySummary"][];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     create_study_api_studies_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -401,7 +1576,9 @@ export interface operations {
     get_study_api_studies__study_id__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 study_id: string;
             };
@@ -432,7 +1609,9 @@ export interface operations {
     patch_study_api_studies__study_id__patch: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 study_id: string;
             };
@@ -467,7 +1646,9 @@ export interface operations {
     attach_document_to_study_api_studies__study_id__documents_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 study_id: string;
             };
@@ -502,7 +1683,9 @@ export interface operations {
     submit_for_review_api_studies__study_id__submit_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 study_id: string;
             };
@@ -526,6 +1709,219 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_extract_api_admin_brand_extract_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_extract_status_api_admin_brand_extract__version_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_confirm_api_admin_brand_version__version_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_asset_api_brand_assets__sha256__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_api_admin_brand_versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
+    post_rollback_api_admin_brand_rollback__version_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_active_brand_api_brand_active_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
