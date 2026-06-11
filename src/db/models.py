@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -118,6 +118,7 @@ class Study(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     submissions: Mapped[list["Submission"]] = relationship(
         back_populates="study", cascade="all, delete-orphan"
@@ -320,6 +321,72 @@ class JurisdictionalCheck(Base):
     analyst_action: Mapped[str | None] = mapped_column(
         String(24), nullable=True
     )  # accept | override | needs_clarification
+    analyst_reason_code: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    analyst_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    analyst_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+
+
+class TriageAction(StrEnum):
+    """Purposeful subset of the catalog's ``disposition_actions``.
+
+    ``override`` and ``needs_clarification`` are gate-decision semantics that
+    belong to Stage 2 jurisdictional checks, not to a mandatory triage
+    classification. ``reject`` does not apply because every submission must
+    receive *some* classification. Only ``accept`` and ``modify`` are
+    meaningful analyst actions on a proposed triage outcome.
+    """
+
+    ACCEPT = "accept"
+    MODIFY = "modify"
+
+
+class TriageClassification(Base):
+    """LLM-proposed review-type classification + analyst HITL decision for Stage 3.
+
+    Exactly one row per submission (enforced by unique constraint). The LLM
+    populates ``proposed_review_type``, ``subpart_b/c/d``, ``evidence_excerpt``,
+    ``reasoning``, ``confidence``, ``llm_call_id``, and ``prompt_version``;
+    the analyst's HITL decision lands in the ``analyst_*`` fields. Until an
+    analyst acts, all analyst fields are null — see design.md §3.3 constraint 3.
+    """
+
+    __tablename__ = "triage_classifications"
+    __table_args__ = (
+        UniqueConstraint(
+            "submission_id",
+            name="uq_triage_classifications_submission",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), index=True, nullable=False
+    )
+    proposed_review_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    subpart_b: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    subpart_c: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    subpart_d: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confidence: Mapped[str | None] = mapped_column(
+        String(8), nullable=True
+    )  # low | medium | high
+    llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # Analyst HITL decision — null until analyst acts
+    analyst_review_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    analyst_action: Mapped[str | None] = mapped_column(
+        String(24), nullable=True
+    )  # accept | modify
     analyst_reason_code: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
