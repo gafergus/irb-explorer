@@ -5,6 +5,28 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.5.1 — Stage 2 jurisdictional gates built (2026-06-11).** Phase R3
+implemented: Alembic 0012 adds `jurisdictional_checks` (one row per
+submission × gate, unique-constrained; LLM result fields + analyst
+decision fields), `src/jurisdictional/` runner + decisions, the
+run / state / decision API under
+`/api/submissions/{id}/jurisdictional`, and the JurisdictionalPanel
+frontend. §5.13 and §5.14 corrected where the spec predated the
+implementation: Stage 2 is a single `submission_stages` row (no
+2A/2B/2C sub-stage rows); all three gates always run — an LLM "no" is
+not a decision, the analyst short-circuits; `needs_review` is
+non-terminal and re-decidable; terminal yes/no decisions are immutable
+(409 at the API once decided); `juris.gate_failed` records a per-gate
+failure while the run continues; jurisdictional letters are deferred
+to R6. Corpus: `corpus/ohrp_guidance/` populated with the three
+A2-approved guidance documents; gate keys added to
+`check_to_section.yaml` (16 checks); corpus VERSION 0.5.0. Prompts:
+gates A/B at v1 (B1-approved), gate C at v2 (corpus-injection fix).
+New audit events: `juris.gate_ran`, `juris.gate_failed`,
+`juris.gate_decided`, `stage.applicability_activated`; the §21.9
+signal emitters are wired (surfaced on each gate run, dispositioned on
+each analyst decision).
+
 **v0.5 — Cross-institutional signal substrate (2026-06-10).** New
 cross-cutting §21: content-free signal subsystem — the SME-owned
 suggestion catalog (`corpus/suggestion_catalog.yaml`), `signal.*`
@@ -376,14 +398,24 @@ in `submission_stages` with one of four applicability states:
 - `skipped` — analyst explicitly opted out (PI withdrew, study closed,
   etc.).
 
-**Short-circuit rules** (deterministic, encoded in `src/pipeline.py`):
+**Short-circuit rules** (deterministic; the Stage 2 rules are encoded
+in `src/jurisdictional/decisions.py` (v0.5.1), the rest in
+`src/pipeline.py`):
 
-- Stage 2 Gate A "No" → Stages 2B, 2C, 3, 4, 6 → `not_applicable`; Stage 5
-  outcome `not_research`.
-- Stage 2 Gate B "No" → Stages 2C, 3, 4, 6 → `not_applicable`; Stage 5
-  outcome `nhsr`.
-- Stage 2 Gate C "No" → Stages 3, 4, 6 → `not_applicable`; Stage 5 outcome
-  `not_engaged`.
+- Stage 2 is a **single** `submission_stages` row (v0.5.1) — Gates
+  A/B/C are rows in `jurisdictional_checks`, not 2A/2B/2C sub-stage
+  rows. The short circuit fires on the *analyst's* confirmed "no"
+  (`juris.gate_decided`), never on a raw LLM result, and each
+  short-circuited stage row records `short_circuit_source_event_id`
+  pointing at the triggering audit event.
+- Stage 2 Gate A decided "No" → Stages 3, 4, 6 → `not_applicable`;
+  Stage 5 outcome `not_research`.
+- Stage 2 Gate B decided "No" → Stages 3, 4, 6 → `not_applicable`;
+  Stage 5 outcome `nhsr`.
+- Stage 2 Gate C decided "No" → Stages 3, 4, 6 → `not_applicable`;
+  Stage 5 outcome `not_engaged`.
+- All three gates decided "Yes" → Stage 2 complete; Stage 3 →
+  `applicable` (`stage.applicability_activated`) (v0.5.1).
 - Stage 3 → Exempt → Stage 4 routes to `exempt.py` only; expedited /
   full-board variants `not_applicable`.
 - Stage 3 → Expedited → Stage 4 routes to `expedited.py`; full-board
@@ -398,17 +430,43 @@ prior + new state in the payload.
 
 ### 5.14 Jurisdictional Gate Runner (Stage 2)
 
-Three LLM-backed checks chained sequentially. Each gate has a versioned
-prompt under `src/llm/prompts/jurisdictional_*.py` and produces a finding
-with paired evidence + citation. Gates that return "No" trigger drafting
-of a determination letter from `src/letters/templates/`:
+Three LLM-backed checks. Each gate has a versioned prompt under
+`src/llm/prompts/jurisdictional_*.py`, receives the pinned regulation
+text injected via `corpus.loader` (Gate C additionally gets
+`OHRP_GUIDANCE_engagement`), and produces a result with paired
+evidence + citation. **All three gates always run** (v0.5.1) — the
+runner does not chain conditionally, because an LLM "no" is not a
+decision; only the analyst short-circuits (§5.13):
 
-| Gate | Citation anchor | Letter drafted on "No" |
-|------|-----------------|------------------------|
-| A: Is it research? | 45 CFR 46.102(l) | `not_research.md` |
-| B: Human subjects? | 45 CFR 46.102(e) | `nhsr.md` |
-| C: Institution engaged? | OHRP "Engagement of Institutions" guidance | `not_engaged.md` |
+| Gate | Citation anchor | Stage 5 outcome on confirmed "No" |
+|------|-----------------|-----------------------------------|
+| A: Is it research? | 45 CFR 46.102(l) | `not_research` |
+| B: Human subjects? | 45 CFR 46.102(e) | `nhsr` |
+| C: Institution engaged? | OHRP "Engagement of Institutions" guidance | `not_engaged` |
 
+Runner semantics (v0.5.1, `src/jurisdictional/runner.py`): assembled
+submission text is budgeted at 400k chars with an explicit truncation
+marker; malformed LLM output gets one strict retry, then the gate
+records `needs_review`; a per-gate failure records a
+`juris.gate_failed` audit event and the run **continues** through the
+remaining gates, raising at the end. Re-runs replace undecided or
+`needs_review` checks (resetting analyst fields on `needs_review`);
+gates carrying a terminal analyst decision are immutable and refuse a
+re-run.
+
+Decision semantics (v0.5.1, `src/jurisdictional/decisions.py`): the
+analyst accepts, overrides, or defers (`needs_clarification`) each
+gate. Terminal decisions (yes/no) are immutable — a re-decision (or a
+re-run of a decided gate) is refused with **409** at the API.
+`needs_review` is explicitly non-terminal: re-decidable after a
+clarification + re-run cycle. Overrides require a reason code from the
+SME-owned catalog; free-text reasons are deliberately not accepted
+(OPEN: SME asks B3).
+
+Jurisdictional determination letters are **deferred to R6** (v0.5.1)
+alongside the rest of letter drafting — Stage 5 stays applicable after
+a short circuit so the outcome letter (`not_research.md`, `nhsr.md`,
+`not_engaged.md` from `src/letters/templates/`) is drafted there.
 Letters are drafts only. The analyst confirms before any letter is
 exported or sent.
 

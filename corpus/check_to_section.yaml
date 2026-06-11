@@ -3,6 +3,30 @@
 # src/corpus/loader.py. The mapping validator (src/corpus/check_mapping.py)
 # enforces this at test time.
 
+# Stage 2 — Jurisdictional gates. Citation list signed off in SME answer
+# packet A1; OHRP guidance ingestion approved in A2 (2026-06-10).
+is_research:
+  citations:
+    - 45_CFR_46.102(l)
+  description: |
+    Whether the activity meets the regulatory definition of research under
+    45 CFR 46.102(l).
+
+human_subjects:
+  citations:
+    - 45_CFR_46.102(e)
+  description: |
+    Whether the research involves human subjects as defined in 45 CFR
+    46.102(e).
+
+institution_engaged:
+  citations:
+    - OHRP_GUIDANCE_engagement
+  description: |
+    Whether the institution is engaged in the research within the meaning of
+    OHRP's Guidance on Engagement of Institutions in Human Subjects Research
+    (2008).
+
 risks_minimized:
   citations:
     - 45_CFR_46.111(a)(1)

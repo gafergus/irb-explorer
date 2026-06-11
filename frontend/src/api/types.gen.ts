@@ -236,6 +236,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions/{submission_id}/jurisdictional/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Jurisdictional Gates
+         * @description Queue the Stage 2 gate runner for this submission.
+         *
+         *     Synchronous refusals (409) — see module docstring: intake must be
+         *     complete, and no gate may carry a terminal analyst decision.
+         */
+        post: operations["run_jurisdictional_gates_api_submissions__submission_id__jurisdictional_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/jurisdictional": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Jurisdictional State
+         * @description Current Stage 2 state — 200 with empty checks when not yet run.
+         */
+        get: operations["get_jurisdictional_state_api_submissions__submission_id__jurisdictional_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/jurisdictional/{gate}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Jurisdictional Gate
+         * @description Record the analyst's HITL decision on one gate.
+         *
+         *     `user_id` on the audit events is the analyst's email (human-readable
+         *     actor string); `user_id_fk` is the `users.id` FK stored on the check
+         *     row. The decisions module only flushes — this endpoint commits.
+         */
+        post: operations["decide_jurisdictional_gate_api_submissions__submission_id__jurisdictional__gate__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/studies": {
         parameters: {
             query?: never;
@@ -575,10 +642,89 @@ export interface components {
             /** Guidelines Url */
             guidelines_url?: string | null;
         };
+        /** GateDecisionIn */
+        GateDecisionIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accept" | "override" | "needs_clarification";
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "yes" | "no" | "needs_review";
+            /** Reason Code */
+            reason_code?: string | null;
+        };
+        /**
+         * GateName
+         * @enum {string}
+         */
+        GateName: "is_research" | "human_subjects" | "institution_engaged";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * JurisdictionalCheckOut
+         * @description Wire shape of one gate's LLM result + analyst decision.
+         */
+        JurisdictionalCheckOut: {
+            /**
+             * Gate
+             * @enum {string}
+             */
+            gate: "is_research" | "human_subjects" | "institution_engaged";
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "yes" | "no" | "needs_review";
+            /** Evidence Excerpt */
+            evidence_excerpt: string | null;
+            /** Reasoning */
+            reasoning: string | null;
+            /** Confidence */
+            confidence: ("low" | "medium" | "high") | null;
+            /** Citation Section Id */
+            citation_section_id: string | null;
+            /** Prompt Version */
+            prompt_version: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Analyst Decision */
+            analyst_decision: ("yes" | "no" | "needs_review") | null;
+            /** Analyst Action */
+            analyst_action: ("accept" | "override" | "needs_clarification") | null;
+            /** Analyst Reason Code */
+            analyst_reason_code: string | null;
+            /** Analyst Decided At */
+            analyst_decided_at: string | null;
+        };
+        /**
+         * JurisdictionalState
+         * @description Stage 2 view-model: checks in GATE_ORDER + stage/short-circuit state.
+         */
+        JurisdictionalState: {
+            /** Submission Id */
+            submission_id: string;
+            /** Checks */
+            checks: components["schemas"]["JurisdictionalCheckOut"][];
+            /** Stage Applicability */
+            stage_applicability: string;
+            /** Stage Entered At */
+            stage_entered_at: string | null;
+            /** Stage Completed At */
+            stage_completed_at: string | null;
+            /** Short Circuited */
+            short_circuited: boolean;
+            /** Outcome Preview */
+            outcome_preview: string | null;
         };
         /**
          * LLMSettings
@@ -588,6 +734,9 @@ export interface components {
          *     Provider-specific credentials live on src/config.py (process env) for now;
          *     they will move into this model when the admin panel ships credential
          *     editing UI.
+         *
+         *     Per-call-type entries (``jurisdictional_*``) let operators route a
+         *     specific call type to a different provider/model than the default.
          */
         LLMSettings: {
             /**
@@ -601,6 +750,17 @@ export interface components {
              * @default claude-opus-4-6
              */
             model: string;
+            /**
+             * Jurisdictional Provider
+             * @default anthropic_direct
+             * @enum {string}
+             */
+            jurisdictional_provider: "anthropic_direct" | "anthropic_bedrock" | "anthropic_vertex" | "openai_direct" | "azure_openai";
+            /**
+             * Jurisdictional Model
+             * @default claude-sonnet-4-6
+             */
+            jurisdictional_model: string;
         };
         /**
          * RetentionSettings
@@ -787,6 +947,7 @@ export interface components {
             stages: components["schemas"]["StageOut"][];
             /** Corpus Version */
             corpus_version?: string | null;
+            jurisdictional?: components["schemas"]["JurisdictionalState"] | null;
         };
         /** SubmissionOut */
         SubmissionOut: {
@@ -1494,6 +1655,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubmissionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_jurisdictional_gates_api_submissions__submission_id__jurisdictional_run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_jurisdictional_state_api_submissions__submission_id__jurisdictional_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JurisdictionalState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_jurisdictional_gate_api_submissions__submission_id__jurisdictional__gate__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                gate: components["schemas"]["GateName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GateDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JurisdictionalCheckOut"];
                 };
             };
             /** @description Validation Error */

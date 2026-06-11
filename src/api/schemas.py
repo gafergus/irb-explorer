@@ -8,8 +8,40 @@ API boundary.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class JurisdictionalCheckOut(BaseModel):
+    """Wire shape of one gate's LLM result + analyst decision."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    gate: Literal["is_research", "human_subjects", "institution_engaged"]
+    result: Literal["yes", "no", "needs_review"]
+    evidence_excerpt: str | None
+    reasoning: str | None
+    confidence: Literal["low", "medium", "high"] | None
+    citation_section_id: str | None
+    prompt_version: str | None
+    created_at: datetime
+    analyst_decision: Literal["yes", "no", "needs_review"] | None
+    analyst_action: Literal["accept", "override", "needs_clarification"] | None
+    analyst_reason_code: str | None
+    analyst_decided_at: datetime | None
+
+
+class JurisdictionalState(BaseModel):
+    """Stage 2 view-model: checks in GATE_ORDER + stage/short-circuit state."""
+
+    submission_id: str
+    checks: list[JurisdictionalCheckOut]
+    stage_applicability: str
+    stage_entered_at: datetime | None
+    stage_completed_at: datetime | None
+    short_circuited: bool
+    outcome_preview: str | None
 
 
 class StageOut(BaseModel):
@@ -49,6 +81,9 @@ class SubmissionDetail(BaseModel):
     documents: list[DocumentOut] = []
     stages: list[StageOut] = []
     corpus_version: str | None = None
+    # Always populated by the endpoint (empty checks pre-run); optional so
+    # the model stays constructible from bare attributes elsewhere.
+    jurisdictional: JurisdictionalState | None = None
 
 
 class StudyCreate(BaseModel):

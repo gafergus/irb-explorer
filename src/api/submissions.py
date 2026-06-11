@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from api.jurisdictional import build_jurisdictional_state
 from api.schemas import DocumentOut, StageOut, SubmissionDetail
 from api.stages import derive_current_stage, get_stages
 from auth.dependency import get_current_user
@@ -35,4 +36,5 @@ def get_submission(
         documents=[DocumentOut.model_validate(d) for d in submission.documents],
         stages=[StageOut.model_validate(s) for s in stages],
         corpus_version=submission.corpus_version,
+        jurisdictional=build_jurisdictional_state(session, submission.id),
     )
