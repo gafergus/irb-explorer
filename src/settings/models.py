@@ -65,9 +65,18 @@ class LLMSettings(BaseModel):
 
 
 class RetentionSettings(BaseModel):
-    """Blob purge windows in days. Defaults to the 3-year regulatory floor
-    agreed with the SME (2026-05-24). Operators can extend but not shorten
-    below 1095 without an explicit confirmation in the UI."""
+    """Blob purge windows in days, measured **post-closure** — i.e. from
+    `Study.closed_at`, not from row age (SME answer G4, 2026-06-08:
+    retention for 3 years after the study closes, per OHRP / 45 CFR
+    46.115(b)). Defaults to the 3-year regulatory floor (1095 days);
+    operators can extend but not shorten below 1095 without an explicit
+    confirmation in the UI.
+
+    `llm_blobs_days` governs both closure-anchored LLM blobs (calls with
+    a `submission_id`, anchored on the study's `closed_at`) and
+    age-anchored orphan LLM blobs (calls with no submission — branding
+    extraction etc. — anchored on the call's own timestamp because there
+    is no study to anchor to)."""
 
     originals_days: int = Field(default=1095, ge=1095)
     llm_blobs_days: int = Field(default=1095, ge=1095)

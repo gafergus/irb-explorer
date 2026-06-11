@@ -75,9 +75,18 @@ def upgrade() -> None:
         ["submission_id"],
     )
     op.add_column("studies", sa.Column("closed_at", sa.DateTime(), nullable=True))
+    # Composite index for the retention sweeper: filters on (status, closed_at)
+    # to find studies that are closed AND whose closure timestamp precedes the
+    # purge window cutoff without a full table scan.
+    op.create_index(
+        "ix_studies_status_closed_at",
+        "studies",
+        ["status", "closed_at"],
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_studies_status_closed_at", table_name="studies")
     op.drop_column("studies", "closed_at")
     op.drop_index(
         "ix_triage_classifications_submission_id",

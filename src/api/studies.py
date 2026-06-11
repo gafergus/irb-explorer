@@ -5,7 +5,8 @@ continuing_review / rni). Each Submission owns one or more Documents.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from api.schemas import (
     DocumentOut,
     StageOut,
+    StudyClosed,
     StudyCreate,
     StudyCreated,
     StudyDetail,
@@ -21,7 +23,8 @@ from api.schemas import (
     SubmissionOut,
 )
 from api.stages import derive_current_stage, get_stages, initialize_stages
-from auth.dependency import get_current_user
+from audit.log import record_event
+from auth.dependency import AuthUser, get_current_user
 from db.models import (
     AuditEvent,
     DocumentKind,
@@ -246,6 +249,48 @@ async def attach_document_to_study(
 
     background.add_task(parse_and_deidentify, document.id)
     return DocumentOut.model_validate(document)
+
+
+@router.post("/{study_id}/close", response_model=StudyClosed)
+def close_study(
+    study_id: str,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    session: Session = Depends(get_session),
+) -> StudyClosed:
+    """Close a study — this starts the OHRP retention clock.
+
+    Per SME answer G4 (2026-06-08), IRB records are retained for 3 years
+    after the study closes (45 CFR 46.115(b)); `closed_at` is the anchor
+    the retention sweeper measures its post-closure windows from.
+
+    DRAFT studies are closable by design — a study may be abandoned before
+    any submission; closure starts its retention clock.  Only CLOSED is
+    rejected (409); DRAFT and ACTIVE both transition to CLOSED.
+
+    Reopening a closed study is deliberately out of scope: closure starts
+    the retention clock, and reopening would need policy decisions about
+    whether the clock restarts, pauses, or voids.
+    """
+    # OPEN: study reopen semantics
+    study = session.get(Study, study_id)
+    if study is None:
+        raise HTTPException(status_code=404, detail="study not found")
+    if study.status == StudyStatus.CLOSED:
+        raise HTTPException(status_code=409, detail="study is already closed")
+
+    now = datetime.now(UTC)
+    study.status = StudyStatus.CLOSED
+    study.closed_at = now
+    record_event(
+        event_type="study.closed",
+        submission_id=None,
+        user_id=user.email,
+        payload={"study_id": study.id, "closed_at": now.isoformat()},
+        session=session,
+    )
+    session.commit()
+    session.refresh(study)
+    return StudyClosed(id=study.id, status=study.status, closed_at=study.closed_at)
 
 
 @router.post("/{study_id}/submit", response_model=StudyDetail)
