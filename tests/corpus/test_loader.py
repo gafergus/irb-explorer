@@ -115,7 +115,7 @@ def test_ohrp_index_raises_on_duplicate_section_id(
 ) -> None:
     """_ohrp_index must raise ValueError naming both files when two .md files
     in the OHRP guidance directory declare the same section_id."""
-    _FRONTMATTER = (
+    frontmatter = (
         '---\n'
         'section_id: "OHRP_GUIDANCE_duplicate"\n'
         'citation: "Test duplicate citation"\n'
@@ -125,8 +125,8 @@ def test_ohrp_index_raises_on_duplicate_section_id(
         '---\n'
         '# Test\n\nBody text.\n'
     )
-    (tmp_path / "alpha.md").write_text(_FRONTMATTER)
-    (tmp_path / "beta.md").write_text(_FRONTMATTER)
+    (tmp_path / "alpha.md").write_text(frontmatter)
+    (tmp_path / "beta.md").write_text(frontmatter)
 
     monkeypatch.setattr(_loader_mod, "OHRP_DIR", tmp_path)
     clear_cache()

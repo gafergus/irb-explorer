@@ -1,12 +1,12 @@
 """Schema + model tests for JurisdictionalCheck (R3 Task 1)."""
 from __future__ import annotations
 
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Generator
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,6 @@ from db.models import (
     Study,
     Submission,
 )
-
 
 # ---------------------------------------------------------------------------
 # Enum constant tests
@@ -183,7 +182,7 @@ def test_jurisdictional_check_fk_integrity() -> None:
             result=GateResult.NO,
         )
         sess.add(check)
-        with pytest.raises(Exception):
+        with pytest.raises(IntegrityError):
             sess.commit()
 
 

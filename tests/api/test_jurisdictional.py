@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from api import jurisdictional as juris_api
 from api import studies as studies_module
-from api.schemas import JurisdictionalCheckOut, JurisdictionalState
+from api.schemas import JurisdictionalCheckOut
 from api.stages import mark_intake_complete
 from app import create_app
 from db.models import (
