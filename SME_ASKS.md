@@ -100,9 +100,13 @@ The third gate's citation lands in `corpus/ohrp_guidance/` once the SMEs choose 
 
 ---
 
-### A2. OHRP guidance scope decision 🔴
+### A2. OHRP guidance scope decision
 
-**Status:** OPEN — long-running
+**Status:** **RESOLVED 2026-06-10** — SME response: "Approve — there are
+other guidance docs that need to be considered as we go along (i.e. UP
+guidance, continuing review guidance) — but these are fine for now." The
+three candidate documents enter the pinned corpus for v0.1; additional
+guidance (UP, continuing review) lands in later cycles.
 **Blocks:** R3 Gate C specifically; R5 if any check needs OHRP-guidance citation
 **Files:** `corpus/ohrp_guidance/README.md` (currently empty)
 
@@ -210,9 +214,12 @@ Per SME Rossano (v0.2), "Expedited Review Categories" (1998 + updates) was previ
 
 ## B. R3 — Stage 2 Jurisdictional Gates (4 build-days)
 
-### B1. Gate prompt wording sign-off 🔴
+### B1. Gate prompt wording sign-off
 
-**Status:** OPEN
+**Status:** **RESOLVED 2026-06-10** — SME response (Rossano, 06.09.26 MR
+edits packet): "Approve all gates." Engineering proceeds with the v1 gate
+prompts as framed; per-prompt amendments flow through normal prompt
+versioning.
 **Blocks:** R3 ship
 **Files (will be created in R3 PR):** `src/llm/prompts/jurisdictional_a.py`, `_b.py`, `_c.py` — engineering provides v1 drafts for SMEs to amend
 
@@ -248,9 +255,11 @@ The regulation: *"A living individual about whom an investigator (whether profes
 
 ---
 
-### B2. Three jurisdictional letter templates 🔴
+### B2. Three jurisdictional letter templates
 
-**Status:** OPEN — drafts exist (committed to repo); SME has not validated them
+**Status:** **RESOLVED 2026-06-10** — SME response: "Approve all
+templates." The three committed drafts (not_research.md, nhsr.md,
+not_engaged.md) are SME-validated as v1.
 **Blocks:** R3 letter-rendering ship
 **Files:** `src/letters/templates/not_research.md`, `nhsr.md`, `not_engaged.md`
 
@@ -516,9 +525,12 @@ For each of the following, provide a real (de-identified) submission the SME wou
 
 ## D. R5 — Stage 4 Review Runner (7 build-days)
 
-### D1. Per-check prompt language sign-off 🔴
+### D1. Per-check prompt language sign-off
 
-**Status:** OPEN
+**Status:** **RESOLVED 2026-06-10** — SME response: "Agree with Melissa's
+additions." (Engineering note: Melissa's additions artifact not yet in
+hand — chase before drafting check prompts; the false-positives answers
+are expected to be part of it.)
 **Blocks:** R5 ship
 **Files (will be created in R5 PR):** `src/llm/prompts/check_*.py` — engineering provides v1 drafts
 
@@ -715,9 +727,11 @@ For each of the 7 review types × 12 document kinds = 84 cells, confirm Y/M/N. E
 
 ## E. R6 — Stage 5 Determination + Revisions (4 build-days)
 
-### E1. Three outcome letter templates 🔴
+### E1. Three outcome letter templates
 
-**Status:** OPEN — drafts exist (committed to repo); never SME-validated
+**Status:** **RESOLVED 2026-06-10** — SME response: "Approve all
+templates." The three committed drafts (approved.md, contingent.md,
+deferred_disapproved.md) are SME-validated as v1.
 **Blocks:** R6 ship
 **Files:** `src/letters/templates/approved.md`, `contingent.md`, `deferred_disapproved.md`
 

@@ -38,10 +38,14 @@ branding work and the in-flight v0.3.x work merged out of order; see
 the file's `down_revision`).
 
 The partner's IRB application form arrived 2026-05-25 (OneAegis xForm
-export, PR #9), so R3+ is no longer blocked on artifacts. R3 *ship* is
-gated on SME sign-off of the gate prompts and jurisdictional letters
-(SME asks B1/B2); R5 ship on D1/E1. Building to draft against those
-items is fine; shipping is not.
+export, PR #9), and the SMEs approved the jurisdictional gates (B1),
+all six letter templates (B2 + E1), the per-check "where to look"
+guidance (D1), and the v0.1 OHRP guidance scope (A2) on 2026-06-10 —
+**R3 and R5 are unblocked; R6 is unblocked except stipulation
+conventions (E2).** Still open: E2, B3 (override reason codes), D3
+(FDA citations in checks), G7 (signal consent clause). D1 caveat:
+Melissa's additions artifact is not yet in the repo — obtain it before
+finalizing the R5 check prompts.
 
 ## The 6-Stage Architecture
 
