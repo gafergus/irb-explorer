@@ -193,3 +193,65 @@ def test_submit_for_review_422_with_zero_documents(client: TestClient) -> None:
     sid = cr.json()["id"]
     r = client.post(f"/api/studies/{sid}/submit")
     assert r.status_code == 422
+
+
+def test_close_study_200_sets_closed_at_and_audits(client: TestClient) -> None:
+    from sqlalchemy import select
+
+    from db.models import AuditEvent, Study
+    from db.session import SessionLocal
+
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+
+    r = client.post(f"/api/studies/{sid}/close")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["id"] == sid
+    assert body["status"] == "closed"
+    assert body["closed_at"] is not None
+
+    with SessionLocal() as s:
+        study = s.get(Study, sid)
+        assert study is not None
+        assert study.status == "closed"
+        assert study.closed_at is not None
+
+        events = s.execute(
+            select(AuditEvent).where(AuditEvent.event_type == "study.closed")
+        ).scalars().all()
+    matching = [e for e in events if (e.payload or {}).get("study_id") == sid]
+    assert len(matching) == 1
+    assert matching[0].user_id  # attributed to the acting user
+    assert matching[0].payload["closed_at"]
+
+
+def test_close_study_409_when_already_closed(client: TestClient) -> None:
+    cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
+    sid = cr.json()["id"]
+
+    first = client.post(f"/api/studies/{sid}/close")
+    assert first.status_code == 200
+
+    second = client.post(f"/api/studies/{sid}/close")
+    assert second.status_code == 409
+
+
+def test_close_study_404_on_missing(client: TestClient) -> None:
+    r = client.post("/api/studies/does-not-exist/close")
+    assert r.status_code == 404
+
+
+def test_close_draft_study_200(client: TestClient) -> None:
+    """DRAFT studies are closable by design — a study may be abandoned
+    before any submission; closure starts its retention clock (see the
+    close_study docstring for the policy rationale)."""
+    cr = client.post("/api/studies", json={"title": "abandoned draft", "pi_name": "p"})
+    assert cr.status_code == 201
+    sid = cr.json()["id"]
+    # Newly created study is DRAFT — close it without ever submitting.
+    r = client.post(f"/api/studies/{sid}/close")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "closed"
+    assert body["closed_at"] is not None

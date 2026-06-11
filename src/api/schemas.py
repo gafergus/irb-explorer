@@ -105,6 +105,17 @@ class StudyCreated(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class StudyClosed(BaseModel):
+    """Response for POST /api/studies/{id}/close — closure starts the
+    OHRP retention clock (`closed_at` anchors the sweeper windows)."""
+
+    id: str
+    status: str
+    closed_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class StudyPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     pi_name: str | None = Field(default=None, min_length=1, max_length=255)

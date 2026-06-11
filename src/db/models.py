@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -106,6 +106,11 @@ STAGE_ORDER: tuple[StageName, ...] = (
 
 class Study(Base):
     __tablename__ = "studies"
+    # Composite index for the retention sweeper: (status, closed_at) avoids
+    # a full table scan when filtering closed studies past a cutoff date.
+    __table_args__ = (
+        Index("ix_studies_status_closed_at", "status", "closed_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     title: Mapped[str] = mapped_column(String(255), nullable=False)

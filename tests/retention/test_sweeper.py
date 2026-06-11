@@ -1,10 +1,17 @@
-"""Retention sweeper — past-window rows get tombstoned, blobs deleted,
-audit events emitted. Future-window rows untouched. Idempotent."""
+"""Retention sweeper tests — closure-anchored semantics (G4 / OHRP).
+
+The purge clock starts at `Study.closed_at`, not at row age. Documents and
+submission-linked LLM calls of open (or never-anchored) studies are never
+purged, regardless of how old they are. Orphan LLM calls (no submission)
+keep an age-based window. Idempotent; blobs deleted; rows tombstoned;
+audit events carry the anchor used.
+"""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 
 from db.models import (
@@ -31,10 +38,49 @@ from settings.models import RetentionSettings
 from settings.store import SettingsGroup, set_group
 
 
-def _seed_submission() -> tuple[str, str]:
+@pytest.fixture()
+def time_anchors() -> dict[str, datetime]:
+    """Return per-test datetime constants evaluated at call time.
+
+    Module-level constants are evaluated once at import time, so a long-running
+    test session can drift the "now" reference enough to matter.  Using a
+    fixture gives each test a fresh baseline anchored to its own start time.
+    """
+    now = datetime.utcnow()
+    return {
+        "OLD": now - timedelta(days=365 * 4),     # past the 3-year window
+        "ANCIENT": now - timedelta(days=365 * 10),
+        "RECENT": now - timedelta(days=30),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Module-level aliases kept for backward compatibility within this module.
+# These reference the fixture values lazily via callables rather than import-
+# time evaluation, but since pytest fixtures can't be used at module scope we
+# compute them once here as "good enough" defaults (same semantics as before —
+# the fixture is the authoritative version for new tests).
+# ---------------------------------------------------------------------------
+def _OLD() -> datetime:
+    return datetime.utcnow() - timedelta(days=365 * 4)
+
+
+def _ANCIENT() -> datetime:
+    return datetime.utcnow() - timedelta(days=365 * 10)
+
+
+def _RECENT() -> datetime:
+    return datetime.utcnow() - timedelta(days=30)
+
+
+def _seed_submission(
+    *,
+    status: StudyStatus = StudyStatus.ACTIVE,
+    closed_at: datetime | None = None,
+) -> tuple[str, str]:
     """Create a Study + Submission and return (submission_id, study_id)."""
     with SessionLocal() as s:
-        study = Study(title="t", pi_name="pi", status=StudyStatus.ACTIVE)
+        study = Study(title="t", pi_name="pi", status=status, closed_at=closed_at)
         s.add(study)
         s.flush()
         sub = Submission(
@@ -91,21 +137,34 @@ def _seed_llm_call(submission_id: str | None, timestamp: datetime) -> str:
         return row.id
 
 
-def _set_short_retention() -> None:
-    """1095 days is the floor — sweeping after creation requires we
-    pretend the row is older. The fixture backdates rows by >1095 days
-    instead of shortening the policy."""
+def _set_default_retention() -> None:
+    """1095 days is the floor — sweeping requires backdating `closed_at`
+    (or, for orphan LLM calls, the row timestamp) by >1095 days rather
+    than shortening the policy."""
     set_group(SettingsGroup.RETENTION, RetentionSettings())  # defaults
 
 
-def test_sweep_purges_past_window_documents_and_blobs():
-    _set_short_retention()
-    sub_id, _ = _seed_submission()
-    # 4 years old → past the 3-year window.
-    old = datetime.utcnow() - timedelta(days=365 * 4)
-    doc_id = _seed_document(sub_id, created_at=old)
+def _purged_events() -> list[AuditEvent]:
+    with SessionLocal() as s:
+        return list(
+            s.scalars(
+                select(AuditEvent).where(
+                    AuditEvent.event_type == "retention.purged"
+                )
+            ).all()
+        )
 
-    # Sanity: blobs exist before sweep.
+
+# ---------------------------------------------------------------------------
+# Documents: closure-anchored
+# ---------------------------------------------------------------------------
+
+
+def test_closed_study_past_window_purges_documents_and_blobs():
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
+    doc_id = _seed_document(sub_id, created_at=_RECENT())  # doc age irrelevant
+
     with SessionLocal() as s:
         doc = s.get(Document, doc_id)
         assert doc is not None
@@ -123,11 +182,10 @@ def test_sweep_purges_past_window_documents_and_blobs():
         assert doc.filename == "p.pdf"
 
 
-def test_sweep_leaves_recent_documents_alone():
-    _set_short_retention()
-    sub_id, _ = _seed_submission()
-    recent = datetime.utcnow() - timedelta(days=30)
-    doc_id = _seed_document(sub_id, created_at=recent)
+def test_closed_study_recent_closure_keeps_even_ancient_documents():
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_RECENT())
+    doc_id = _seed_document(sub_id, created_at=_ANCIENT())  # 10 years old
 
     report = run_retention_sweep()
     assert report.documents_purged == 0
@@ -138,11 +196,43 @@ def test_sweep_leaves_recent_documents_alone():
         assert doc.retention_purged_at is None
 
 
+def test_open_study_never_purges_regardless_of_document_age():
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.ACTIVE)
+    doc_id = _seed_document(sub_id, created_at=_ANCIENT())
+
+    report = run_retention_sweep()
+    assert report.documents_purged == 0
+    assert report.llm_calls_purged == 0
+
+    with SessionLocal() as s:
+        doc = s.get(Document, doc_id)
+        assert doc is not None
+        assert doc.retention_purged_at is None
+
+
+def test_closed_study_with_null_closed_at_is_not_purged():
+    """Legacy data: status flipped to closed before the closure clock
+    existed. Defensive — nothing to anchor the window to."""
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=None)
+    doc_id = _seed_document(sub_id, created_at=_ANCIENT())
+    _seed_llm_call(sub_id, timestamp=_ANCIENT())
+
+    report = run_retention_sweep()
+    assert report.documents_purged == 0
+    assert report.llm_calls_purged == 0
+
+    with SessionLocal() as s:
+        doc = s.get(Document, doc_id)
+        assert doc is not None
+        assert doc.retention_purged_at is None
+
+
 def test_sweep_is_idempotent():
-    _set_short_retention()
-    sub_id, _ = _seed_submission()
-    old = datetime.utcnow() - timedelta(days=365 * 4)
-    _seed_document(sub_id, created_at=old)
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
+    _seed_document(sub_id, created_at=_OLD())
 
     first = run_retention_sweep()
     assert first.documents_purged == 1
@@ -152,50 +242,29 @@ def test_sweep_is_idempotent():
     assert second.documents_purged == 0
 
 
-def test_sweep_emits_retention_purged_audit_event():
-    _set_short_retention()
-    sub_id, _ = _seed_submission()
-    old = datetime.utcnow() - timedelta(days=365 * 4)
-    doc_id = _seed_document(sub_id, created_at=old)
+def test_sweep_emits_audit_event_with_study_closed_at_anchor():
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
+    doc_id = _seed_document(sub_id, created_at=_OLD())
 
     run_retention_sweep(user_id="op-7")
-    with SessionLocal() as s:
-        events = s.scalars(
-            select(AuditEvent).where(AuditEvent.event_type == "retention.purged")
-        ).all()
+    events = _purged_events()
     assert len(events) == 1
     ev = events[0]
     assert ev.user_id == "op-7"
     assert ev.payload["kind"] == "document"
     assert ev.payload["document_id"] == doc_id
     assert ev.payload["blobs_deleted"] == 3
-
-
-def test_sweep_tombstones_llm_calls_without_deleting_dedup_blob():
-    _set_short_retention()
-    old = datetime.utcnow() - timedelta(days=365 * 4)
-    call_id = _seed_llm_call(submission_id=None, timestamp=old)
-
-    report = run_retention_sweep()
-    assert report.llm_calls_purged == 1
-
-    with SessionLocal() as s:
-        row = s.get(LLMCall, call_id)
-        assert row is not None
-        assert row.retention_purged_at is not None
-        # Hashes preserved — the audit log still resolves to them.
-        assert row.input_hash
-        assert row.output_hash
+    assert ev.payload["anchor"] == "study_closed_at"
 
 
 def test_sweep_handles_missing_blob_gracefully():
     """If a blob was already removed out-of-band (storage lifecycle, manual
     cleanup), the sweep must not blow up — it should still tombstone the
     row and record the failure in the report."""
-    _set_short_retention()
-    sub_id, _ = _seed_submission()
-    old = datetime.utcnow() - timedelta(days=365 * 4)
-    doc_id = _seed_document(sub_id, created_at=old)
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
+    doc_id = _seed_document(sub_id, created_at=_OLD())
 
     # Simulate out-of-band deletion: clear the locator to a path that
     # doesn't exist on disk.
@@ -210,3 +279,91 @@ def test_sweep_handles_missing_blob_gracefully():
     report = run_retention_sweep()
     assert report.documents_purged == 1
     assert report.blob_delete_failures == 0
+
+
+# ---------------------------------------------------------------------------
+# LLM calls: closure-anchored when submission-linked, age-anchored otherwise
+# ---------------------------------------------------------------------------
+
+
+def test_submission_linked_llm_call_purges_on_study_closure():
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
+    call_id = _seed_llm_call(sub_id, timestamp=_RECENT())  # call age irrelevant
+
+    # Snapshot the hashes before the sweep runs.
+    with SessionLocal() as s:
+        pre = s.get(LLMCall, call_id)
+        assert pre is not None
+        pre_input_hash = pre.input_hash
+        pre_output_hash = pre.output_hash
+    assert pre_input_hash, "test setup: input_hash must be set before sweep"
+    assert pre_output_hash, "test setup: output_hash must be set before sweep"
+
+    report = run_retention_sweep()
+    assert report.llm_calls_purged == 1
+
+    with SessionLocal() as s:
+        row = s.get(LLMCall, call_id)
+        assert row is not None
+        assert row.retention_purged_at is not None
+        # Dedup invariant: hashes MUST be unchanged after tombstoning — the
+        # audit log and any duplicate-suppression logic resolves against them.
+        assert row.input_hash == pre_input_hash
+        assert row.output_hash == pre_output_hash
+
+    events = _purged_events()
+    llm_events = [e for e in events if e.payload["kind"] == "llm_call"]
+    assert len(llm_events) == 1
+    assert llm_events[0].payload["anchor"] == "study_closed_at"
+    # The audit event payload also preserves hashes for post-purge traceability.
+    assert llm_events[0].payload["input_hash"] == pre_input_hash
+    assert llm_events[0].payload["output_hash"] == pre_output_hash
+
+
+def test_submission_linked_llm_call_of_open_study_never_purges():
+    _set_default_retention()
+    sub_id, _ = _seed_submission(status=StudyStatus.ACTIVE)
+    call_id = _seed_llm_call(sub_id, timestamp=_ANCIENT())
+
+    report = run_retention_sweep()
+    assert report.llm_calls_purged == 0
+
+    with SessionLocal() as s:
+        row = s.get(LLMCall, call_id)
+        assert row is not None
+        assert row.retention_purged_at is None
+
+
+def test_orphan_llm_call_past_window_purges_with_age_anchor():
+    """No submission → no study to anchor to (branding extraction etc.);
+    falls back to the age-based window on LLMCall.timestamp."""
+    _set_default_retention()
+    call_id = _seed_llm_call(submission_id=None, timestamp=_OLD())
+
+    report = run_retention_sweep()
+    assert report.llm_calls_purged == 1
+
+    with SessionLocal() as s:
+        row = s.get(LLMCall, call_id)
+        assert row is not None
+        assert row.retention_purged_at is not None
+
+    events = _purged_events()
+    assert len(events) == 1
+    assert events[0].payload["kind"] == "llm_call"
+    assert events[0].payload["llm_call_id"] == call_id
+    assert events[0].payload["anchor"] == "age"
+
+
+def test_recent_orphan_llm_call_is_kept():
+    _set_default_retention()
+    call_id = _seed_llm_call(submission_id=None, timestamp=_RECENT())
+
+    report = run_retention_sweep()
+    assert report.llm_calls_purged == 0
+
+    with SessionLocal() as s:
+        row = s.get(LLMCall, call_id)
+        assert row is not None
+        assert row.retention_purged_at is None
