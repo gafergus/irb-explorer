@@ -64,6 +64,11 @@ class GateDecisionError(Exception):
     """Domain error for gate decisions (missing check, incoherent input)."""
 
 
+class GateNotRunError(GateDecisionError):
+    """The gate has no check row yet — run the gates before deciding
+    (404 at the API layer)."""
+
+
 class GateAlreadyDecidedError(GateDecisionError):
     """The gate already carries an analyst decision (409 at the API layer)."""
 
@@ -139,7 +144,7 @@ def decide_gate(
         .one_or_none()
     )
     if check is None:
-        raise GateDecisionError(
+        raise GateNotRunError(
             f"gate {gate} has not been run for submission {submission_id}; "
             "run the jurisdictional gates before deciding"
         )
