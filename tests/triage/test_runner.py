@@ -9,8 +9,10 @@ from datetime import datetime
 from typing import Any, get_args
 
 import pytest
+from llm_stub import _GARBAGE, _SeqProvider, make_factory, seed_submission
 from sqlalchemy import select
 
+from corpus.check_mapping import load_check_mapping
 from db.models import (
     AuditEvent,
     DocumentKind,
@@ -21,8 +23,6 @@ from db.models import (
     TriageClassification,
 )
 from db.session import SessionLocal
-from corpus.check_mapping import load_check_mapping
-from llm_stub import _GARBAGE, _SeqProvider, make_factory, seed_submission
 from telemetry.catalog import load_catalog
 from triage.document_requirements import REVIEW_TYPES
 from triage.runner import (

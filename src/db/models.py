@@ -150,6 +150,9 @@ class Submission(Base):
         ForeignKey("users.id"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
+    # Denormalized mirror of TriageClassification.analyst_review_type;
+    # decide_triage() is the sole writer (set together with triage_confirmed_at,
+    # which is the single immutability marker for a confirmed triage).
     triage_classification: Mapped[str | None] = mapped_column(String(32), nullable=True)
     triage_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     corpus_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
