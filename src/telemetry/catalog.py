@@ -2,9 +2,9 @@
 
 Loads ``corpus/suggestion_catalog.yaml`` and provides typed, frozen access to
 every suggestion ID the system can emit plus every legal reason/disposition
-code. Validates that every ``review.check.*`` ID resolves to a real key in
-``corpus/check_to_section.yaml`` and that every entry has at least one outcome
-code.
+code. Validates that every ``review.check.*`` and ``juris.gate.*`` ID resolves
+to a real key in ``corpus/check_to_section.yaml`` and that every entry has at
+least one outcome code.
 
 Run as ``python -m telemetry.check_catalog validate`` — exits non-zero on
 validation problems.
@@ -103,14 +103,14 @@ def _validate_suggestions(raw_suggestions: dict) -> list[str]:
     Validation rules:
     - every entry must be a mapping (dict);
     - every entry must have at least one outcome code;
-    - every ``review.check.*`` ID must resolve to a real key in
-      ``corpus/check_to_section.yaml``.
+    - every ``review.check.*`` and ``juris.gate.*`` ID must resolve to a real
+      key in ``corpus/check_to_section.yaml``.
 
-    Note: ``juris.gate.*`` IDs (is_research, human_subjects,
-    institution_engaged) are defined in the jurisdictional-gate prompt layer,
-    not in check_to_section.yaml (which covers 46.111 review checks and
-    triage eligibility checks only). They are validated for outcome-code
-    presence but not cross-referenced against check_to_section.yaml.
+    Note: the ``juris.gate.*`` keys (is_research, human_subjects,
+    institution_engaged) entered check_to_section.yaml with the R3 gate
+    citations (SME answer packet A1; OHRP guidance ingestion approved in A2,
+    2026-06-10), so they are cross-referenced there exactly like
+    ``review.check.*`` IDs.
     """
     check_mapping = load_check_mapping()
     problems: list[str] = []
@@ -127,13 +127,15 @@ def _validate_suggestions(raw_suggestions: dict) -> list[str]:
         if not outcome_codes:
             problems.append(f"{sid!r}: must have at least one outcome code")
 
-        # Rule: review.check.* IDs must resolve to a real check_to_section key
-        if sid.startswith(_REVIEW_CHECK_PREFIX):
-            check_id = sid[len(_REVIEW_CHECK_PREFIX):]
-            if check_id not in check_mapping:
-                problems.append(
-                    f"{sid!r}: check_id {check_id!r} not found in check_to_section.yaml"
-                )
+        # Rule: review.check.* and juris.gate.* IDs must resolve to a real
+        # check_to_section key
+        for prefix in (_REVIEW_CHECK_PREFIX, _JURIS_GATE_PREFIX):
+            if sid.startswith(prefix):
+                check_id = sid[len(prefix):]
+                if check_id not in check_mapping:
+                    problems.append(
+                        f"{sid!r}: check_id {check_id!r} not found in check_to_section.yaml"
+                    )
 
     return problems
 
@@ -144,7 +146,8 @@ def validate_catalog() -> list[str]:
     Returns a list of problem strings; empty means valid.
     Validation rules:
     - every entry must be a mapping;
-    - every ``review.check.*`` ID resolves to a real check_to_section.yaml key;
+    - every ``review.check.*`` and ``juris.gate.*`` ID resolves to a real
+      check_to_section.yaml key;
     - every entry has at least one outcome code.
 
     Note: yaml.safe_load silently keeps the *last* value for duplicate keys,

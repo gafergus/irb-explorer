@@ -9,6 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
+import { JurisdictionalPanel } from "@/components/JurisdictionalPanel";
 import { StageStepper, type Stage, type StageName } from "@/components/StageStepper";
 import { useStudy, useSubmitForReview } from "@/hooks/useStudies";
 import { cn } from "@/lib/utils";
@@ -55,6 +56,15 @@ export default function StudyPage() {
     completedAt: s.completed_at ?? null,
   }));
 
+  // Intake is complete when the intake stage has a completed_at timestamp.
+  const intakeStage = (submission?.stages ?? []).find(
+    (s) => s.stage_name === "intake",
+  );
+  const intakeComplete = !!intakeStage?.completed_at;
+
+  // Show the jurisdictional panel once the study is no longer a draft (has a submission).
+  const showJurisdictional = !isDraft && !!submission;
+
   return (
     <div className="mx-auto max-w-5xl p-8 space-y-6">
       <header className="flex items-baseline justify-between">
@@ -93,6 +103,14 @@ export default function StudyPage() {
       )}
 
       <DocumentsPanel study={study} />
+
+      {showJurisdictional && (
+        <JurisdictionalPanel
+          submissionId={submission.id}
+          studyId={study.id}
+          intakeComplete={intakeComplete}
+        />
+      )}
 
       {isDraft && (
         <Card>
