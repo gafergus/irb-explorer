@@ -61,15 +61,15 @@ def time_anchors() -> dict[str, datetime]:
 # compute them once here as "good enough" defaults (same semantics as before —
 # the fixture is the authoritative version for new tests).
 # ---------------------------------------------------------------------------
-def _OLD() -> datetime:
+def _old() -> datetime:
     return datetime.utcnow() - timedelta(days=365 * 4)
 
 
-def _ANCIENT() -> datetime:
+def _ancient() -> datetime:
     return datetime.utcnow() - timedelta(days=365 * 10)
 
 
-def _RECENT() -> datetime:
+def _recent() -> datetime:
     return datetime.utcnow() - timedelta(days=30)
 
 
@@ -162,8 +162,8 @@ def _purged_events() -> list[AuditEvent]:
 
 def test_closed_study_past_window_purges_documents_and_blobs():
     _set_default_retention()
-    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
-    doc_id = _seed_document(sub_id, created_at=_RECENT())  # doc age irrelevant
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_old())
+    doc_id = _seed_document(sub_id, created_at=_recent())  # doc age irrelevant
 
     with SessionLocal() as s:
         doc = s.get(Document, doc_id)
@@ -184,8 +184,8 @@ def test_closed_study_past_window_purges_documents_and_blobs():
 
 def test_closed_study_recent_closure_keeps_even_ancient_documents():
     _set_default_retention()
-    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_RECENT())
-    doc_id = _seed_document(sub_id, created_at=_ANCIENT())  # 10 years old
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_recent())
+    doc_id = _seed_document(sub_id, created_at=_ancient())  # 10 years old
 
     report = run_retention_sweep()
     assert report.documents_purged == 0
@@ -199,7 +199,7 @@ def test_closed_study_recent_closure_keeps_even_ancient_documents():
 def test_open_study_never_purges_regardless_of_document_age():
     _set_default_retention()
     sub_id, _ = _seed_submission(status=StudyStatus.ACTIVE)
-    doc_id = _seed_document(sub_id, created_at=_ANCIENT())
+    doc_id = _seed_document(sub_id, created_at=_ancient())
 
     report = run_retention_sweep()
     assert report.documents_purged == 0
@@ -216,8 +216,8 @@ def test_closed_study_with_null_closed_at_is_not_purged():
     existed. Defensive — nothing to anchor the window to."""
     _set_default_retention()
     sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=None)
-    doc_id = _seed_document(sub_id, created_at=_ANCIENT())
-    _seed_llm_call(sub_id, timestamp=_ANCIENT())
+    doc_id = _seed_document(sub_id, created_at=_ancient())
+    _seed_llm_call(sub_id, timestamp=_ancient())
 
     report = run_retention_sweep()
     assert report.documents_purged == 0
@@ -231,8 +231,8 @@ def test_closed_study_with_null_closed_at_is_not_purged():
 
 def test_sweep_is_idempotent():
     _set_default_retention()
-    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
-    _seed_document(sub_id, created_at=_OLD())
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_old())
+    _seed_document(sub_id, created_at=_old())
 
     first = run_retention_sweep()
     assert first.documents_purged == 1
@@ -244,8 +244,8 @@ def test_sweep_is_idempotent():
 
 def test_sweep_emits_audit_event_with_study_closed_at_anchor():
     _set_default_retention()
-    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
-    doc_id = _seed_document(sub_id, created_at=_OLD())
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_old())
+    doc_id = _seed_document(sub_id, created_at=_old())
 
     run_retention_sweep(user_id="op-7")
     events = _purged_events()
@@ -263,8 +263,8 @@ def test_sweep_handles_missing_blob_gracefully():
     cleanup), the sweep must not blow up — it should still tombstone the
     row and record the failure in the report."""
     _set_default_retention()
-    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
-    doc_id = _seed_document(sub_id, created_at=_OLD())
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_old())
+    doc_id = _seed_document(sub_id, created_at=_old())
 
     # Simulate out-of-band deletion: clear the locator to a path that
     # doesn't exist on disk.
@@ -288,8 +288,8 @@ def test_sweep_handles_missing_blob_gracefully():
 
 def test_submission_linked_llm_call_purges_on_study_closure():
     _set_default_retention()
-    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_OLD())
-    call_id = _seed_llm_call(sub_id, timestamp=_RECENT())  # call age irrelevant
+    sub_id, _ = _seed_submission(status=StudyStatus.CLOSED, closed_at=_old())
+    call_id = _seed_llm_call(sub_id, timestamp=_recent())  # call age irrelevant
 
     # Snapshot the hashes before the sweep runs.
     with SessionLocal() as s:
@@ -324,7 +324,7 @@ def test_submission_linked_llm_call_purges_on_study_closure():
 def test_submission_linked_llm_call_of_open_study_never_purges():
     _set_default_retention()
     sub_id, _ = _seed_submission(status=StudyStatus.ACTIVE)
-    call_id = _seed_llm_call(sub_id, timestamp=_ANCIENT())
+    call_id = _seed_llm_call(sub_id, timestamp=_ancient())
 
     report = run_retention_sweep()
     assert report.llm_calls_purged == 0
@@ -339,7 +339,7 @@ def test_orphan_llm_call_past_window_purges_with_age_anchor():
     """No submission → no study to anchor to (branding extraction etc.);
     falls back to the age-based window on LLMCall.timestamp."""
     _set_default_retention()
-    call_id = _seed_llm_call(submission_id=None, timestamp=_OLD())
+    call_id = _seed_llm_call(submission_id=None, timestamp=_old())
 
     report = run_retention_sweep()
     assert report.llm_calls_purged == 1
@@ -358,7 +358,7 @@ def test_orphan_llm_call_past_window_purges_with_age_anchor():
 
 def test_recent_orphan_llm_call_is_kept():
     _set_default_retention()
-    call_id = _seed_llm_call(submission_id=None, timestamp=_RECENT())
+    call_id = _seed_llm_call(submission_id=None, timestamp=_recent())
 
     report = run_retention_sweep()
     assert report.llm_calls_purged == 0

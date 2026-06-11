@@ -9,6 +9,7 @@ import uuid
 from typing import Any
 
 import pytest
+from llm_stub import _GARBAGE, _SeqProvider, make_factory, seed_submission
 from sqlalchemy import select
 
 from db.models import (
@@ -32,7 +33,6 @@ from jurisdictional.runner import (
 )
 from llm.client import _serialize_messages
 from llm.providers.base import ProviderName, ProviderResult
-from llm_stub import _GARBAGE, _SeqProvider, make_factory, seed_submission
 from telemetry.catalog import load_catalog
 
 _VALID_PAYLOAD = json.dumps(
