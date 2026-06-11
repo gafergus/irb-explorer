@@ -230,6 +230,11 @@ def _refuse_decided_gates(session: Session, submission_id: str) -> None:
     `needs_review` analyst decision are explicitly non-terminal: a re-run
     resets their `analyst_*` fields to NULL (via the existing upsert path
     in `_upsert_check`) so the fresh LLM result awaits a fresh decision.
+
+    Synchronous mirror: the ``run_jurisdictional_gates`` endpoint in
+    ``src/api/jurisdictional.py`` replicates this check so the conflict
+    surfaces as a 409 before any background task is queued — both must
+    change together whenever the terminal-decision logic changes.
     """
     terminal_decided = (
         session.query(JurisdictionalCheck)
