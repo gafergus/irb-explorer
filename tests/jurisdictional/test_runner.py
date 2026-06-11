@@ -530,7 +530,6 @@ def test_text_budget_truncates_and_run_still_completes():
     # (plus a small allowance for the header/footer lines added by the renderer).
     # We verify by counting "A" characters — the big doc text — in the prompt;
     # it must be less than the original big_text length.
-    a_count = first_prompt.count("A" * 100)  # proxy: at least one 100-char A-run
     assert "A" * (MAX_SUBMISSION_TEXT_CHARS + 50_000) not in first_prompt, (
         "full untruncated text should not be present in the rendered prompt"
     )
@@ -538,3 +537,26 @@ def test_text_budget_truncates_and_run_still_completes():
     # Run still produced all three check rows.
     checks = _checks_by_gate(submission_id)
     assert set(checks) == {g for g in GATE_ORDER}
+
+
+def test_no_deid_docs_emits_run_failed_audit_event():
+    """run_gates with no de-identified documents must raise GateRunnerError
+    AND record a juris.run_failed audit event so the submission does not
+    appear queued forever in the UI."""
+    # Seed a submission with NO de-identified documents.
+    submission_id = _seed_submission([])
+
+    with pytest.raises(GateRunnerError):
+        run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+
+    with SessionLocal() as s:
+        failed_events = s.scalars(
+            select(AuditEvent).where(
+                AuditEvent.event_type == "juris.run_failed",
+                AuditEvent.submission_id == submission_id,
+            )
+        ).all()
+    assert len(failed_events) == 1, (
+        "expected exactly one juris.run_failed audit event"
+    )
+    assert "error" in failed_events[0].payload

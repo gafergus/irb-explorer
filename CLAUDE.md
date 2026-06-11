@@ -5,10 +5,10 @@ Orientation for Claude Code working in this repo. The full design lives in
 [SME_REVIEW.md](SME_REVIEW.md); the forward-looking phase plan is
 [SME_ROADMAP.md](SME_ROADMAP.md). This file is the operational quick-ref.
 
-## Status snapshot (post-v0.5 signal substrate)
+## Status snapshot (R3 jurisdictional gates)
 
-Shipped since the last CLAUDE.md update (v0.3.x bundle on `main`, plus
-the v0.5 signal substrate on this branch):
+Shipped since the last CLAUDE.md update (v0.3.x bundle + v0.5 signal
+substrate on `main`, plus R3 on this branch):
 
 - **v0.3 baseline** (PR #1) — Study layer, multi-doc intake, 7-type triage
   scaffolding, RNI terminology.
@@ -24,14 +24,24 @@ the v0.5 signal substrate on this branch):
   workflow.
 - **CI fixes** (PR #5, #6) — free runner disk + CPU-only PyTorch so the
   multi-arch container image builds without dragging in CUDA.
-- **v0.5 signal substrate** (this branch, `feat/signal-substrate`) —
-  cross-cutting `src/telemetry/` subsystem: SME-owned suggestion
-  catalog, `signal.*` events riding the audit log, content-free
-  invariant enforced structurally, consent-gated operator-pull export,
-  Signal admin tab. Migrations chain unchanged (no new table).
+- **v0.5 signal substrate** (PR #11) — cross-cutting `src/telemetry/`
+  subsystem: SME-owned suggestion catalog, `signal.*` events riding the
+  audit log, content-free invariant enforced structurally,
+  consent-gated operator-pull export, Signal admin tab. Migrations
+  chain unchanged (no new table).
+- **R3 jurisdictional gates** (this branch,
+  `feat/r3-jurisdictional-gates`) — Stage 2 built end-to-end:
+  `jurisdictional_checks` table (migration 0012), `src/jurisdictional/`
+  runner (all three gates always run; corpus-injected regulation text
+  incl. `OHRP_GUIDANCE_engagement`) + analyst decisions
+  (accept/override/needs_clarification, short-circuit on confirmed
+  "no"), run/state/decision API, JurisdictionalPanel frontend,
+  `corpus/ohrp_guidance/` populated with the 3 A2-approved docs,
+  gate prompts A/B at v1 (B1-approved) + C at v2.
 
-**285 tests passing.** Migrations chain `0001 → 0007 → 0009 (branding) →
-0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones`
+**358 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
+0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
+→ 0012_jurisdictional_checks`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -40,12 +50,14 @@ the file's `down_revision`).
 The partner's IRB application form arrived 2026-05-25 (OneAegis xForm
 export, PR #9), and the SMEs approved the jurisdictional gates (B1),
 all six letter templates (B2 + E1), the per-check "where to look"
-guidance (D1), and the v0.1 OHRP guidance scope (A2) on 2026-06-10 —
-**R3 and R5 are unblocked; R6 is unblocked except stipulation
-conventions (E2).** Still open: E2, B3 (override reason codes), D3
-(FDA citations in checks), G7 (signal consent clause). D1 caveat:
-Melissa's additions artifact is not yet in the repo — obtain it before
-finalizing the R5 check prompts.
+guidance (D1), and the v0.1 OHRP guidance scope (A2) on 2026-06-10.
+**R3 is now built** — gate prompts A/B shipped at v1 under B1 approval;
+jurisdictional letters are deferred to R6 with the rest of letter
+drafting. R5 is next (D1 approved; the Melissa's-additions artifact is
+still to be collected — obtain it before finalizing the R5 check
+prompts); R6 lacks only stipulation conventions (E2). Still open: E2,
+B3 (override reason codes), D3 (FDA citations in checks), G7 (signal
+consent clause).
 
 ## The 6-Stage Architecture
 
@@ -262,7 +274,8 @@ alongside the parsing pipeline).
 
 When you add a stage transition (any code path that flips
 `submission_stages.applicability`), record an `audit_events` row with
-`event_type` namespaced under the stage (e.g. `juris.gate_decided`,
+`event_type` namespaced under the stage (e.g. `juris.run_failed`,
+`juris.gate_ran`, `juris.gate_failed`, `juris.gate_decided`,
 `triage.classified`, `determination.outcome_chosen`,
 `stage.applicability_activated`, `stage.applicability_short_circuit`,
 `stage.applicability_override`).
@@ -303,7 +316,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (285 tests)
+make test                        # full Python suite (358 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
