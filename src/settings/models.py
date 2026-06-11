@@ -54,14 +54,20 @@ class LLMSettings(BaseModel):
     they will move into this model when the admin panel ships credential
     editing UI.
 
-    Per-call-type entries (``jurisdictional_*``) let operators route a
-    specific call type to a different provider/model than the default.
+    Per-call-type entries (``jurisdictional_*``, ``triage_*``) let operators
+    route a specific call type to a different provider/model than the
+    default.
     """
 
     provider: ProviderName = "anthropic_direct"
     model: str = "claude-opus-4-6"
     jurisdictional_provider: ProviderName = "anthropic_direct"
     jurisdictional_model: str = "claude-sonnet-4-6"
+    # Triage is the highest-stakes single classification in the pipeline —
+    # it picks the review pathway everything downstream follows (design.md)
+    # — so it defaults to an Opus-class model.
+    triage_provider: ProviderName = "anthropic_direct"
+    triage_model: str = "claude-opus-4-8"
 
 
 class RetentionSettings(BaseModel):
