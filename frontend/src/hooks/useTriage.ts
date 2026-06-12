@@ -23,9 +23,13 @@ async function jsonOrThrow<T>(res: Response): Promise<T> {
 /** Fetch Stage 3 state for a submission. Polls at ~3 s while the panel is
  *  visible, stops polling once triage is confirmed or the stage has a
  *  completed_at timestamp. */
-export function useTriage(submissionId: string) {
+export function useTriage(submissionId: string, enabled = true) {
   return useQuery({
     queryKey: ["submissions", submissionId, "triage"],
+    // Hidden panels (triage stage not applicable, e.g. short-circuited
+    // submissions) must not poll — the component renders null but the
+    // hook still runs, so gating happens here.
+    enabled,
     queryFn: async () =>
       jsonOrThrow<TriageState>(
         await fetch(`${BASE}/${submissionId}/triage`),
