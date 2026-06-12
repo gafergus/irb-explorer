@@ -487,7 +487,7 @@ interface Props {
 }
 
 export function TriagePanel({ submissionId, studyId, triageApplicable }: Props) {
-  const q = useTriage(submissionId);
+  const q = useTriage(submissionId, triageApplicable);
   const run = useRunTriage(submissionId, studyId);
   const [runError, setRunError] = useState<string | null>(null);
 
