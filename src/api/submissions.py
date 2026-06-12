@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from api.jurisdictional import build_jurisdictional_state
 from api.schemas import DocumentOut, StageOut, SubmissionDetail
 from api.stages import derive_current_stage, get_stages
+from api.triage import build_triage_state
 from auth.dependency import get_current_user
 from db.models import Submission
 from db.session import get_session
@@ -37,4 +38,5 @@ def get_submission(
         stages=[StageOut.model_validate(s) for s in stages],
         corpus_version=submission.corpus_version,
         jurisdictional=build_jurisdictional_state(session, submission.id),
+        triage=build_triage_state(session, submission.id),
     )

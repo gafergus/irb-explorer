@@ -29,6 +29,10 @@ import {
   useDecideGate,
 } from "@/hooks/useJurisdictional";
 import type { components } from "@/api/types.gen";
+import {
+  ConfidenceBadge,
+  ReasonCodeSelect,
+} from "@/components/review-shared";
 
 type JurisdictionalCheckOut = components["schemas"]["JurisdictionalCheckOut"];
 type GateDecisionIn = components["schemas"]["GateDecisionIn"];
@@ -67,14 +71,6 @@ const GATE_ORDER: GateName[] = [
   "institution_engaged",
 ];
 
-const REASON_CODES: { value: string; label: string }[] = [
-  { value: "false_positive", label: "False positive" },
-  { value: "evidence_insufficient", label: "Evidence insufficient" },
-  { value: "local_policy", label: "Local policy" },
-  { value: "duplicate", label: "Duplicate" },
-  { value: "analyst_judgment", label: "Analyst judgment" },
-];
-
 const OUTCOME_DISPLAY: Record<string, string> = {
   not_research: "Not Research",
   nhsr: "Not Human Subjects Research (NHSR)",
@@ -101,28 +97,6 @@ function ResultBadge({ result }: { result: GateResult }) {
         : result === "no"
           ? "No"
           : "Needs review"}
-    </span>
-  );
-}
-
-// ─── Confidence badge ─────────────────────────────────────────────────────────
-
-function ConfidenceBadge({
-  confidence,
-}: {
-  confidence: "low" | "medium" | "high" | null;
-}) {
-  if (!confidence) return null;
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-        confidence === "high" && "bg-emerald-500/10 text-emerald-700",
-        confidence === "medium" && "bg-amber-500/10 text-amber-700",
-        confidence === "low" && "bg-destructive/10 text-destructive",
-      )}
-    >
-      {confidence} confidence
     </span>
   );
 }
@@ -281,7 +255,7 @@ function DecisionControls({
           </div>
 
           <ReasonCodeSelect
-            gate={gate}
+            idSuffix={gate}
             value={reasonCode}
             onChange={setReasonCode}
           />
@@ -304,7 +278,7 @@ function DecisionControls({
             decision can be made. A reason code is required.
           </p>
           <ReasonCodeSelect
-            gate={gate}
+            idSuffix={gate}
             value={reasonCode}
             onChange={setReasonCode}
           />
@@ -323,41 +297,6 @@ function DecisionControls({
           {error}
         </p>
       )}
-    </div>
-  );
-}
-
-// ─── Reason code select (shared between override + needs_clarification) ────────
-
-function ReasonCodeSelect({
-  gate,
-  value,
-  onChange,
-}: {
-  gate: GateName;
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <Label htmlFor={`reason-code-${gate}`}>
-        Reason code <span className="text-destructive">*</span>
-      </Label>
-      <select
-        id={`reason-code-${gate}`}
-        aria-label="Reason code"
-        title="Reason code"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-9 rounded-md border border-border bg-background px-2 text-sm"
-      >
-        <option value="">— select a reason —</option>
-        {REASON_CODES.map((rc) => (
-          <option key={rc.value} value={rc.value}>
-            {rc.label}
-          </option>
-        ))}
-      </select>
     </div>
   );
 }

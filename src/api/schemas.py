@@ -44,6 +44,66 @@ class JurisdictionalState(BaseModel):
     outcome_preview: str | None
 
 
+#: The seven review-type pathways — pinned to
+#: `triage.document_requirements.REVIEW_TYPES` by a test; never drift.
+ReviewType = Literal[
+    "exempt",
+    "expedited_other",
+    "expedited_drug",
+    "expedited_device",
+    "convened_other",
+    "convened_drug",
+    "convened_device",
+]
+
+
+class TriageClassificationOut(BaseModel):
+    """Wire shape of the LLM-proposed triage classification + analyst decision."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    proposed_review_type: ReviewType
+    subpart_b: bool | None
+    subpart_c: bool | None
+    subpart_d: bool | None
+    evidence_excerpt: str | None
+    reasoning: str | None
+    confidence: Literal["low", "medium", "high"] | None
+    prompt_version: str | None
+    created_at: datetime
+    analyst_review_type: ReviewType | None
+    analyst_action: Literal["accept", "modify"] | None
+    analyst_reason_code: str | None
+    analyst_decided_at: datetime | None
+
+
+class RequirementsGapsOut(BaseModel):
+    """Wire shape of the document-requirements gap report (Y/M/N partition)."""
+
+    review_type: ReviewType
+    missing_required: list[str]
+    missing_conditional: list[str]
+    satisfied: list[str]
+    not_applicable: list[str]
+
+
+class TriageState(BaseModel):
+    """Stage 3 view-model: classification + requirements gaps + stage state.
+
+    `requirements` is computed against the analyst-decided review type when
+    one exists, else the LLM-proposed type; it is null until a
+    classification exists.
+    """
+
+    submission_id: str
+    classification: TriageClassificationOut | None
+    requirements: RequirementsGapsOut | None
+    stage_applicability: str
+    stage_entered_at: datetime | None
+    stage_completed_at: datetime | None
+    confirmed: bool
+
+
 class StageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -84,6 +144,9 @@ class SubmissionDetail(BaseModel):
     # Always populated by the endpoint (empty checks pre-run); optional so
     # the model stays constructible from bare attributes elsewhere.
     jurisdictional: JurisdictionalState | None = None
+    # Same pattern as jurisdictional: always populated by the endpoint
+    # (classification null pre-run).
+    triage: TriageState | None = None
 
 
 class StudyCreate(BaseModel):
@@ -101,6 +164,17 @@ class StudyCreated(BaseModel):
     created_at: datetime
     updated_at: datetime
     initial_submission_id: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StudyClosed(BaseModel):
+    """Response for POST /api/studies/{id}/close — closure starts the
+    OHRP retention clock (`closed_at` anchors the sweeper windows)."""
+
+    id: str
+    status: str
+    closed_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
 

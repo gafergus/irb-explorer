@@ -5,10 +5,10 @@ Orientation for Claude Code working in this repo. The full design lives in
 [SME_REVIEW.md](SME_REVIEW.md); the forward-looking phase plan is
 [SME_ROADMAP.md](SME_ROADMAP.md). This file is the operational quick-ref.
 
-## Status snapshot (R3 jurisdictional gates)
+## Status snapshot (R4 triage + retention re-anchor)
 
 Shipped since the last CLAUDE.md update (v0.3.x bundle + v0.5 signal
-substrate on `main`, plus R3 on this branch):
+substrate + R3 on `main`, plus R4 on this branch):
 
 - **v0.3 baseline** (PR #1) — Study layer, multi-doc intake, 7-type triage
   scaffolding, RNI terminology.
@@ -29,19 +29,32 @@ substrate on `main`, plus R3 on this branch):
   audit log, content-free invariant enforced structurally,
   consent-gated operator-pull export, Signal admin tab. Migrations
   chain unchanged (no new table).
-- **R3 jurisdictional gates** (this branch,
-  `feat/r3-jurisdictional-gates`) — Stage 2 built end-to-end:
-  `jurisdictional_checks` table (migration 0012), `src/jurisdictional/`
-  runner (all three gates always run; corpus-injected regulation text
-  incl. `OHRP_GUIDANCE_engagement`) + analyst decisions
-  (accept/override/needs_clarification, short-circuit on confirmed
-  "no"), run/state/decision API, JurisdictionalPanel frontend,
-  `corpus/ohrp_guidance/` populated with the 3 A2-approved docs,
-  gate prompts A/B at v1 (B1-approved) + C at v2.
+- **R3 jurisdictional gates** (merged to `main`) — Stage 2 built
+  end-to-end: `jurisdictional_checks` table (migration 0012),
+  `src/jurisdictional/` runner (all three gates always run;
+  corpus-injected regulation text incl. `OHRP_GUIDANCE_engagement`) +
+  analyst decisions (accept/override/needs_clarification,
+  short-circuit on confirmed "no"), run/state/decision API,
+  JurisdictionalPanel frontend, `corpus/ohrp_guidance/` populated with
+  the 3 A2-approved docs, gate prompts A/B at v1 (B1-approved) + C at v2.
+- **R4 triage + retention re-anchor** (this branch,
+  `feat/r4-triage-retention`) — Stage 3 built end-to-end:
+  `triage_classifications` table + `studies.closed_at` (migration
+  0013), `triage_classifier` prompt v1 (C4/C2/C3 policy encoded),
+  `src/triage/` runner (single classification, corpus-injected
+  §46.104/§46.110/subpart text, strict-retry, no row on double parse
+  failure) + analyst decisions (accept/modify only; confirmed triage
+  immutable), run/state/decision API + SubmissionDetail embed,
+  TriagePanel frontend, document-requirements gap evaluation lifted
+  into product code (`evaluate_requirements`). Retention sweeper
+  re-anchored on study closure per G4 (SME-resolved 2026-06-08):
+  open-study records never purge; `POST /api/studies/{id}/close`.
+  Shared modules extracted: `src/submission_text.py`,
+  `src/llm/parsing.py`.
 
-**358 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
+**434 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
-→ 0012_jurisdictional_checks`
+→ 0012_jurisdictional_checks → 0013_triage_and_study_closure`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -53,11 +66,16 @@ all six letter templates (B2 + E1), the per-check "where to look"
 guidance (D1), and the v0.1 OHRP guidance scope (A2) on 2026-06-10.
 **R3 is now built** — gate prompts A/B shipped at v1 under B1 approval;
 jurisdictional letters are deferred to R6 with the rest of letter
-drafting. R5 is next (D1 approved; the SME-additions artifact is
-still to be collected — obtain it before finalizing the R5 check
-prompts); R6 lacks only stipulation conventions (E2). Still open: E2,
-B3 (override reason codes), D3 (FDA citations in checks), G7 (signal
-consent clause).
+drafting. **R4 is now built on this branch** — Stage 3 triage shipped
+under the C2/C3 answers (SME-resolved 2026-06-08), and retention is
+re-anchored on study closure per G4 ("retain 3 years after the study
+closes", OHRP 45 CFR 46.115(b)); G4 sub-questions 2–5 (per-kind
+windows, tombstone-after-determination, PHI tier, cadence) remain open
+with documented defaults. R5 is next (D1 approved; the
+SME-additions artifact is STILL to be collected — obtain it
+before finalizing the R5 check prompts); R6 lacks only stipulation
+conventions (E2). Still open: E2, B3 (override reason codes), D3 (FDA
+citations in checks), G7 (signal consent clause).
 
 ## The 6-Stage Architecture
 
@@ -276,7 +294,8 @@ When you add a stage transition (any code path that flips
 `submission_stages.applicability`), record an `audit_events` row with
 `event_type` namespaced under the stage (e.g. `juris.run_failed`,
 `juris.gate_ran`, `juris.gate_failed`, `juris.gate_decided`,
-`triage.classified`, `determination.outcome_chosen`,
+`triage.proposed`, `triage.run_failed`, `triage.classified`,
+`study.closed`, `determination.outcome_chosen`,
 `stage.applicability_activated`, `stage.applicability_short_circuit`,
 `stage.applicability_override`).
 Branding events follow the same pattern: `brand.extract_started`,
@@ -316,7 +335,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (358 tests)
+make test                        # full Python suite (434 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

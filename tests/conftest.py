@@ -9,8 +9,12 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC = REPO_ROOT / "src"
+TESTS = REPO_ROOT / "tests"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+# tests/ after src/ so src packages shadow any same-named test helpers
+if str(TESTS) not in sys.path:
+    sys.path.append(str(TESTS))
 
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 PROTOCOLS = FIXTURES / "protocols"
