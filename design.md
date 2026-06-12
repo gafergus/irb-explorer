@@ -5,6 +5,40 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.5.2 — Stage 3 triage built + retention re-anchored on study
+closure (2026-06-11).** Phase R4 implemented: Alembic 0013 adds
+`triage_classifications` (one row per submission, unique-constrained;
+LLM result fields + analyst decision fields + Subpart B/C/D booleans)
+plus `studies.closed_at` and a composite (status, closed_at) index.
+`src/triage/` runner + decisions, the run / state / decision API under
+`/api/submissions/{id}/triage` (state also embedded in
+SubmissionDetail), and the TriagePanel frontend (shared review
+components extracted). §5.8 corrected where the spec predated the
+implementation: analyst actions are accept / modify only (modify
+requires a catalog reason code); a single classification row carries
+the subpart booleans; there is no `needs_review` triage outcome —
+unparseable output after one strict retry writes NO row, records
+exactly one `triage.run_failed`, and surfaces the failure (asymmetric
+with the Stage 2 gates by design); confirmed triage is immutable —
+re-classification is an R7 amendment concern; document-requirements
+gaps are advisory at Stage 3 (`evaluate_requirements` lifted into
+product code under `src/triage/document_requirements.py`, evals
+delegate to it) with the `review.required_docs` signal deferred to R5.
+Prompt `triage_classifier` v1 (engineering draft; C4/C2/C3 SME policy
+from the 2026-06-08 packet encoded; exempt takes precedence when both
+exempt and expedited plausibly apply; `# OPEN:` the expedited-review
+categories list is not yet in the pinned corpus). §18 rewritten to
+closure-anchor semantics per G4 (SME-resolved 2026-06-08, OHRP 45 CFR
+46.115(b)): open-study records never purge; orphan LLM blobs keep the
+age window; `retention.purged` payloads carry `anchor`;
+`POST /api/studies/{id}/close` (409 on double-close) + `study.closed`
+event; G4 sub-questions 2–5 remain open with documented defaults.
+`LLMSettings` gains `triage_provider` / `triage_model` (Opus-class
+default per §6). Shared modules extracted from jurisdictional:
+`src/submission_text.py`, `src/llm/parsing.py`. New audit events:
+`triage.proposed`, `triage.run_failed`, `triage.classified`,
+`study.closed`. Tests 359 → 434 (+ 1 pre-existing skip).
+
 **v0.5.1 — Stage 2 jurisdictional gates built (2026-06-11).** Phase R3
 implemented: Alembic 0012 adds `jurisdictional_checks` (one row per
 submission × gate, unique-constrained; LLM result fields + analyst
@@ -337,13 +371,53 @@ This is the highest-value automation in the MVP. Build it well.
 
 ### 5.8 Triage Classification
 
-Three pathways: exempt (46.104), expedited (46.110), convened review.
+Seven review types (v0.3 taxonomy): `exempt` (46.104) /
+`expedited_other` / `expedited_drug` / `expedited_device` (46.110) /
+`convened_other` / `convened_drug` / `convened_device`.
 
-Output: classification + pathway-specific category number + cited rationale.
+Runner semantics (v0.5.2, `src/triage/runner.py`): one LLM call
+proposes the review type, the Subpart B/C/D booleans, a verbatim
+evidence excerpt, reasoning, and a confidence level — all on a
+**single** `triage_classifications` row per submission (the subpart
+flags live as booleans on that row, not as separate findings). The
+pinned regulation text (§46.104, §46.110, and the Subpart B/C/D
+applicability sections — 11 sections, keyed off
+`check_to_section.yaml`) is corpus-injected into the prompt
+(`triage_classifier` v1; C2/C3 institutional policy encoded; exempt
+takes precedence when both exempt and expedited plausibly apply;
+`# OPEN:` the expedited-review categories list is not yet in the
+pinned corpus, so category membership cannot be text-verified).
+Malformed output gets one strict retry; there is **no `needs_review`
+triage outcome** — a classification row without a review type is
+meaningless, so after a second parse failure NO row is written,
+exactly one `triage.run_failed` audit event records the failure, and
+the error is surfaced to the analyst (deliberately asymmetric with the
+Stage 2 gates, where `needs_review` is itself a meaningful result —
+§5.14). A successful run records `triage.proposed`.
 
-Subpart applicability detection runs in parallel: pregnant women / fetuses / neonates (B), prisoners (C), children (D). Triggers a flag on the finding. Subpart-specific checklists deferred to v2; the flag is the MVP deliverable.
+Subpart applicability detection (pregnant women / fetuses / neonates
+(B), prisoners (C), children (D)) rides the same call. Subpart-specific
+checklists deferred to v2; the flag is the MVP deliverable.
 
-Analyst gate is mandatory here. The classification determines which downstream checklist runs.
+Decision semantics (v0.5.2, `src/triage/decisions.py`): the analyst
+**accepts** the proposed type or **modifies** it to a different one —
+those are the only two actions; modify requires a reason code from the
+SME-owned catalog. Confirming records `triage.classified` (plus the
+content-free dispositioned signal, §21.9) and activates the review
+stage. A confirmed triage is **immutable** — re-classification after
+confirmation is an R7 amendment concern, not a re-decision (409 at the
+API).
+
+Document-requirements gaps are computed at Stage 3 as **advisory**
+context for the analyst: `evaluate_requirements`
+(`src/triage/document_requirements.py`, reading the SME-owned
+`corpus/document_requirements.yaml`) is product code; the eval harness
+delegates to the same function so the two cannot drift. The
+`review.required_docs` suggestion signal is deferred to R5, where the
+gaps become a Stage 4 check.
+
+Analyst gate is mandatory here (§3.3 constraint 3). The classification
+determines which downstream checklist runs.
 
 ### 5.9 Checklist Runner
 
@@ -1264,31 +1338,58 @@ the audit trail.
 
 ### 18.2 Mechanism (`src/retention/sweeper.py`)
 
-Scheduled (or on-demand via `POST /api/admin/retention/sweep`) job that:
+**Purge clocks anchor on study closure, not record age** (v0.5.2; SME
+answer G4, 2026-06-08: "All IRB records should follow the OHRP regs —
+i.e. retention for 3 years after the study closes", 45 CFR 46.115(b)).
 
-1. For each `documents` row whose `created_at` exceeds the configured
-   retention window for that document kind: writes
+Scheduled (or on-demand via `POST /api/admin/retention/sweep`) job:
+
+1. A `documents` row is purgeable iff its owning study (Document →
+   Submission → Study) is `closed`, has a non-null `closed_at`, and
+   that closure is older than the configured window (3-year floor).
+   Documents of open or never-closed studies are **never purged**,
+   regardless of how old the documents themselves are. Purge writes
    `retention_purged_at = now`, deletes the blob files from
    `{STORAGE_DIR}/`, leaves the row intact.
-2. Same pattern for `llm_calls`: writes `retention_purged_at`, deletes
+2. `llm_calls` rows **with** a `submission_id` are part of the IRB
+   record and use the same closure anchor via the same join. Rows
+   **without** a `submission_id` (branding extraction, ad-hoc admin
+   calls) have no study to anchor to and keep an age-based window on
+   `LLMCall.timestamp`. Purge writes `retention_purged_at`, deletes
    the `{STORAGE_DIR}/llm/{sha256}.txt` blob, leaves the row's hash
    columns intact.
-3. Writes an `audit_events` row with per-kind counts.
+3. Studies that are `closed` with `closed_at IS NULL` (legacy data
+   from before the closure clock existed) are defensively excluded.
+4. Writes `retention.purged` audit events; each payload records which
+   anchor applied: `"anchor": "study_closed_at"` or `"anchor": "age"`.
 
 The DB rows survive forever — `retention_purged_at` is the tombstone.
+The sweep is idempotent (already-tombstoned rows are skipped).
+
+Study closure: `POST /api/studies/{id}/close` sets `studies.closed_at`
+(migration 0013; composite (status, closed_at) index) and records a
+`study.closed` audit event. Double-close is refused with 409; draft
+studies are closable by design (a study withdrawn before activation
+still starts its retention clock).
 
 ### 18.3 Configuration
 
-Per-kind windows in the admin panel → Retention tab. No sensible
-defaults exist; the institution's Records-Management policy is the
-source of truth. The sweeper refuses to run with zero-day windows
-(safety guard).
+Two windows (`originals_days`, `llm_blobs_days`) in the admin panel →
+Retention tab, defaulting to the 3-year OHRP floor (1095 days) per G4.
+The Pydantic settings model enforces the floor (`ge=1095`): operators
+can extend but not shorten below it.
 
-### 18.4 Open dependencies
+### 18.4 Open dependencies (G4 sub-questions 2–5)
 
-- Per-kind retention windows — see SME_REVIEW.md §11.4.
-- Whether de-identified documents get a longer window than originals.
-- Sweep cadence — nightly / weekly / manual.
+The closure re-anchor resolves G4's headline question; the
+sub-questions remain open and ship with documented defaults:
+
+- Per-document-kind windows (currently one `originals_days` window +
+  one `llm_blobs_days` window).
+- Whether tombstoning should wait out a determination/appeal window.
+- PHI vs non-PHI tier — whether de-identified documents get a longer
+  window than originals (currently one tier).
+- Sweep cadence — nightly / weekly / manual (currently on-demand).
 
 ## 19. Multi-Provider LLM Gateway
 
