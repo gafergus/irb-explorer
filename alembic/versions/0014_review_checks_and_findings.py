@@ -5,10 +5,14 @@ enforced). The LLM result (outcome, evidence_excerpt, reasoning, confidence,
 citation_section_id) is written after the check run; the deterministic
 required_docs check writes a row with llm_call_id null.
 
-A failing review_check (fail_major / fail_minor) spawns one or more findings.
-The analyst's HITL disposition lands in findings.status / modified_text /
-analyst_* (design.md §3.3 constraint 3). Per the content-free (B3) posture
-the §7 `analyst_notes` free-text column is intentionally omitted.
+A failing review_check (fail_major / fail_minor) produces a finding. At MVP
+the runner creates at most one PENDING finding per (submission, check); the
+partial unique index uq_findings_pending_per_check enforces this while leaving
+room for multiple terminal (dispositioned) findings per check (future
+multi-finding support). The analyst's HITL disposition lands in
+findings.status / modified_text / analyst_* (design.md §3.3 constraint 3).
+Per the content-free (B3) posture the §7 `analyst_notes` free-text column is
+intentionally omitted.
 
 Revision ID: 0014_review_checks_and_findings
 Revises: 0013_triage_and_study_closure
@@ -119,10 +123,24 @@ def upgrade() -> None:
         "findings",
         ["submission_id"],
     )
+    # Partial unique index: at most one PENDING finding per (submission,
+    # check). Filtered on status = 'pending' so multiple terminal
+    # (dispositioned) findings per check remain allowed (future
+    # multi-finding support). SQLite + Postgres both support filtered
+    # indexes via the *_where dialect kwargs.
+    op.create_index(
+        "uq_findings_pending_per_check",
+        "findings",
+        ["submission_id", "check_id"],
+        unique=True,
+        sqlite_where=sa.text("status = 'pending'"),
+        postgresql_where=sa.text("status = 'pending'"),
+    )
 
 
 def downgrade() -> None:
     # findings FKs review_checks — drop findings first
+    op.drop_index("uq_findings_pending_per_check", table_name="findings")
     op.drop_index("ix_findings_submission_id", table_name="findings")
     op.drop_table("findings")
     op.drop_index("ix_review_checks_submission_id", table_name="review_checks")

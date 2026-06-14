@@ -18,6 +18,7 @@ from db.models import (
     FindingStatus,
     ReviewCheck,
     ReviewOutcome,
+    Severity,
     Study,
     Submission,
 )
@@ -44,6 +45,10 @@ def test_finding_status_values() -> None:
         "rejected",
         "needs_pi_clarification",
     }
+
+
+def test_severity_values() -> None:
+    assert {s.value for s in Severity} == {"major", "minor"}
 
 
 def test_finding_action_values() -> None:
