@@ -58,6 +58,7 @@ from llm import client as llm_client
 from llm.parsing import try_parse_payload
 from llm.prompts.check_shared import CHECK_PROMPTS
 from llm.providers import Provider, ProviderName
+from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
 from review.schemas import ReviewCheckPayload
 from settings.models import LLMSettings
 from settings.store import SettingsGroup, get_group
@@ -96,14 +97,17 @@ ROUTING: dict[str, tuple[str, ...]] = {
     "convened_device": _CHECKS_111,
 }
 
-REQUIRED_DOCS_CHECK_ID = "required_docs"
+# REQUIRED_DOCS_CHECK_ID and REVIEW_CHECK_SUGGESTION_PREFIX are the single
+# definitions for the whole review package; imported from review.constants above.
+# Re-export REQUIRED_DOCS_CHECK_ID as a public name so existing callers that
+# import it from this module continue to work without a breaking change.
+# (decisions.py uses _REQUIRED_DOCS_CHECK_ID which aliases the same constant.)
 
 # Max output tokens for a single review-check LLM call.
 _CHECK_MAX_TOKENS = 1500
 
-# Per-check suggestion-id prefix in corpus/suggestion_catalog.yaml; the
-# deterministic required-docs check has its own (non-`review.check.*`) id.
-_SUGGESTION_PREFIX = "review.check."
+# Per-check suggestion-id prefix — single definition lives in review.constants.
+_SUGGESTION_PREFIX = REVIEW_CHECK_SUGGESTION_PREFIX
 _REQUIRED_DOCS_SUGGESTION_ID = "review.required_docs"
 
 # A Finding carrying any of these statuses is terminal — its presence
