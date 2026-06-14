@@ -59,6 +59,7 @@ from llm.parsing import try_parse_payload
 from llm.prompts.check_shared import CHECK_PROMPTS
 from llm.providers import Provider, ProviderName
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
+from review.routing import ROUTING, ReviewRunnerError, checks_for
 from review.schemas import ReviewCheckPayload
 from settings.models import LLMSettings
 from settings.store import SettingsGroup, get_group
@@ -70,32 +71,18 @@ from triage.document_requirements import evaluate_requirements
 
 log = logging.getLogger(__name__)
 
-# The 8 §46.111 checks the convened pathway walks, in (a)(1)–(7) + (b)
-# order (design.md §5.9 / §5.13 line 240). The vulnerable-populations check
-# carries the §46.111(b) additional-safeguards criterion.
-_CHECKS_111: tuple[str, ...] = (
-    "risks_minimized",
-    "risks_reasonable_to_benefits",
-    "equitable_selection",
-    "informed_consent",
-    "documentation_of_consent",
-    "data_monitoring",
-    "privacy_confidentiality",
-    "vulnerable_populations_protections",
-)
-
-# review_type → ordered LLM-backed check_ids. Source: design.md §5.9
-# ("Checklist Runner") + §5.13 lines 419–422. The deterministic
-# ``required_docs`` check (NOT in this map) always runs for every type.
-ROUTING: dict[str, tuple[str, ...]] = {
-    "exempt": ("exempt_eligibility",),
-    "expedited_other": ("expedited_eligibility",),
-    "expedited_drug": ("expedited_eligibility",),
-    "expedited_device": ("expedited_eligibility",),
-    "convened_other": _CHECKS_111,
-    "convened_drug": _CHECKS_111,
-    "convened_device": _CHECKS_111,
-}
+# ROUTING, checks_for, and ReviewRunnerError now live in review.routing so
+# decisions.py can import the expected-check route without a cycle; they are
+# re-exported here for backwards compatibility with existing importers
+# (tests + api do `from review.runner import ROUTING / checks_for /
+# ReviewRunnerError`).
+__all__ = [
+    "ROUTING",
+    "ReviewRunnerError",
+    "checks_for",
+    "run_review",
+    "run_review_and_finalize",
+]
 
 # REQUIRED_DOCS_CHECK_ID and REVIEW_CHECK_SUGGESTION_PREFIX are the single
 # definitions for the whole review package; imported from review.constants above.
@@ -121,24 +108,6 @@ _TERMINAL_FINDING_STATUSES: frozenset[str] = frozenset(
 )
 
 _VALID_OUTCOMES: frozenset[str] = frozenset(o.value for o in ReviewOutcome)
-
-
-class ReviewRunnerError(Exception):
-    """Raised when the review runner cannot (or must not) proceed."""
-
-
-def checks_for(review_type: str) -> tuple[str, ...]:
-    """Return the ordered LLM-backed check route for a review type.
-
-    Raises ``ReviewRunnerError`` on an unknown review type (the deterministic
-    required-docs check is not part of this route — it always runs).
-    """
-    try:
-        return ROUTING[review_type]
-    except KeyError as exc:
-        raise ReviewRunnerError(
-            f"no Stage 4 review route for review_type {review_type!r}"
-        ) from exc
 
 
 def run_review(
@@ -206,6 +175,48 @@ def run_review(
         _audit_sid2 = submission_id if _submission_found else None
         _record_run_failed(_audit_sid2, {"error": str(exc)[:500]})
         raise ReviewRunnerError(str(exc)) from exc
+
+
+def run_review_and_finalize(
+    submission_id: str,
+    *,
+    provider_factory: Callable[[ProviderName], Provider] | None = None,
+) -> None:
+    """BackgroundTask entrypoint: run the review, then finalize completion.
+
+    The POST run endpoint queues THIS (not bare ``run_review``) so a
+    zero-finding, all-pass review completes the review stage + activates the
+    determination stage without requiring an analyst disposition — Task 4's
+    `complete_review_if_resolved` must fire after the run produces its checks.
+
+    Finalize runs in a ``finally`` so a fully-successful run completes even
+    though ``run_review`` is fire-and-forget. It completes the review stage
+    ONLY when every expected check for the submission's review type produced
+    a ReviewCheck row AND all are resolved (`review_completion_state`); a
+    PARTIAL run — any check that failed to produce a row (provider/parse
+    failure) — leaves the review incomplete (`complete=False`), so finalize
+    is a safe no-op and the analyst can re-run to evaluate the missing
+    criteria. A pre-flight failure leaves zero ReviewCheck rows, likewise a
+    no-op. Finalize's own errors are logged, never swallowed as success and
+    never masking the runner's ``ReviewRunnerError``.
+    """
+    # Local import: decisions imports nothing from runner, so this is acyclic;
+    # keeping it function-local avoids a module-level runner→decisions edge.
+    from review.decisions import complete_review_if_resolved
+
+    try:
+        run_review(submission_id, provider_factory=provider_factory)
+    finally:
+        try:
+            with SessionLocal() as session:
+                complete_review_if_resolved(
+                    session, submission_id=submission_id, user_id=None
+                )
+                session.commit()
+        except Exception:  # never mask the runner result; surface for ops
+            log.exception(
+                "review finalize failed for submission %s", submission_id
+            )
 
 
 def _preflight(
