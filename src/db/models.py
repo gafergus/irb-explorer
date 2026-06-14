@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -447,9 +447,15 @@ class ReviewCheck(Base):
     check_id: Mapped[str] = mapped_column(
         String(64), nullable=False
     )  # e.g. risks_minimized | required_docs | expedited_eligibility
+    # DUAL VOCABULARY (Task-5 API/frontend contract): this column holds
+    # ReviewOutcome enum values (pass | fail_major | fail_minor |
+    # not_applicable) for LLM-backed checks, BUT the review.required_docs
+    # vocabulary (complete | missing_required | missing_conditional) for the
+    # single check_id == "required_docs" row. Consumers MUST branch on
+    # check_id — never parse `outcome` as a single enum across all rows.
     outcome: Mapped[str] = mapped_column(
         String(16), nullable=False
-    )  # pass | fail_major | fail_minor | not_applicable
+    )  # see DUAL VOCABULARY note above
     evidence_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
     reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
     confidence: Mapped[str | None] = mapped_column(
@@ -464,6 +470,18 @@ class ReviewCheck(Base):
     )
     prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Severity(StrEnum):
+    """Finding severity, derived from the failing :class:`ReviewOutcome`.
+
+    ``fail_major`` → :attr:`MAJOR`, ``fail_minor`` → :attr:`MINOR`. The
+    runner builds ``Finding.severity`` from this enum; the column stays a
+    plain ``String(8)``.
+    """
+
+    MAJOR = "major"
+    MINOR = "minor"
 
 
 class FindingStatus(StrEnum):
@@ -494,6 +512,10 @@ class Finding(Base):
     """A deficiency raised by a failing Stage 4 review check + analyst HITL.
 
     Produced when a :class:`ReviewCheck` returns ``fail_major`` / ``fail_minor``.
+    At MVP the runner creates at most one PENDING finding per (submission,
+    check); the partial unique index ``uq_findings_pending_per_check`` enforces
+    this. The schema permits multiple terminal (dispositioned) findings per
+    check for future multi-finding support.
     ``finding_text`` is the LLM's deficiency description (product content; it
     never enters the cross-institutional signal stream). The analyst's
     disposition lands in ``status`` / ``modified_text`` / ``analyst_*``. Until
@@ -508,6 +530,21 @@ class Finding(Base):
     """
 
     __tablename__ = "findings"
+    __table_args__ = (
+        # At most one PENDING finding per (submission, check) — enforces the
+        # runner's one-pending-finding-per-check invariant at the DB layer.
+        # Partial/filtered index leaves room for multiple TERMINAL findings
+        # per check (future multi-finding support). Both SQLite and Postgres
+        # support filtered indexes via the *_where dialect kwargs.
+        Index(
+            "uq_findings_pending_per_check",
+            "submission_id",
+            "check_id",
+            unique=True,
+            sqlite_where=text("status = 'pending'"),
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     submission_id: Mapped[str] = mapped_column(
