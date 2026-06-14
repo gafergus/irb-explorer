@@ -18,6 +18,7 @@ from db.models import (
     Severity,
     StageApplicability,
     StageName,
+    Submission,
     SubmissionStage,
 )
 from db.session import SessionLocal
@@ -29,16 +30,56 @@ from review.decisions import (
     decide_finding,
     review_completion_state,
 )
+from review.routing import checks_for
 from telemetry.catalog import load_catalog
+
+#: Default review type for the seeded submission. ``convened_other`` walks the
+#: full 8-check §46.111 route, so completion requires those 8 + required_docs
+#: ALL to have produced rows (the post-fix semantics).
+_REVIEW_TYPE = "convened_other"
 
 # ---------------------------------------------------------------------------
 # Seeding
 # ---------------------------------------------------------------------------
 
 
-def _seed() -> str:
-    """Review-applicable submission (no docs needed). Returns submission id."""
-    return seed_submission([], applicable_stage=StageName.REVIEW)
+def _seed(review_type: str = _REVIEW_TYPE) -> str:
+    """Review-applicable submission with a confirmed triage classification (no
+    docs needed). The classification is required because completion now keys
+    the expected-check set off the review type. Returns submission id."""
+    submission_id = seed_submission([], applicable_stage=StageName.REVIEW)
+    with SessionLocal() as s:
+        sub = s.get(Submission, submission_id)
+        sub.triage_classification = review_type
+        s.commit()
+    return submission_id
+
+
+def _fill_expected_checks(
+    submission_id: str,
+    *,
+    review_type: str = _REVIEW_TYPE,
+    skip: set[str] | None = None,
+) -> None:
+    """Fabricate a passing ReviewCheck row for every expected check of
+    ``review_type`` (the LLM route + required_docs) that is not already added
+    and not in ``skip``. Lets a completion test provide the full expected set
+    so the ONLY reason a check is unresolved/missing is the thing under test.
+    """
+    skip = skip or set()
+    with SessionLocal() as s:
+        present = {
+            c.check_id
+            for c in s.query(ReviewCheck)
+            .filter_by(submission_id=submission_id)
+            .all()
+        }
+    for check_id in checks_for(review_type):
+        if check_id in present or check_id in skip:
+            continue
+        _add_check(submission_id, check_id, ReviewOutcome.PASS.value)
+    if "required_docs" not in present and "required_docs" not in skip:
+        _add_check(submission_id, "required_docs", "complete")
 
 
 def _add_check(
@@ -361,6 +402,9 @@ def test_finding_not_found_raises():
 
 def test_last_finding_terminal_completes_review_and_activates_determination():
     submission_id, finding_id = _seed_one_fail()
+    # Every other expected §46.111 check + required_docs ran and passed, so the
+    # failing check's terminal disposition is the last thing blocking completion.
+    _fill_expected_checks(submission_id, skip={"risks_minimized"})
     _decide(
         submission_id,
         finding_id,
@@ -391,6 +435,11 @@ def test_second_pending_finding_blocks_completion():
         rc2,
         severity=Severity.MINOR.value,
     )
+    # All other expected checks ran/passed, so the second pending finding is the
+    # ONLY thing blocking completion (not a missing check).
+    _fill_expected_checks(
+        submission_id, skip={"risks_minimized", "informed_consent"}
+    )
     _decide(submission_id, finding_id, FindingAction.ACCEPT)
 
     stages = _stages(submission_id)
@@ -404,6 +453,9 @@ def test_second_pending_finding_blocks_completion():
 
 def test_needs_pi_clarification_blocks_completion():
     submission_id, finding_id = _seed_one_fail()
+    # All other expected checks ran/passed, so the needs_clarification finding
+    # is the ONLY thing blocking completion (not a missing check).
+    _fill_expected_checks(submission_id, skip={"risks_minimized"})
     _decide(
         submission_id,
         finding_id,
@@ -421,6 +473,11 @@ def test_zero_finding_review_completes_via_helper():
     _add_check(submission_id, "informed_consent", ReviewOutcome.NOT_APPLICABLE.value)
     # required_docs row (no finding) — always resolved.
     _add_check(submission_id, "required_docs", "complete")
+    # Remaining expected §46.111 checks also ran and passed — completion now
+    # requires the FULL expected set to have produced rows.
+    _fill_expected_checks(
+        submission_id, skip={"risks_minimized", "informed_consent", "required_docs"}
+    )
 
     with SessionLocal() as s:
         state = complete_review_if_resolved(
@@ -440,7 +497,11 @@ def test_zero_finding_review_completes_via_helper():
 
 def test_no_checks_means_not_complete():
     submission_id = _seed()
-    assert _completion(submission_id).complete is False
+    state = _completion(submission_id)
+    assert state.complete is False
+    # convened_other route (8) + required_docs = 9 expected, all missing.
+    assert state.checks_expected == 9
+    assert state.checks_missing == 9
 
 
 def test_completion_counts():
@@ -453,10 +514,46 @@ def test_completion_counts():
     )
     state = _completion(submission_id)
     assert state.total_checks == 2
+    # 9 expected for convened_other; only 2 produced rows → 7 missing.
+    assert state.checks_expected == 9
+    assert state.checks_missing == 7
     assert state.findings_total == 2
     assert state.findings_pending == 2
     assert state.findings_terminal == 0
     assert state.complete is False
+
+
+def test_partial_run_missing_checks_blocks_completion():
+    """The core R5-review bug: a convened review with only 5 of 8 §46.111
+    checks present (3 failed to produce rows) — with all present checks
+    resolved — must NOT complete; checks_missing must report the gap, and the
+    determination stage must stay un-activated so the analyst re-runs."""
+    submission_id = _seed("convened_other")
+    route = checks_for("convened_other")
+    present_checks = route[:5]  # only 5 of 8 produced rows
+    for check_id in present_checks:
+        _add_check(submission_id, check_id, ReviewOutcome.PASS.value)
+    _add_check(submission_id, "required_docs", "complete")
+
+    state = _completion(submission_id)
+    assert state.complete is False
+    assert state.checks_expected == 9  # 8 route + required_docs
+    assert state.checks_missing == 3  # the 3 §46.111 checks with no row
+
+    # complete_review_if_resolved must not stamp the review or open Stage 5.
+    with SessionLocal() as s:
+        result = complete_review_if_resolved(
+            s, submission_id=submission_id, user_id="analyst-1"
+        )
+        s.commit()
+    assert result.complete is False
+    stages = _stages(submission_id)
+    assert stages[StageName.REVIEW.value].completed_at is None
+    assert (
+        stages[StageName.DETERMINATION.value].applicability
+        != StageApplicability.APPLICABLE.value
+    )
+    assert _events("stage.applicability_activated") == []
 
 
 def _completion(submission_id: str):
@@ -480,9 +577,9 @@ def test_required_docs_missing_required_does_not_block_completion():
     incidental again.
     """
     submission_id = _seed()
-    # One passing LLM-backed check — contributes to "at least one check exists"
-    _add_check(submission_id, "risks_minimized", ReviewOutcome.PASS.value)
-    # required_docs check with a non-passing (advisory) outcome and NO finding
+    # All expected §46.111 checks ran and passed...
+    _fill_expected_checks(submission_id, skip={"required_docs"})
+    # ...but the required_docs check carries a non-passing (advisory) outcome.
     _add_check(submission_id, "required_docs", "missing_required")
 
     # Completion state should be True even though required_docs is missing_required
@@ -490,7 +587,8 @@ def test_required_docs_missing_required_does_not_block_completion():
     assert state.complete is True, (
         "required_docs with missing_required must not block review completion"
     )
-    assert state.total_checks == 2
+    assert state.checks_missing == 0
+    assert state.total_checks == state.checks_expected
 
     # complete_review_if_resolved must activate determination
     with SessionLocal() as s:

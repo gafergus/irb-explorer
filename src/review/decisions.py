@@ -22,11 +22,14 @@ Semantics encoded here (design.md §3.3 constraint 3 + §7 + §21.9):
   workflow fact (content-free — enum fields + IDs only, never the finding
   prose); `signal.suggestion_dispositioned` records the content-free
   suggestion disposition (design.md §21.9).
-- **Completion.** When the LAST finding reaches a terminal status and every
-  ReviewCheck for the submission is resolved, the review stage completes
-  and the determination stage flips to applicable
-  (`stage.applicability_activated`). A review that produced zero findings
-  (all checks pass / not_applicable) completes the same way via
+- **Completion.** The review completes (and the determination stage flips to
+  applicable, `stage.applicability_activated`) ONLY when EVERY expected check
+  for the confirmed review type produced a row AND every present check is
+  resolved. So the LAST finding reaching a terminal status completes the
+  review only if no expected check is missing; a partial run (any check
+  failed to produce a row) leaves the review incomplete so the analyst can
+  re-run. A review that produced zero findings (all expected checks ran and
+  pass / not_applicable) completes the same way via
   `complete_review_if_resolved` (called by the POST run endpoint and
   internally by `decide_finding`).
 - **Sessions.** The caller owns the commit (the API layer commits); this
@@ -50,9 +53,11 @@ from db.models import (
     Severity,
     StageApplicability,
     StageName,
+    Submission,
     SubmissionStage,
 )
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
+from review.routing import checks_for
 from telemetry.catalog import load_catalog
 from telemetry.emit import emit_suggestion_dispositioned
 from telemetry.models import DispositionAction, SuggestionDispositioned
@@ -117,13 +122,25 @@ class FindingAlreadyDecidedError(FindingDecisionError):
 class ReviewCompletion:
     """Completion snapshot for a submission's Stage 4 review.
 
-    ``complete`` is True iff at least one ReviewCheck exists and every check
+    ``complete`` is True iff EVERY expected check for the submission's
+    confirmed review type produced a ReviewCheck row AND every present check
     is resolved (pass/not_applicable, the deterministic required_docs row, or
-    a finding with a terminal status). The counts feed the Task-5 API.
+    a finding with a terminal status). A partial run — any expected check
+    that failed to produce a row (provider/parse failure) — leaves
+    ``complete=False`` with ``checks_missing > 0`` so the analyst can re-run
+    before the determination gate opens; the system must not open the Stage 5
+    determination on a review that never evaluated some regulatory criteria
+    (design.md §3.3 constraint 3). The counts feed the Task-5 API.
+
+    ``checks_expected`` is the size of the expected set (route + required_docs)
+    for the confirmed review type; ``checks_missing`` is how many of those
+    produced no row. Both are 0 when the review type is unconfirmed.
     """
 
     complete: bool
     total_checks: int
+    checks_expected: int
+    checks_missing: int
     findings_total: int
     findings_pending: int
     findings_terminal: int
@@ -288,13 +305,29 @@ def review_completion_state(
 ) -> ReviewCompletion:
     """Compute the Stage 4 completion snapshot for a submission.
 
-    A ReviewCheck is *resolved* iff its outcome is pass / not_applicable, or
-    it is the ``required_docs`` check (always resolves regardless of outcome —
-    see branch below), or its Finding carries a terminal status (accepted /
-    modified / rejected). A `needs_pi_clarification` finding leaves its check
-    unresolved. The review is complete iff at least one ReviewCheck exists and
-    every check resolves.
+    Completion requires BOTH conditions:
+
+    1. **Every expected check produced a row.** The expected set is
+       ``checks_for(review_type) | {required_docs}`` for the submission's
+       confirmed triage classification. A per-check provider/parse failure
+       writes NO ReviewCheck row (the runner raises at the end), so a partial
+       run leaves ``expected - present`` non-empty. Any missing expected check
+       → ``complete=False`` (``checks_missing`` counts them). This stops the
+       Stage 5 determination gate from opening on a review that never
+       evaluated some regulatory criteria (design.md §3.3 constraint 3).
+    2. **Every present check is resolved.** A ReviewCheck is *resolved* iff its
+       outcome is pass / not_applicable, or it is the ``required_docs`` check
+       (always resolves regardless of outcome — advisory at Stage 4), or its
+       Finding carries a terminal status (accepted / modified / rejected). A
+       `needs_pi_clarification` finding leaves its check unresolved.
+
+    An unconfirmed review type (no triage classification) → ``complete=False``
+    (a review cannot be complete before its type is confirmed); the expected
+    set is unknowable, so ``checks_expected``/``checks_missing`` are 0.
     """
+    submission = session.get(Submission, submission_id)
+    review_type = submission.triage_classification if submission else None
+
     checks = (
         session.query(ReviewCheck)
         .filter_by(submission_id=submission_id)
@@ -309,7 +342,23 @@ def review_completion_state(
     findings_pending = sum(1 for f in findings if f.status not in _TERMINAL_STATUSES)
     findings_terminal = len(findings) - findings_pending
 
-    all_resolved = bool(checks)
+    if review_type is None:
+        # No confirmed type → expected set is unknowable; never complete.
+        return ReviewCompletion(
+            complete=False,
+            total_checks=len(checks),
+            checks_expected=0,
+            checks_missing=0,
+            findings_total=len(findings),
+            findings_pending=findings_pending,
+            findings_terminal=findings_terminal,
+        )
+
+    expected = set(checks_for(review_type)) | {_REQUIRED_DOCS_CHECK_ID}
+    present = {c.check_id for c in checks}
+    missing = expected - present
+
+    all_resolved = not missing  # any missing expected check → incomplete
     for check in checks:
         if check.outcome in _PASS_OUTCOMES:
             continue  # passed / not applicable — no finding to disposition
@@ -332,6 +381,8 @@ def review_completion_state(
     return ReviewCompletion(
         complete=all_resolved,
         total_checks=len(checks),
+        checks_expected=len(expected),
+        checks_missing=len(missing),
         findings_total=len(findings),
         findings_pending=findings_pending,
         findings_terminal=findings_terminal,

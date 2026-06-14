@@ -20,6 +20,7 @@ from db.models import (
     LLMCall,
     ReviewCheck,
     ReviewOutcome,
+    StageApplicability,
     StageName,
     Submission,
     SubmissionStage,
@@ -30,6 +31,7 @@ from review.runner import (
     ReviewRunnerError,
     checks_for,
     run_review,
+    run_review_and_finalize,
 )
 from review.schemas import ReviewCheckPayload
 from telemetry.catalog import load_catalog
@@ -391,6 +393,53 @@ def test_provider_exception_on_one_check_continues_and_raises():
     failed = _events("review.check_failed", submission_id)
     assert len(failed) == 1
     assert "network timeout" in failed[0].payload["reason"]
+
+
+# --------------------------------------------------------------------------
+# Finalize: partial run must NOT complete the review
+# --------------------------------------------------------------------------
+
+
+def _stage(submission_id: str, stage_name: str) -> SubmissionStage:
+    with SessionLocal() as s:
+        row = s.scalars(
+            select(SubmissionStage).where(
+                SubmissionStage.submission_id == submission_id,
+                SubmissionStage.stage_name == stage_name,
+            )
+        ).one()
+        s.expunge(row)
+    return row
+
+
+def test_finalize_after_partial_run_leaves_review_incomplete():
+    """R5-review fix: a convened run where 3 of 8 §46.111 checks fail to
+    produce rows (the surviving 5 + required_docs all pass) must NOT complete
+    the review or activate the determination stage — finalize is a no-op
+    because expected checks are missing."""
+    submission_id = _seed("convened_other", docs=_default_docs())
+    route = checks_for("convened_other")
+    # First 3 checks: garbage twice each → no rows. Remaining 5 pass.
+    responses: list[str] = []
+    for _ in range(3):
+        responses += [_GARBAGE, _GARBAGE]
+    responses += [_PASS] * (len(route) - 3)
+
+    with pytest.raises(ReviewRunnerError, match="check.*failed"):
+        run_review_and_finalize(
+            submission_id, provider_factory=make_factory(_seq(responses))
+        )
+
+    checks = _checks(submission_id)
+    for missing in route[:3]:
+        assert missing not in checks  # the 3 failed checks produced no row
+    assert REQUIRED_DOCS_CHECK_ID in checks
+
+    review = _stage(submission_id, StageName.REVIEW.value)
+    assert review.completed_at is None
+    determination = _stage(submission_id, StageName.DETERMINATION.value)
+    assert determination.applicability != StageApplicability.APPLICABLE.value
+    assert _events("stage.applicability_activated", submission_id) == []
 
 
 # --------------------------------------------------------------------------
