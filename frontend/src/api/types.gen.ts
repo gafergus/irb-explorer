@@ -371,6 +371,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions/{submission_id}/review/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Review Checks
+         * @description Queue the Stage 4 review checks for this submission.
+         *
+         *     Synchronous refusals (409) — see module docstring: the review stage must
+         *     be applicable (triage confirmed, not short-circuited), and the review
+         *     stage must not already be completed.
+         */
+        post: operations["run_review_checks_api_submissions__submission_id__review_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review State
+         * @description Current Stage 4 state — 200 with empty checks when not yet run.
+         *
+         *     Pure read: never calls ``complete_review_if_resolved``.
+         */
+        get: operations["get_review_state_api_submissions__submission_id__review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/review/findings/{finding_id}/disposition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disposition Finding
+         * @description Record the analyst's HITL disposition on one Stage 4 finding.
+         *
+         *     `user_id` on the audit events is the analyst's email; `user_id_fk` is the
+         *     `users.id` FK stored on the finding row. The decisions module only flushes
+         *     — this endpoint commits (which also persists any review-stage completion
+         *     triggered by dispositioning the last finding).
+         */
+        post: operations["disposition_finding_api_submissions__submission_id__review_findings__finding_id__disposition_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/studies": {
         parameters: {
             query?: never;
@@ -742,6 +813,61 @@ export interface components {
             /** Guidelines Url */
             guidelines_url?: string | null;
         };
+        /** FindingDispositionIn */
+        FindingDispositionIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accept" | "modify" | "reject" | "needs_clarification";
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Modified Text */
+            modified_text?: string | null;
+            /** Modified Severity */
+            modified_severity?: ("major" | "minor") | null;
+        };
+        /**
+         * FindingOut
+         * @description Wire shape of one Stage 4 finding + analyst disposition.
+         *
+         *     ``finding_text`` is product content (the LLM's deficiency description) —
+         *     permitted in the API response; it never enters the cross-institutional
+         *     signal stream.
+         */
+        FindingOut: {
+            /** Id */
+            id: string;
+            /** Check Id */
+            check_id: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "major" | "minor";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "modified" | "rejected" | "needs_pi_clarification";
+            /** Finding Text */
+            finding_text: string;
+            /** Modified Text */
+            modified_text: string | null;
+            /** Evidence Excerpt */
+            evidence_excerpt: string | null;
+            /** Citation Section Id */
+            citation_section_id: string | null;
+            /** Analyst Reason Code */
+            analyst_reason_code: string | null;
+            /** Analyst Decided At */
+            analyst_decided_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** GateDecisionIn */
         GateDecisionIn: {
             /**
@@ -835,9 +961,9 @@ export interface components {
          *     they will move into this model when the admin panel ships credential
          *     editing UI.
          *
-         *     Per-call-type entries (``jurisdictional_*``, ``triage_*``) let operators
-         *     route a specific call type to a different provider/model than the
-         *     default.
+         *     Per-call-type entries (``jurisdictional_*``, ``triage_*``, ``review_*``)
+         *     let operators route a specific call type to a different provider/model
+         *     than the default.
          */
         LLMSettings: {
             /**
@@ -873,6 +999,35 @@ export interface components {
              * @default claude-opus-4-8
              */
             triage_model: string;
+            /**
+             * Review Provider
+             * @default anthropic_direct
+             * @enum {string}
+             */
+            review_provider: "anthropic_direct" | "anthropic_bedrock" | "anthropic_vertex" | "openai_direct" | "azure_openai";
+            /**
+             * Review Model
+             * @default claude-opus-4-8
+             */
+            review_model: string;
+        };
+        /**
+         * RequiredDocsOut
+         * @description Wire shape of the deterministic ``required_docs`` check.
+         *
+         *     Distinct from :class:`ReviewCheckOut` because its outcome vocabulary
+         *     (complete | missing_required | missing_conditional) is NOT the per-check
+         *     pass/fail enum — the DUAL VOCABULARY split (Task-5 contract). Built from
+         *     the ``required_docs`` ReviewCheck row's attributes (from_attributes).
+         */
+        RequiredDocsOut: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "complete" | "missing_required" | "missing_conditional";
+            /** Reasoning */
+            reasoning: string | null;
         };
         /**
          * RequirementsGapsOut
@@ -924,6 +1079,91 @@ export interface components {
              * @default 0 3 * * *
              */
             sweep_cron: string;
+        };
+        /**
+         * ReviewCheckOut
+         * @description Wire shape of one LLM-backed Stage 4 review check (.111 / eligibility).
+         *
+         *     ``outcome`` is the per-check :class:`ReviewOutcome` vocabulary. The
+         *     deterministic ``required_docs`` check is NOT serialized here — it carries a
+         *     different outcome vocabulary and is split out into
+         *     :class:`RequiredDocsOut`. See the DUAL VOCABULARY note on
+         *     ``ReviewCheck.outcome`` in db/models.py.
+         */
+        ReviewCheckOut: {
+            /** Check Id */
+            check_id: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "pass" | "fail_major" | "fail_minor" | "not_applicable";
+            /** Evidence Excerpt */
+            evidence_excerpt: string | null;
+            /** Reasoning */
+            reasoning: string | null;
+            /** Confidence */
+            confidence: ("low" | "medium" | "high") | null;
+            /** Citation Section Id */
+            citation_section_id: string | null;
+            /** Prompt Version */
+            prompt_version: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * ReviewCompletionOut
+         * @description Wire shape mirroring the ``review.decisions.ReviewCompletion`` dataclass.
+         *
+         *     ``checks_missing`` > 0 means some expected checks produced no row (a
+         *     partial/failed run); the review is not complete and the frontend should
+         *     surface "N checks did not run — re-run required".
+         */
+        ReviewCompletionOut: {
+            /** Complete */
+            complete: boolean;
+            /** Total Checks */
+            total_checks: number;
+            /** Checks Expected */
+            checks_expected: number;
+            /** Checks Missing */
+            checks_missing: number;
+            /** Findings Total */
+            findings_total: number;
+            /** Findings Pending */
+            findings_pending: number;
+            /** Findings Terminal */
+            findings_terminal: number;
+        };
+        /**
+         * ReviewState
+         * @description Stage 4 view-model: LLM checks (ROUTING order) + required_docs split
+         *     out + findings + stage state + completion snapshot.
+         *
+         *     ``checks`` excludes the ``required_docs`` row (that lands in
+         *     ``required_docs``, null until the run produces it). ``review_type`` is the
+         *     confirmed triage classification, null until triage is confirmed.
+         */
+        ReviewState: {
+            /** Submission Id */
+            submission_id: string;
+            /** Review Type */
+            review_type: string | null;
+            /** Checks */
+            checks: components["schemas"]["ReviewCheckOut"][];
+            required_docs: components["schemas"]["RequiredDocsOut"] | null;
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            /** Stage Applicability */
+            stage_applicability: string;
+            /** Stage Entered At */
+            stage_entered_at: string | null;
+            /** Stage Completed At */
+            stage_completed_at: string | null;
+            completion: components["schemas"]["ReviewCompletionOut"];
         };
         /** RolePatch */
         RolePatch: {
@@ -1105,6 +1345,7 @@ export interface components {
             corpus_version?: string | null;
             jurisdictional?: components["schemas"]["JurisdictionalState"] | null;
             triage?: components["schemas"]["TriageState"] | null;
+            review?: components["schemas"]["ReviewState"] | null;
         };
         /** SubmissionOut */
         SubmissionOut: {
@@ -2098,6 +2339,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TriageClassificationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_review_checks_api_submissions__submission_id__review_run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_review_state_api_submissions__submission_id__review_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disposition_finding_api_submissions__submission_id__review_findings__finding_id__disposition_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FindingDispositionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingOut"];
                 };
             };
             /** @description Validation Error */

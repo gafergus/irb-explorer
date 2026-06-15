@@ -128,7 +128,7 @@ def build_review_state(session: Session, submission_id: str) -> ReviewState:
         FindingOut.model_validate(f)
         for f in session.query(Finding)
         .filter_by(submission_id=submission_id)
-        .order_by(Finding.created_at)
+        .order_by(Finding.created_at, Finding.id)
         .all()
     ]
 

@@ -11,6 +11,7 @@ import {
 import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { JurisdictionalPanel } from "@/components/JurisdictionalPanel";
 import { TriagePanel } from "@/components/TriagePanel";
+import { ReviewPanel } from "@/components/ReviewPanel";
 import { StageStepper, type Stage, type StageName } from "@/components/StageStepper";
 import { useStudy, useSubmitForReview } from "@/hooks/useStudies";
 import { cn } from "@/lib/utils";
@@ -83,6 +84,21 @@ export default function StudyPage() {
   // surface a loading state correctly.
   const showTriage = !isDraft && !!submission && !!triageStage;
 
+  // Review stage applicability — derive from the submission's stages array,
+  // mirroring the triage derivation. The review stage becomes `applicable`
+  // only after triage is confirmed; it is `not_applicable` when short-
+  // circuited at Stage 2. The panel itself gates on `reviewApplicable` to hide
+  // when not applicable; we render it whenever the stage row exists so it can
+  // surface its loading state correctly.
+  const reviewStage = (submission?.stages ?? []).find(
+    (s) => s.stage_name === "review",
+  );
+  const reviewApplicable =
+    !isDraft &&
+    !!submission &&
+    reviewStage?.applicability === "applicable";
+  const showReview = !isDraft && !!submission && !!reviewStage;
+
   return (
     <div className="mx-auto max-w-5xl p-8 space-y-6">
       <header className="flex items-baseline justify-between">
@@ -135,6 +151,14 @@ export default function StudyPage() {
           submissionId={submission.id}
           studyId={study.id}
           triageApplicable={triageApplicable}
+        />
+      )}
+
+      {showReview && (
+        <ReviewPanel
+          submissionId={submission.id}
+          studyId={study.id}
+          reviewApplicable={reviewApplicable}
         />
       )}
 

@@ -1,0 +1,102 @@
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+
+import type { components } from "@/api/types.gen";
+
+type ReviewState = components["schemas"]["ReviewState"];
+type FindingOut = components["schemas"]["FindingOut"];
+type FindingDispositionIn = components["schemas"]["FindingDispositionIn"];
+
+const BASE = "/api/submissions";
+
+async function jsonOrThrow<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`${res.status}: ${text || res.statusText}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+/** Fetch Stage 4 review state for a submission. Polls at ~3 s while the panel
+ *  is visible, stops polling once the review is complete or the stage has a
+ *  completed_at timestamp. */
+export function useReview(submissionId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["submissions", submissionId, "review"],
+    // Hidden panels (review stage not applicable, e.g. short-circuited or
+    // pre-triage submissions) must not poll — the component renders null but
+    // the hook still runs, so gating happens here.
+    enabled,
+    queryFn: async () =>
+      jsonOrThrow<ReviewState>(
+        await fetch(`${BASE}/${submissionId}/review`),
+      ),
+    refetchInterval: (query) => {
+      const data = query.state.data as ReviewState | undefined;
+      if (!data) return 3000;
+      if (data.completion.complete) return false;
+      if (data.stage_completed_at) return false;
+      return 3000;
+    },
+  });
+}
+
+/** POST .../review/run — returns 202 {status: "queued"} */
+export function useRunReview(submissionId: string, studyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      jsonOrThrow<{ status: string }>(
+        await fetch(`${BASE}/${submissionId}/review/run`, {
+          method: "POST",
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({
+        queryKey: ["submissions", submissionId, "review"],
+      });
+      qc.invalidateQueries({ queryKey: ["studies", studyId] });
+    },
+  });
+}
+
+/** POST .../review/findings/{finding_id}/disposition — records the analyst's
+ *  HITL disposition on one finding. */
+export function useDisposeFinding(submissionId: string, studyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      findingId,
+      body,
+    }: {
+      findingId: string;
+      body: FindingDispositionIn;
+    }) =>
+      jsonOrThrow<FindingOut>(
+        await fetch(
+          `${BASE}/${submissionId}/review/findings/${findingId}/disposition`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+        ),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({
+        queryKey: ["submissions", submissionId, "review"],
+      });
+      qc.invalidateQueries({ queryKey: ["studies", studyId] });
+    },
+    onError: () => {
+      // On 409 (already decided) or other errors, refresh review state so the
+      // controls reflect whatever was actually persisted.
+      qc.invalidateQueries({
+        queryKey: ["submissions", submissionId, "review"],
+      });
+    },
+  });
+}
