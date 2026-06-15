@@ -11,41 +11,47 @@ to specific document text and a specific regulatory section. Letters are
 
 See [design.md](design.md) for the full design.
 See [SME_REVIEW.md](SME_REVIEW.md) for the cited regulatory write-up plus
-the new v0.4 governance topics (branding extraction policy, auth +
-retention + multi-provider LLM) the SMEs are validating.
+the governance topics the SMEs have validated (branding extraction
+policy, auth + retention + multi-provider LLM) and the v0.5 signal
+substrate — the second cross-cutting subsystem alongside branding,
+carrying content-free cross-institutional telemetry.
 See [SME_ROADMAP.md](SME_ROADMAP.md) for the SME-facing rebuild walkthrough
 (Phases R1–R8).
 See [DEMO.md](DEMO.md) for the demo + video-recording guide.
 
 ## Status
 
-Phases **R1, R2, and most of R8 (auth + admin + retention + deploy infra)**
-have shipped. R3 is staged behind SME sign-off on the jurisdictional
-prompts and letter drafts. The latest substantive landing is the
-**adaptive institution branding** feature (PR #2): a setup wizard at
-`/admin/brand` extracts colors, typography, and logo from the
-institution's website via a hybrid scraper + Claude vision pass,
-WCAG-AA-enforced, then themes the entire UI from the confirmed kit.
+**Stages 1–4 are built.** Phases R1, R2, R3 (Stage 2 jurisdictional
+gates), R4 (Stage 3 triage + retention re-anchor), R5 (Stage 4 review
+runner), most of R8 (auth + admin + retention + deploy infra), the
+**adaptive institution branding** cross-cut, and the **v0.5 signal
+substrate** have all shipped. Only R6 (Stage 5 determination + letters)
+and R7 (Stage 6 post-approval) remain. The branding feature (PR #2)
+adds a setup wizard at `/admin/brand` that extracts colors, typography,
+and logo from the institution's website via a hybrid scraper + Claude
+vision pass, WCAG-AA-enforced, then themes the entire UI from the
+confirmed kit.
 
 | Phase | What lands | Status |
 |-------|------------|--------|
 | v0.1 Phase 1–3 | Walking skeleton + corpus + de-id | ✅ shipped |
 | **R1** | Doc + scaffold realignment + MCP wiring + frontend skeleton | ✅ shipped |
 | **R2** | JSON API for existing capabilities + IntakePanel + Study layer + multi-doc intake | ✅ shipped |
-| Gate prompts + letter drafts | 3 jurisdictional prompts + 6 letter templates | ✅ drafted (SME review pending) |
-| **R3** | Stage 2 — Jurisdictional Determinations + short-circuit runner | ⛔ blocked on SME sign-off |
-| R4 | Stage 3 — Triage & Classification (7 review types) | planned |
-| R5 | Stage 4 — Review (§ 46.111 walk + exempt + expedited + required-docs matrix) | planned |
-| R6 | Stage 5 — Determination + PI revision loop + letter generator | planned |
+| **v0.5 signal substrate** | Content-free cross-institutional telemetry (`src/telemetry/`) + Signal admin tab | ✅ shipped (PR #11) |
+| **R3** | Stage 2 — Jurisdictional Determinations + short-circuit runner | ✅ shipped (PR #13) |
+| **R4** | Stage 3 — Triage & Classification (7 review types) + retention re-anchor | ✅ shipped (PR #14) |
+| **R5** | Stage 4 — Review (§ 46.111 walk + exempt + expedited + required-docs check) | ✅ shipped (PR #15) |
+| R6 | Stage 5 — Determination + PI revision loop + letter generator | ⏳ next (blocked on E2 stipulation conventions) |
 | R7 | Stage 6 — Post-Approval Oversight (CR / Amendment / RNI) | planned |
 | **R8 (partial)** | Auth + admin panel + retention sweeper + multi-provider LLM + Dockerfile + GHA build-image | ✅ shipped early |
 | **Branding** (cross-cut) | URL-driven institution-skin setup wizard | ✅ shipped |
 
-**187 tests passing.** `45 CFR 46` corpus pinned to the **eCFR
-2026-04-28 snapshot** (49 sections across Subparts A–E, refreshed via
-the eCFR MCP, corpus version 0.2.0). 13 v0.1 review checks + 3 v0.2
-jurisdictional gates = **16 checks** mapped to citations, all verified
-to resolve.
+**613 tests passing** (+ 1 pre-existing skip). `45 CFR 46` corpus
+pinned to the **eCFR 2026-05-07 snapshot** (49 sections across Subparts
+A–E, refreshed via the eCFR MCP, corpus version 0.5.0) plus 3
+SME-approved OHRP guidance docs. 13 v0.1 review checks + 3 jurisdictional
+gates = **16 checks** mapped to **25 citations**, all verified to
+resolve.
 
 ## Quick Start
 
@@ -53,7 +59,7 @@ to resolve.
 make install                     # creates .venv, installs deps + spaCy model
 make fixtures                    # downloads + verifies fixture PDFs
 make refresh-corpus              # pulls 45 CFR 46 from eCFR MCP (one-time)
-make db-upgrade                  # applies alembic migrations 0001 → 0011
+make db-upgrade                  # applies alembic migrations 0001 → 0014
 make dev                         # FastAPI on http://127.0.0.1:8000
 
 # In a second terminal:
@@ -79,7 +85,7 @@ BRAND_ADMIN_ENABLED=true make dev
 Run tests:
 
 ```bash
-make test                                     # backend (~70s; 187 tests)
+make test                                     # backend (~70s; 613 tests)
 cd frontend && npm run typecheck              # frontend
 cd frontend && npm run build                  # production bundle (vite)
 ```
@@ -88,15 +94,21 @@ Validate the regulatory citation registry:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
-# → OK — 22 citations across 13 checks all resolve.
+# → OK — 25 citations across 16 checks all resolve.
+```
+
+Validate the signal suggestion catalog (v0.5):
+
+```bash
+PYTHONPATH=src .venv/bin/python -m telemetry.check_catalog validate
 ```
 
 Check for upstream regulatory drift (informational only):
 
 ```bash
 make verify-corpus-current
-# → pinned: 2026-04-28
-#   latest: 2026-04-28
+# → pinned: 2026-05-07
+#   latest: 2026-05-07
 #   drift:  none
 ```
 
@@ -113,7 +125,7 @@ refresh PR):
 
 ```bash
 make verify-mcp
-# → OK — pin=2026-04-28, 46.111 heading '§ 46.111 Criteria…', 17 paragraphs.
+# → OK — pin=2026-05-07, 46.111 heading '§ 46.111 Criteria…', 17 paragraphs.
 ```
 
 ## Layout
@@ -123,30 +135,41 @@ src/                  Python source (flat layout — no nested package dir)
   app.py              FastAPI factory (mounts JSON API + frontend dist when SERVE_FRONTEND=True)
   config.py           Pydantic Settings
   pipeline.py         Background-task orchestration + stage applicability rules
-  db/                 SQLAlchemy models + session (Study, Submission, Document, LLMCall,
-                      AuditEvent, SubmissionStage, User, AppSetting, InstitutionBrand,
-                      BrandKitVersion, BrandAsset)
+  db/                 SQLAlchemy models + session (Study [+ closed_at], Submission, Document,
+                      LLMCall, AuditEvent, SubmissionStage, JurisdictionalCheck,
+                      TriageClassification, ReviewCheck, Finding, User, AppSetting,
+                      InstitutionBrand, BrandKitVersion, BrandAsset)
   ingest/             Upload + storage helpers
   parsing/            Docling parser + Schedule of Assessments detector
   deidentify/         Presidio + LLM verification with API-error fallback
   corpus/             Section-keyed loader + check-to-section validator
   llm/                Multi-provider LLM gateway (audit-logged) + versioned prompts
     client.py         call() + call_vision() entry points
+    parsing.py        Shared strict-JSON LLM response parsing (extracted from runners)
     providers/        anthropic_p.py + openai_p.py + base Protocol
     prompts/
       phi_verification.py                  v1 (shipped)
-      jurisdictional_is_research.py        v1-draft (Gate A — SME pending)
-      jurisdictional_human_subjects.py     v1-draft (Gate B — SME pending)
-      jurisdictional_institution_engaged.py v1-draft (Gate C — SME pending)
+      jurisdictional_is_research.py        v1 (Gate A — SME-approved B1)
+      jurisdictional_human_subjects.py     v1 (Gate B — SME-approved B1)
+      jurisdictional_institution_engaged.py v2 (Gate C — SME-approved B1)
+      triage_classifier.py                 v1 (Stage 3 — C4/C2/C3 policy)
+      check_shared.py                      shared review-check scaffolding
+      check_*.py (×10)                     8 §46.111 checks + exempt_eligibility
+                                           + expedited_eligibility (v1 from D1 guidance)
       brand_extract.py                     v1 (used by branding pipeline)
   audit/              Append-only event log
   auth/               OIDC sign-in, session lifecycle, oidc.py
-  api/                JSON API routes (R2: studies + submissions; v0.3.x: auth, admin, health)
-    admin/            Admin panel endpoints — auth/storage/llm/retention settings
+  api/                JSON API routes (R2: studies + submissions; v0.3.x: auth, admin, health;
+                      R3–R5: jurisdictional, triage, review)
+    admin/            Admin panel endpoints — auth/storage/llm/retention/signal settings
     auth.py           OIDC sign-in / callback / sign-out
     health.py         /api/healthz
-    studies.py        Study CRUD + document upload
+    studies.py        Study CRUD + document upload + close
     submissions.py    Submission CRUD
+    stages.py         Stage applicability rows
+    jurisdictional.py Stage 2 run / state / per-gate decision (R3)
+    triage.py         Stage 3 run / state / decision (R4)
+    review.py         Stage 4 run / state + finding disposition (R5)
   branding/           Institution-skin extraction pipeline
     extractor.py      Playwright headless render
     scraper.py        DOM/CSS/manifest scraping (no network, no browser)
@@ -157,15 +180,22 @@ src/                  Python source (flat layout — no nested package dir)
     css.py            BrandKit → :root CSS variable block renderer
     models.py         Pydantic BrandKit, FontRef, BrandKitCandidates
   ecfr_mcp/           eCFR MCP client (refresh + drift-check only — never runtime)
-  letters/            Letter generator (R6) + 6 v1-draft templates
+  letters/            6 SME-approved templates (B2/E1); generator is R6 (not built)
     templates/        not_research, nhsr, not_engaged, approved, contingent,
-                      deferred_disapproved (all SME pending)
-  jurisdictional/     Stage 2 runner (R3, empty)
-  triage/             Stage 3 classifier (R4, empty)
-  review/             Stage 4 — exempt / expedited / full_board pathways (R5, empty)
+                      deferred_disapproved (SME-approved)
+  jurisdictional/     Stage 2 runner + decisions + schemas (R3, BUILT)
+  triage/             Stage 3 classifier + decisions + document_requirements (R4, BUILT)
+  review/             Stage 4 runner + decisions + routing + schemas + constants (R5, BUILT)
+                      type-based routing: exempt → exempt_eligibility; expedited_* →
+                      expedited_eligibility; convened_* → 8 §46.111 checks; ALL → required_docs
   determination/      Stage 5 — outcome workflow + PI revision loop (R6, empty)
   postapproval/       Stage 6 — CR / amendment / RNI handlers (R7, empty)
+  submission_text.py  Shared submission-text assembly (extracted from runners)
+  telemetry/          Content-free signal subsystem (v0.5): catalog loader, signal.*
+                      emitters, consent-gated export, per-instance ID (named telemetry,
+                      not signal, to avoid shadowing the stdlib module)
   retention/          Scheduled sweeper + tombstones for documents and llm_calls
+                      (re-anchored on study closure per G4)
   settings/           Fernet-encrypted runtime config store
   web/                Static-files mount + brand_routes.py
     brand_routes.py   /api/brand/active + /api/admin/brand/* endpoints
@@ -174,7 +204,8 @@ frontend/             React + Vite + TypeScript + Tailwind + shadcn/ui
   src/pages/          DashboardPage, NewStudyPage, StudyPage, AdminPage,
                       admin/BrandSetupPage
   src/components/     StageStepper, DocumentsPanel, ThemeProvider,
-                      BrandLogo, OrgName
+                      JurisdictionalPanel (R3), TriagePanel (R4),
+                      ReviewPanel + review-shared (R5)
   src/components/ui/  shadcn/ui primitives — Button, Card, Input, Label,
                       Select, Tabs (owned in repo)
   src/api/            generated types.gen.ts + typed fetch client + admin.ts
@@ -183,10 +214,12 @@ frontend/             React + Vite + TypeScript + Tailwind + shadcn/ui
 
 corpus/               Pinned regulatory corpus (committed text)
   cfr_45_46/          49 section files, frontmatter-keyed
-  cfr_45_46/_meta.yaml  eCFR snapshot pin date (currently 2026-04-28)
-  ohrp_guidance/      empty pending SME selection (R3 Gate C blocker)
+  cfr_45_46/_meta.yaml  eCFR snapshot pin date (currently 2026-05-07)
+  ohrp_guidance/      3 SME-approved docs (engagement of institutions, informed-consent
+                      FAQ, vulnerable-populations FAQ) — A2-resolved
   check_to_section.yaml  hand-authored review-check → CFR section map
   document_requirements.yaml  7-review-type × 12-document-kind matrix (v0.3)
+  suggestion_catalog.yaml  SME-owned signal suggestion-ID + reason-code taxonomy (v0.5)
   REFRESH_LOG.md      most recent refresh report
   VERSION             corpus semver
 
@@ -197,9 +230,11 @@ scripts/
   verify_brand_current.py  re-extracts active brand kit's source_url and diffs
   verify_mcp.py            smoke test of the eCFR MCP server
 
-alembic/              DB migrations (0001 init → 0011 retention_tombstones)
+alembic/              DB migrations (0001 init → 0014 review_checks_and_findings;
+                      0012 jurisdictional_checks, 0013 triage_and_study_closure,
+                      0014 review_checks_and_findings)
 
-tests/                Pytest suite + fixtures (187 tests; PDF binaries gitignored)
+tests/                Pytest suite + fixtures (613 tests; PDF binaries gitignored)
   api/                JSON API shape tests + admin/
   auth/               OIDC + session lifecycle
   branding/           Pydantic models, scraper, palette, contrast, pipeline,
@@ -207,10 +242,14 @@ tests/                Pytest suite + fixtures (187 tests; PDF binaries gitignore
   corpus/             loader + check-mapping validator
   deidentify/         Presidio + LLM verification (stubbed Anthropic)
   ingest/             upload + storage
+  jurisdictional/     Stage 2 runner + decisions + short-circuit (R3)
+  triage/             Stage 3 classifier + decisions (R4)
+  review/             Stage 4 runner + routing + finding dispositions (R5)
+  telemetry/          signal catalog + content-free invariant + export (v0.5)
   letters/            Letter template + jurisdictional prompt structure guards
   llm/                multi-provider tests
   parsing/            Docling parser baseline
-  retention/          sweeper + tombstones
+  retention/          sweeper + tombstones (study-closure anchoring)
   settings/           encrypted store round-trip
 
 .github/workflows/build-image.yml   multi-arch (amd64+arm64) Docker build,
@@ -239,28 +278,31 @@ Stage 1 Intake
   → De-identify (Presidio + LLM verification, API-error fallback)
                 │
                 ▼
-Stage 2 Jurisdictional Determinations         (gates drafted, runner R3)
-  Gate A: Is it research?      → No: short-circuit + draft "Not Research" letter
-  Gate B: Human subjects?      → No: short-circuit + draft NHSR letter
-  Gate C: Institution engaged? → No: short-circuit + draft "Not Engaged" letter
+Stage 2 Jurisdictional Determinations         (R3 — built)
+  Gate A: Is it research?      → No: short-circuit (letter draft is R6)
+  Gate B: Human subjects?      → No: short-circuit (letter draft is R6)
+  Gate C: Institution engaged? → No: short-circuit (letter draft is R6)
+  (all three gates always run; analyst accepts / overrides / needs-clarification)
                 │
                 ▼
-Stage 3 Triage & Classification (HITL)         (R4)
+Stage 3 Triage & Classification (HITL)         (R4 — built)
   7 review types: Exempt / Expedited (Other|Drug|Device) / Convened (Other|Drug|Device)
+  Single classification; analyst accepts or modifies; confirmed triage immutable
                 │
                 ▼
-Stage 4 Review                                 (R5)
-  Required-docs check vs corpus/document_requirements.yaml
-  Pathway-specific: exempt / expedited / full_board (walks § 46.111)
-  Findings workspace with source-document highlighting
+Stage 4 Review                                 (R5 — built)
+  Deterministic required-docs check vs corpus/document_requirements.yaml (advisory — D4)
+  Type-routed checks: exempt → exempt_eligibility; expedited_* → expedited_eligibility;
+  convened_* → the 8 § 46.111 checks
+  Findings workspace with analyst dispositions (accept/modify/reject/needs_clarification)
                 │
                 ▼
-Stage 5 Determination (HITL)                   (R6)
+Stage 5 Determination (HITL)                   (R6 — next)
   Approved | Contingent (→ PI revision loop) | Deferred | Disapproved
   Letter drafted; analyst confirms before issuance
                 │
                 ▼
-Stage 6 Post-Approval Oversight                (R7)
+Stage 6 Post-Approval Oversight                (R7 — planned)
   Continuing Review · Amendments · Reportable New Information (RNI)
   (each is a child submission linked to the parent study)
 ```
@@ -303,7 +345,7 @@ configured via the admin panel → Auth tab. The user record carries
 `role ∈ {user, admin}`. Admin role is required for `/api/admin/*`
 and `/admin/brand`.
 
-### Admin panel — 5 tabs
+### Admin panel — 6 tabs
 
 `/admin` (admin-role only) exposes runtime configuration through a
 Fernet-encrypted settings store:
@@ -311,9 +353,11 @@ Fernet-encrypted settings store:
 1. **Auth** — OIDC issuer, client id, secret (sealed), mode toggle.
 2. **Storage** — local vs S3-compatible backend, bucket, credentials.
 3. **LLM** — provider + model per call type (de-id, vision,
-   jurisdictional, etc.).
+   jurisdictional, review, etc.).
 4. **Retention** — sweep cadence + per-kind retention windows.
 5. **Users** — list, role updates.
+6. **Signal** — consent recording + content-free export of the
+   cross-institutional signal stream (v0.5).
 
 ### Retention sweeper
 
@@ -336,6 +380,20 @@ non-PHI brand extraction can hit anthropic_direct).
 
 `call_vision(...)` is the multipart variant used by the branding
 pipeline; same audit path.
+
+### v0.5 signal substrate (`src/telemetry/`)
+
+A content-free cross-institutional signal subsystem. Stage runners emit
+`signal.*` events (`signal.suggestion_surfaced`,
+`signal.suggestion_dispositioned`, `signal.consent_recorded`) that ride
+the existing audit log; each carries only SME-owned suggestion-catalog
+IDs (`corpus/suggestion_catalog.yaml`), enum reason codes, integer
+counts, and hash references — **never protocol text**, enforced
+structurally (Pydantic `extra="forbid"`, no free-text fields) plus
+tests, not prompt discipline. Export is **operator-pull and
+consent-gated** via the Signal admin tab. The module is named
+`telemetry` (not `signal`) to avoid shadowing the stdlib `signal`
+module under flat `PYTHONPATH=src`. See design.md §21.
 
 ## Configuration
 
@@ -376,6 +434,19 @@ admin panel (encrypted settings table).
 | `GET` | `/api/studies/{id}` | Detail (documents + submissions + 6 stage rows) |
 | `POST` | `/api/studies/{id}/documents` | Multipart upload, returns 201 |
 | `POST` | `/api/studies/{id}/submit` | Stage 1 → Stage 2 transition |
+| `POST` | `/api/studies/{id}/close` | Close study (anchors retention sweep) |
+| **Stage 2 — Jurisdictional** (R3) | | |
+| `POST` | `/api/submissions/{id}/jurisdictional` | Run all three gates |
+| `GET` | `/api/submissions/{id}/jurisdictional` | Gate states + decisions |
+| `POST` | `/api/submissions/{id}/jurisdictional/{gate}/decision` | Accept / override / needs-clarification |
+| **Stage 3 — Triage** (R4) | | |
+| `POST` | `/api/submissions/{id}/triage` | Run classifier |
+| `GET` | `/api/submissions/{id}/triage` | Classification state |
+| `POST` | `/api/submissions/{id}/triage/decision` | Accept / modify |
+| **Stage 4 — Review** (R5) | | |
+| `POST` | `/api/submissions/{id}/review` | Run type-routed checks |
+| `GET` | `/api/submissions/{id}/review` | Checks + findings state |
+| `POST` | `/api/review/findings/{id}/disposition` | Disposition a finding |
 | **Brand** | | |
 | `GET` | `/api/brand/active` | Active kit + CSS variable block + logo_url |
 | `GET` | `/api/brand/assets/{sha256}` | Asset bytes |
@@ -389,9 +460,11 @@ admin panel (encrypted settings table).
 | `GET` | `/api/admin/users` | List users |
 | `PATCH` | `/api/admin/users/{id}/role` | Promote / demote |
 | `POST` | `/api/admin/retention/sweep` | Run retention sweep on demand |
+| `*` | `/api/admin/signal/*` | Consent recording + content-free signal export (v0.5) |
 
-R3+ adds JSON routes per stage (`/api/submissions/{id}/jurisdictional/{gate}`,
-`/api/submissions/{id}/triage`, `/api/findings/{id}`, etc.).
+The submission-detail response embeds the current jurisdictional,
+triage, and review state for the submission. R6/R7 will add the Stage 5
+determination + Stage 6 post-approval routes.
 
 ## Hard constraints (design.md §3.3)
 
@@ -417,11 +490,15 @@ These are wired into code, not relying on prompt discipline alone:
 ## Testing
 
 ```bash
-make test                                          # full suite (~70s; 187 tests)
+make test                                          # full suite (~70s; 613 tests)
 PYTHONPATH=src .venv/bin/pytest tests/api          # JSON API + auth + admin shape
 PYTHONPATH=src .venv/bin/pytest tests/branding     # extractor + AA + confirm flow
 PYTHONPATH=src .venv/bin/pytest tests/corpus       # corpus only (~0.2s)
 PYTHONPATH=src .venv/bin/pytest tests/deidentify   # de-id (~25s, stubbed Anthropic)
+PYTHONPATH=src .venv/bin/pytest tests/jurisdictional # Stage 2 runner + short-circuit (R3)
+PYTHONPATH=src .venv/bin/pytest tests/triage       # Stage 3 classifier + decisions (R4)
+PYTHONPATH=src .venv/bin/pytest tests/review       # Stage 4 runner + dispositions (R5)
+PYTHONPATH=src .venv/bin/pytest tests/telemetry    # signal catalog + content-free invariant
 PYTHONPATH=src .venv/bin/pytest tests/letters      # template + prompt structure (~1s)
 PYTHONPATH=src .venv/bin/pytest tests/parsing      # Docling parse (~20s warm, ~90s cold)
 PYTHONPATH=src .venv/bin/pytest tests/retention    # sweeper + tombstones
@@ -437,22 +514,33 @@ isn't auto-migrated, so run `make db-upgrade` after pulling new code.
 ## Open dependencies (rebuild)
 
 See [design.md §10](design.md) and
-[SME_ROADMAP.md](SME_ROADMAP.md). The rate-limiting unblockers right
-now:
+[SME_ROADMAP.md](SME_ROADMAP.md). Resolved since the last revision:
+the 3 jurisdictional gate prompts (B1), all 6 letter templates (B2 +
+E1), the OHRP guidance scope (A2), the per-check "where to look"
+guidance (D1), the partner application form (arrived 2026-05-25), and
+the retention-anchoring policy (G4 — retain 3 years after study
+closure). The rate-limiting unblocker now:
 
-1. **SME sign-off on the 3 jurisdictional gate prompts** — blocks R3.
-2. **SME sign-off on the 6 letter templates** — blocks R3 (jurisdictional
-   letters) and R6 (determination letters).
-3. **OHRP guidance scope (engagement)** — blocks R3 Gate C citation.
-4. **Partner application form** — blocks R3+ extraction quality (and R4+).
-5. **Per-check prompt language sign-off** — blocks R5.
-6. **Severity rubric** — blocks R5.
-7. **Retention policy** — sweeper code shipped; SMEs validate the
-   per-kind retention windows.
-8. **Multi-provider acceptance** — SMEs and privacy office confirm which
-   providers are acceptable under the institution's BAA.
-9. **Branding extraction policy** — SMEs confirm the vision-LLM-on-public-
-   institution-website pattern is acceptable.
+1. **Stipulation conventions (E2)** — blocks R6 (Stage 5 determination
+   + letter generator). The 6 letter templates are SME-approved, but
+   the determination/letter generator and `determinations` / `letters`
+   tables are R6 work that needs E2.
 
-(1) and (2) are still the highest-priority items; drafts for both are in
-the repo ready for SME review.
+Other open items (do not block the current branch):
+
+- **B3** — override reason-code taxonomy (R5 findings store no
+  free-text `analyst_notes`; the content-free posture is deliberate).
+- **D1 Q4** — review-check false-positives, as prompt-iteration input.
+- **D3** — FDA citations in checks.
+- **D4** — advisory required-docs gap behavior (new; needs SME
+  sign-off — a missing-doc outcome surfaces but does not block Stage 4
+  completion).
+- **G7** — signal consent clause wording.
+- **Expedited-categories corpus ingestion** — the expedited-category
+  list is not yet ingested as committed corpus.
+- **G4 sub-questions 2–5** — per-kind retention windows,
+  tombstone-after-determination, PHI tier, sweep cadence (shipped with
+  documented defaults).
+
+Earlier governance asks remain validated, not blocking: multi-provider
+BAA acceptance and the branding vision-LLM-on-public-website pattern.
