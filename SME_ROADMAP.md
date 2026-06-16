@@ -1,5 +1,18 @@
 # IRB Explorer — Phases Ahead (v0.2 rebuild roadmap)
 
+**Version 0.5.x — 2026-06-15.** Phases R3, R4, and R5 have all shipped:
+Stage 2 jurisdictional gates, Stage 3 triage & classification, and the
+Stage 4 § 46.111 review runner are built end-to-end. The SMEs' B1 (gate
+prompts), B2/E1 (six letter templates), A2 (OHRP guidance scope), D1
+(per-check "where to look" guidance), C2/C3 (triage drug/device +
+Subpart D policy), A5 (2-tier severity), and G4 (retention = 3 years
+post study closure) are all resolved and wired. Only Stage 5 (R6 —
+determination + letter generator) and Stage 6 (R7 — post-approval)
+remain; R6 is blocked on E2 (stipulation conventions). New open asks
+since v0.4.2: D4 (advisory required-docs gap — confirm a missing
+required document surfaces but does not block review completion), and
+D1 Q4 (per-check false-positive guidance, prompt-iteration input).
+
 **Version 0.4.2 — 2026-06-10.** R3 ask 4 (override workflow) gains a
 note: the override-rationale capture should be the structured
 reason-code drop-down proposed in `corpus/suggestion_catalog.yaml`,
@@ -32,12 +45,25 @@ The goal: make the SMEs' workload predictable. For each phase: what
 exists at the end, what artifact the SMEs can review, and what we need
 from the SMEs to unblock it.
 
-## Status today (R1, R2, and most of R8 shipped)
+## Status today (R1–R5 + most of R8 shipped; only R6 and R7 remain)
 
-**187 tests passing.** Shipped to `main`:
+**613 tests passing.** Shipped to `main`:
 
 - **R1** — Doc + scaffold realignment + MCP wiring + frontend skeleton
 - **R2** — JSON API, Study layer, multi-doc intake, IntakePanel
+- **R3** — Stage 2 jurisdictional gates, end-to-end. Three gates
+  (A: research / B: human subjects / C: institution engaged) always
+  run; cited evidence; analyst accept/override/needs-clarification
+  decisions + short-circuit on a confirmed "No"; JurisdictionalPanel.
+- **R4** — Stage 3 triage & classification, end-to-end. Single
+  classification into the seven review types with cited rationale;
+  analyst accept/modify decisions; TriagePanel. Retention re-anchored
+  on study closure per G4.
+- **R5** — Stage 4 § 46.111 review runner, end-to-end. Type-based
+  routing (convened → the eight § 46.111 checks; exempt/expedited →
+  the eligibility check; every type → the deterministic required-docs
+  check); evidence-paired findings; analyst accept/modify/reject/
+  needs-PI-clarification dispositions; ReviewPanel.
 - **R8 (partial, early)** — OIDC auth + users + roles, admin panel
   (5 tabs), Fernet-encrypted settings store, retention sweeper with
   tombstones, multi-provider LLM gateway (anthropic_direct +
@@ -50,17 +76,23 @@ from the SMEs to unblock it.
   wizard at `/admin/brand`, hybrid scrape + Claude vision extraction,
   WCAG-AA enforcement, versioned + rollback brand kits. See
   `SME_REVIEW.md` §11.1 for the governance questions.
+- **v0.5 signal substrate (cross-cut, new in v0.5)** — content-free
+  cross-institutional telemetry (`src/telemetry/`): SME-owned
+  suggestion catalog, `signal.*` events riding the audit log,
+  content-free invariant enforced structurally, consent-gated
+  operator-pull export, Signal admin tab.
 
-The 49-section 45 CFR 46 corpus + the 13-check mapping are in place;
-the 7-review-type × 12-document-kind matrix
-(`corpus/document_requirements.yaml`) shipped at v0.3.
+The 49-section 45 CFR 46 corpus + 3 OHRP guidance docs (A2-approved)
+and the 16-check mapping are in place; the 7-review-type ×
+12-document-kind matrix (`corpus/document_requirements.yaml`) is now
+wired into the Stage 4 required-docs check.
 
-Phase **R3** (jurisdictional gates) is still the highest-value next
-unlock — still blocked on SME sign-off on the three v1-draft prompts
-and the three v1-draft jurisdictional letter templates. Phase **R5**
-(the § 46.111 review runner) is where the SMEs' product knowledge most
-directly shapes behavior. Phase **R7** (post-approval) is where
-partner-specific event taxonomy comes into play.
+Phase **R6** (Stage 5 determination + letters) is now the
+highest-value next unlock — the six letter templates are SME-approved
+(B2 + E1), so R6 is the letter `generator` + the `determinations` /
+`letters` tables; it is blocked on **E2** (stipulation conventions).
+Phase **R7** (post-approval) follows, where partner-specific event
+taxonomy comes into play.
 
 ## How to read this document
 
@@ -129,6 +161,18 @@ draft Initial Submission.
 
 ## Phase R3 — Stage 2 Jurisdictional Determinations (~4 days)
 
+**✅ Shipped (PR #13, merged to `main`).** Stage 2 is built end-to-end:
+the `jurisdictional_checks` table (migration 0012), all three gates
+(A/B always run, C always runs) with corpus-injected regulation text,
+analyst accept/override/needs-clarification decisions + short-circuit
+on a confirmed "No", and the JurisdictionalPanel frontend. Unblocked by
+**B1** (gate prompts approved — A/B at v1, C at v2) and **A2** (the
+three OHRP guidance docs ingested under the approved v0.1 scope). The
+three jurisdictional **letter** drafts are deferred to R6 with the rest
+of letter drafting; the six templates are already SME-approved (B2 +
+E1). The structured override-reason-code drop-down (B3) remains the
+one open refinement. The historical phase description follows.
+
 ### What the system gains
 
 Three sequential gates running automatically after intake:
@@ -158,9 +202,13 @@ struck-through; clicking one opens a "why was this skipped?" dialog.
 Three draft letter templates the SMEs review for tone, content, and
 regulatory citations.
 
-### What we need from the SMEs
+### What we need from the SMEs ✅ resolved (R3 shipped)
 
-1. **Validate the gate prompts.** The exact wording the LLM is asked
+The asks below are kept for the record; all are resolved except B3
+(override reason codes), which is a refinement, not a blocker.
+
+1. **Validate the gate prompts.** ✅ Resolved via B1 — prompts A/B
+   shipped at v1, C at v2. The exact wording the LLM is asked
    determines its accuracy. We draft the prompts; SMEs confirm.
    Specifically:
    - Gate A: what borderline cases (program evaluation, QI projects,
@@ -168,12 +216,16 @@ regulatory citations.
    - Gate B: what about sensitive secondary-data uses?
    - Gate C: institution-engagement edge cases (consortium roles,
      subcontracted analyses, central IRBs).
-2. **Three letter templates** — Not Research, NHSR, Not Engaged.
-   Letterhead, salutation, citations, sign-off conventions.
-3. **OHRP guidance scope** for Gate C — which version of the engagement
+2. **Three letter templates** — Not Research, NHSR, Not Engaged. ✅
+   Approved (part of the six templates under B2 + E1); the drafts
+   themselves are generated in R6. Letterhead, salutation, citations,
+   sign-off conventions.
+3. **OHRP guidance scope** for Gate C — ✅ resolved via A2 (the three
+   OHRP guidance docs are ingested). Which version of the engagement
    guidance is canonical for the institution? (This is the long-running
    §1.5 question from SME_REVIEW.md, now bound to a specific blocker.)
-4. **Override workflow.** Confirm that "analyst overrides a short-circuit
+4. **Override workflow.** ⏳ B3 open (refinement, not a blocker — the
+   override path itself shipped). Confirm that "analyst overrides a short-circuit
    to send to full-board for second opinion" is the right escape hatch.
    *(v0.4.2 note: the override-rationale capture should be the
    structured drop-down — the five reason codes proposed in
@@ -190,6 +242,17 @@ regulatory citations.
 **v0.3 expansion:** Triage now resolves to one of **seven** review
 types (was three). See [SME_REVIEW.md §2.8](SME_REVIEW.md). The extra
 day covers prompt work for drug/device sub-pathway detection.
+
+**✅ Shipped (PR #14, merged to `main`).** Stage 3 is built end-to-end:
+the `triage_classifications` table + `studies.closed_at` (migration
+0013), the `triage_classifier` prompt at v1 (C2/C3 drug-device +
+Subpart D policy encoded), corpus-injected §46.104/§46.110/subpart
+text, analyst accept/modify decisions (confirmed triage is immutable),
+and the TriagePanel frontend. The document-requirements gap evaluation
+moved into product code. Retention was re-anchored on **study closure**
+per **G4** ("retain 3 years after the study closes"), via
+`POST /api/studies/{id}/close`. The historical phase description
+follows.
 
 ### What the system gains
 
@@ -217,7 +280,11 @@ excerpt), and *Accept* / *Override* / *Reclassify* controls. The seven
 type slots are surfaced as a radio group; Subpart flags appear as
 side-panel callouts.
 
-### What we need from the SMEs
+### What we need from the SMEs ✅ resolved (R4 shipped)
+
+The drug/device + Subpart D policy asks below were resolved by **C2/C3**
+(SME-resolved 2026-06-08) and encoded in the triage classifier prompt.
+The validation-case set is still useful as ongoing accuracy input.
 
 1. **Validation cases** — at least one of each review type:
    - 1 Exempt
@@ -251,6 +318,22 @@ required (`Y`), conditional (`M`), and not-applicable (`N`) document
 kinds. The extra day covers the missing-document check + the seven
 distinct expected-document sets surfaced in the UI.
 
+**✅ Shipped (PR #15).** Stage 4 is built end-to-end: the `review_checks`
++ `findings` tables (migration 0014), ten check prompt modules (the
+eight § 46.111 checks + `exempt_eligibility` + `expedited_eligibility`)
+built from the **D1**-approved "where to look" guidance
+(Rossano/Scotti 2026-06-08), type-based routing (convened → the eight
+.111 checks; exempt/expedited → the eligibility check; every type → the
+deterministic required-docs check), evidence-paired findings with
+analyst accept/modify/reject/needs-PI-clarification dispositions,
+completion-requires-all-expected-checks, and the ReviewPanel frontend.
+Severity follows the **A5** 2-tier (major / minor) rubric. Two open
+asks track here as prompt-iteration / sign-off input, not blockers:
+**D1 Q4** (per-check known false positives) and **D4** (advisory
+required-docs gap — confirm that a missing required document *surfaces*
+but does not *block* review completion, which is how it shipped). The
+historical phase description follows.
+
 ### What the system gains
 
 For convened submissions, the system walks **45 CFR 46.111(a)(1)–(7)
@@ -265,7 +348,9 @@ review type. Stage 4 reads the YAML matrix for the assigned review
 type and surfaces a finding for each missing `Y` document (severity
 major) and a note for each missing `M` document (severity minor /
 advisory). The required-documents check has no LLM call — it's pure
-data lookup against the document set attached to the Study.
+data lookup against the document set attached to the Study. *(As
+shipped, this check is **advisory**: a missing required document
+surfaces but does not block review completion — see open ask D4.)*
 
 The hard validation from v0.1 stays: a finding without paired
 evidence + citation triggers a strict-prompt retry; after two failures
@@ -281,37 +366,58 @@ evidence excerpts), findings on the right (with state machine controls:
 full-board submissions, the eight § 46.111 sub-criteria are surfaced as
 a checklist running down the panel.
 
-### What we need from the SMEs
+### What we need from the SMEs ✅ mostly resolved (R5 shipped)
 
 This phase is where SME input most directly shapes system behavior.
+Items 1–3 are resolved (D1, A5, matrix wired). Item 4 (D1 Q4) and the
+new D4 advisory-gap confirmation remain as prompt-iteration / sign-off
+input; item 5 (D3 / FDA scope) is still deferred.
 
-1. **Sign-off on the language used for each check.** We draft the
+1. **Sign-off on the language used for each check.** ✅ Resolved via
+   **D1** — the per-check "where to look" guidance shipped as the v1
+   check prompts. We draft the
    prompts; the SMEs validate that the system asks the right *question*
    for each criterion. For example: "Are risks minimized?" is the
    criterion; what specific things does the SME look for in a protocol
    that answers that?
-2. **Severity rubric.** When is a finding *major* (PI must respond
+2. **Severity rubric.** ✅ Resolved via **A5** — the 2-tier (major /
+   minor) rubric is wired into the check prompts. When is a finding
+   *major* (PI must respond
    before approval) vs. *minor* (note for the convened meeting)?
    *Per SME (Rossano, v0.2): severity should map back to the .111
    approval criteria — if the item fails approval criteria, it's
    major; minor changes that do not affect the criteria move forward
    to the convened meeting. The "informational only" tier originally
    proposed is dropped pending an SME example.*
-3. **Document requirements matrix sign-off.** The
+3. **Document requirements matrix sign-off.** ✅ Matrix is wired into
+   the Stage 4 required-docs check. The
    [`corpus/document_requirements.yaml`](corpus/document_requirements.yaml)
    shipped in v0.3 is the SME's spreadsheet encoded as data. Review
    each of the 7 × 12 = 84 cells for accuracy. Especially the `M`
    (conditional) entries — what trigger makes them required?
-4. **Per-check known false positives.** The SMEs have intuition about
-   where the criteria *look* like they're failing but in fact aren't.
-   We capture these as guardrails in the prompts.
-5. **FDA guidance scope decision** (NEW in v0.3 — see SME_REVIEW §5
-   item 11). Do drug/device review types (IND/IDE/510(k)/PMA citations)
-   pull in 21 CFR 50/56/312/812, or stay deferred?
+4. **Per-check known false positives.** ⏳ **D1 Q4 OPEN** — tracked as
+   prompt-iteration input, not a build blocker. The SMEs have intuition
+   about where the criteria *look* like they're failing but in fact
+   aren't. We capture these as guardrails in the prompts.
+5. **Advisory required-docs gap** (NEW — **D4 OPEN**). As shipped, a
+   missing *required* (`Y`) document surfaces a finding but does **not**
+   block review completion. Confirm this advisory-not-blocking posture
+   is correct, or specify which document kinds (if any) should hard-gate
+   completion.
+6. **FDA guidance scope decision** (**D3** — see SME_REVIEW §5 item 11).
+   ⏳ Still deferred. Do drug/device review types (IND/IDE/510(k)/PMA
+   citations) pull in 21 CFR 50/56/312/812, or stay deferred?
 
 ---
 
 ## Phase R6 — Stage 5 Determination + Revisions (~4 days)
+
+**▶ Next up — blocked on E2.** With R3–R5 shipped, R6 is the
+highest-value remaining unlock. The six letter templates are already
+SME-approved (**B2 + E1**), so the R6 build is the letter `generator`
+plus the `determinations` and `letters` tables — the templates feed it,
+they are not the open work. R6 lacks only **E2** (stipulation
+conventions) before it can ship.
 
 ### What the system gains
 
@@ -338,11 +444,14 @@ text); a live LetterPreview rendering the draft as the analyst edits.
 
 ### What we need from the SMEs
 
-1. **Letter template review.** Three drafts: Approved, Contingent,
-   Deferred / Disapproved. Letterhead, salutation, regulatory citations,
+1. **Letter template review.** ✅ Resolved via **B2 + E1** — the six
+   templates (three jurisdictional + three determination: Approved,
+   Contingent, Deferred / Disapproved) are SME-approved; R6 wires them
+   into the generator. Letterhead, salutation, regulatory citations,
    stipulation listing format, signature block.
-2. **Stipulation language conventions.** What does a typical stipulation
-   look like — its tone, its specificity, whether it carries a deadline?
+2. **Stipulation language conventions.** ⏳ **E2 OPEN — the R6 blocker.**
+   What does a typical stipulation look like — its tone, its
+   specificity, whether it carries a deadline?
 3. **PI revision workflow.** When the PI submits revisions, what does
    that intake actually look like — an email, a portal upload, a smart-
    form revision? This shapes what `POST /api/revisions` accepts.
@@ -435,10 +544,10 @@ has to bless.
 |-------|------------|-----------:|-------------------|--------|
 | R1 | Doc + scaffold + MCP wiring | 3 | ~3 days | ✅ shipped |
 | R2 | JSON API + Study layer + multi-doc intake | 5 | 1–1.5 weeks | ✅ shipped |
-| R3 | Jurisdictional gates + short-circuit | 4 | 1 week | ⛔ blocked on SME sign-off |
-| R4 | Triage (7 review types) + second HITL gate | 4 | ~4 days | planned |
-| R5 | § 46.111 review runner + required-docs check | 7 | 1.5–2 weeks | planned |
-| R6 | Determination + revisions | 4 | 1 week | planned |
+| R3 | Jurisdictional gates + short-circuit | 4 | 1 week | ✅ shipped |
+| R4 | Triage (7 review types) + second HITL gate | 4 | ~4 days | ✅ shipped |
+| R5 | § 46.111 review runner + required-docs check | 7 | 1.5–2 weeks | ✅ shipped |
+| R6 | Determination + revisions | 4 | 1 week | ▶ next — blocked on E2 |
 | R7 | Post-approval oversight (CR / Amendment / RNI) | 4 | 1 week | planned |
 | **R8 (partial)** | Auth + admin + settings + retention + multi-provider LLM + Docker/CI | 4→7 | 1.5 weeks | ✅ mostly shipped |
 | **Branding (cross-cut, v0.4)** | URL-driven institution skin wizard | +2 | parallel | ✅ shipped |
@@ -455,24 +564,26 @@ checkpoints; build days measure engineering effort only.
 
 | Dependency | Owner | Phase blocked | Status |
 |------------|-------|---------------|--------|
-| Partner's IRB application form | Institutional partner | R3+ | OPEN |
+| Partner's IRB application form | Institutional partner | R3+ | ✅ RESOLVED (OneAegis xForm, 2026-05-25) |
 | eIRB export format | Institutional partner | R2 | OPEN |
-| 5–10 paired submissions with ground truth | SMEs + engineering | R5 | OPEN |
-| Per-check prompt language sign-off | SMEs | R3, R5 | OPEN |
-| Severity rubric (major / minor / informational) | SMEs | R5 | OPEN |
-| Letter templates (3 jurisdictional + 3 outcome) | IRB office + SMEs | R3, R6 | OPEN |
-| Stipulation language conventions | SMEs | R6 | OPEN |
+| 5–10 paired submissions with ground truth | SMEs + engineering | R5 | OPEN (ongoing accuracy input; R5 shipped) |
+| Per-check prompt language sign-off | SMEs | R3, R5 | ✅ RESOLVED (B1 gates + D1 checks) |
+| Severity rubric (major / minor) | SMEs | R5 | ✅ RESOLVED (A5, 2-tier) |
+| Letter templates (3 jurisdictional + 3 outcome) | IRB office + SMEs | R3, R6 | ✅ RESOLVED (B2 + E1) |
+| Stipulation language conventions | SMEs | R6 | OPEN (E2 — the R6 blocker) |
 | Sample of current first-pass review document | IRB office | R6 | OPEN |
 | Post-approval event taxonomy | SMEs | R7 | OPEN |
 | Hosting environment | Institution | R8 | OPEN |
 | Privacy office sign-off on de-id path | Privacy office | R8 | OPEN |
-| OHRP guidance scope (engagement) | SMEs | R3 (Gate C) | OPEN |
+| OHRP guidance scope (engagement) | SMEs | R3 (Gate C) | ✅ RESOLVED (A2 — 3 guidance docs) |
 | Refresh cadence for the eCFR MCP | SMEs | R1 / ongoing | OPEN |
-| Document requirements matrix accuracy | SMEs | R5 | OPEN — matrix data committed v0.3, validation pending |
-| Seven-type review taxonomy coverage | SMEs | R4 | OPEN (NEW in v0.3) |
-| Drug/device boundary cases for triage | SMEs | R4 | OPEN (NEW in v0.3) |
+| Document requirements matrix accuracy | SMEs | R5 | OPEN — matrix wired into Stage 4 check; cell validation pending |
+| Seven-type review taxonomy coverage | SMEs | R4 | OPEN (validation cases ongoing; R4 shipped) |
+| Drug/device boundary cases for triage | SMEs | R4 | ✅ RESOLVED (C2/C3, 2026-06-08) |
 | RNI subtype taxonomy + reporting checklists | SMEs | R7 | OPEN (NEW in v0.3) |
-| FDA guidance scope decision | SMEs | R5 | OPEN (NEW in v0.3) |
+| Per-check false positives | SMEs | R5 | OPEN (D1 Q4 — prompt-iteration input) |
+| Advisory required-docs gap | SMEs | R5 | OPEN (D4 — NEW; confirm surface-not-block) |
+| FDA guidance scope decision | SMEs | R5 | OPEN (D3) |
 | **Branding extraction policy** (vision LLM on public website) | SMEs + Privacy | cross-cut | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.1 |
 | **OIDC IdP + claim mapping** | IT / SMEs | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.2 |
 | **Admin-role provisioning model** | SMEs + IT | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.2 |
@@ -480,11 +591,12 @@ checkpoints; build days measure engineering effort only.
 | **BAA-eligible LLM provider acceptance** | Privacy | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.5 |
 | **Encrypted settings key custody + escrow** | IT Security | R8 | OPEN (NEW in v0.4) — see SME_REVIEW.md §11.6 |
 
-The rate-limiting dependency for the *advisory* parts of the system
-(Stages 2–6) is **letter template review and prompt language sign-off**
-— both SME-owned, no external blockers. The rate-limiting dependency for
-the *application-extraction quality* in R3+ remains the partner's actual
-application form.
+With prompt language (B1, D1) and letter templates (B2, E1) all
+resolved and the partner's application form in hand, the rate-limiting
+dependency for the *advisory* parts of the system is now **E2
+(stipulation conventions)** — the single SME-owned blocker for R6
+(Stage 5). After R6, R7 (post-approval) gates on the RNI subtype
+taxonomy + reporting checklists.
 
 ## What is *not* in scope (lifted from design.md §13)
 
@@ -541,10 +653,12 @@ For SME orientation, the v0.3 deltas to this roadmap:
 5. **No phases added or removed.** The 6-stage workflow shape is
    unchanged.
 
-## Asks at the foundation (today, before R3 starts)
+## Asks at the foundation (R3–R5 now resolved)
 
 These are the asks from [SME_REVIEW.md §5](SME_REVIEW.md), restated
-here so the roadmap is self-contained:
+here so the roadmap is self-contained. As of v0.5.x, the asks that
+gated R3–R5 (items 1, 2, 6, 8–10's R5 framing) are resolved and wired;
+they are kept below for the record.
 
 1. Validate the 16 review checks and their citations.
 2. Decide which OHRP guidance documents enter scope (specifically blocks
@@ -581,7 +695,11 @@ here so the roadmap is self-contained:
     Fernet key, how is it rotated, is there an escrow? See
     `SME_REVIEW.md` §11.6.
 
-Items 1–2 unblock R3. Items 4, 6, 8–9 unblock R4–R5. Items 5–7 unblock
-R6–R7. Item 10 may pull additional regulatory scope into R5.
+Items 1–2 unblocked R3 (✅ resolved — B1, A2). Items 4, 6, 8–9
+unblocked R4–R5 (✅ resolved — C2/C3, A5, D1; matrix wired). Item 5
+(letter templates ✅ B2 + E1) plus the still-open **E2** (stipulation
+conventions) and **D1 Q4** / **D4** govern R6 and R5 prompt-iteration;
+item 7 (RNI subtypes) gates R7. Item 10 (D3 / FDA scope) may still pull
+additional regulatory scope into R5.
 **Items 11–15 are required before the pilot regardless of phase** —
 they govern the operational plumbing already in production code.

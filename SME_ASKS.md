@@ -535,11 +535,17 @@ in the triage classifier prompt (v1).
 
 ### D1. Per-check prompt language sign-off
 
-**Status:** **RESOLVED 2026-06-10** — SME response: "Agree with Melissa's
-additions." (Engineering note: Melissa's additions artifact not yet in
-hand — chase before drafting check prompts; the false-positives answers
-are expected to be part of it.)
-**Blocks:** R5 ship
+**Status:** **RESOLVED 2026-06-10 (where-to-look) / Q4 STILL OPEN** —
+SME response: "Agree with Melissa's additions." Engineering update
+(2026-06-14, R5 built): the Melissa-merged "where to look" guidance was
+collected (Rossano/Scotti 2026-06-08) and has been **back-ported into
+the D1.2 table below** (new "Where to look" column). The 8 §46.111
+check prompts + `exempt_eligibility` + `expedited_eligibility` shipped
+**v1** from that guidance (`src/llm/prompts/check_*.py`). The D1 Q4
+false-positives ask (D1.1 step 4 — "common false positives") was NOT
+part of the delivered artifact and **remains OPEN** as prompt-iteration
+input: a Q4 answer bumps the affected `PROMPT_VERSION`.
+**Blocks:** R5 ship (now shipped at v1; Q4 is a quality-iteration input, not a ship blocker)
 **Files (will be created in R5 PR):** `src/llm/prompts/check_*.py` — engineering provides v1 drafts
 
 #### D1.1 — Process
@@ -555,16 +561,20 @@ For each check, the SME-facing review format is:
 
 #### D1.2 — The 8 checks (citation registry from A1.1 above)
 
-| Check ID | Citation | Criterion text (verbatim from registry) |
-|---|---|---|
-| `risks_minimized` | 46.111(a)(1) | Risks to subjects are minimized by using procedures consistent with sound research design and that do not unnecessarily expose subjects to risk, and by using procedures already being performed for diagnostic or treatment purposes when appropriate. |
-| `risks_reasonable_to_benefits` | 46.111(a)(2) | Risks to subjects are reasonable in relation to anticipated benefits to subjects, if any, and the importance of the knowledge that may reasonably be expected to result. |
-| `equitable_selection` | 46.111(a)(3) | Selection of subjects is equitable, taking into account the purposes of the research and the setting in which it will be conducted. |
-| `informed_consent` | 46.111(a)(4), 46.116 | Informed consent will be sought from each prospective subject or the subject's legally authorized representative, in accordance with and to the extent required by § 46.116. |
-| `documentation_of_consent` | 46.111(a)(5), 46.117 | Informed consent will be appropriately documented or appropriately waived in accordance with § 46.117. |
-| `data_monitoring` | 46.111(a)(6) | When appropriate, the research plan makes adequate provision for monitoring the data collected to ensure the safety of subjects. |
-| `privacy_confidentiality` | 46.111(a)(7) | When appropriate, there are adequate provisions to protect the privacy of subjects and to maintain the confidentiality of data. |
-| `vulnerable_populations_protections` | 46.111(b) | When some or all of the subjects are likely to be vulnerable to coercion or undue influence, additional safeguards have been included to protect their rights and welfare. |
+The "Where to look" column is the SME-merged guidance (Rossano/Scotti
+2026-06-08, verbatim) that the v1 check prompts ship against; it
+populates each module's `WHERE_TO_LOOK` slot (`src/llm/prompts/check_*.py`).
+
+| Check ID | Citation | Criterion text (verbatim from registry) | Where to look (SME, Rossano/Scotti 2026-06-08, verbatim) |
+|---|---|---|---|
+| `risks_minimized` | 46.111(a)(1) | Risks to subjects are minimized by using procedures consistent with sound research design and that do not unnecessarily expose subjects to risk, and by using procedures already being performed for diagnostic or treatment purposes when appropriate. | Protocol sections regarding research procedures, standard of care, and description of subject population (eligibility criteria), drug label, IB, device IFU, etc. |
+| `risks_reasonable_to_benefits` | 46.111(a)(2) | Risks to subjects are reasonable in relation to anticipated benefits to subjects, if any, and the importance of the knowledge that may reasonably be expected to result. | Protocol sections regarding risks and benefits (and vulnerable populations). Aims and objectives are also a good place to get information. |
+| `equitable_selection` | 46.111(a)(3) | Selection of subjects is equitable, taking into account the purposes of the research and the setting in which it will be conducted. | Protocol sections regarding recruitment, inclusion/exclusion, and sections describing the subject population. |
+| `informed_consent` | 46.111(a)(4), 46.116 | Informed consent will be sought from each prospective subject or the subject's legally authorized representative, in accordance with and to the extent required by § 46.116. | The consent document — ensure it includes all required elements. Additionally review the consent section in the protocol. If a waiver or alteration of consent is being sought, ensure it is properly justified. |
+| `documentation_of_consent` | 46.111(a)(5), 46.117 | Informed consent will be appropriately documented or appropriately waived in accordance with § 46.117. | Protocol section regarding the consent process. Pay attention to who is obtaining consent and where consent is being obtained (e.g. remote, physical location). Look for waiver criteria, and if present, determine the waiver has been justified. |
+| `data_monitoring` | 46.111(a)(6) | When appropriate, the research plan makes adequate provision for monitoring the data collected to ensure the safety of subjects. | The 'data and safety monitoring' section in the protocol, or a similarly titled section. Depends on the overall risk of the study: a minimal-risk chart review has a brief protocol-embedded section; a greater-than-minimal-risk clinical trial often has a standalone document (DSMB charter, DSMP). For certain FDA-regulated studies (IND/IDE/Abbreviated IDE) a clinical monitor must be identified. |
+| `privacy_confidentiality` | 46.111(a)(7) | When appropriate, there are adequate provisions to protect the privacy of subjects and to maintain the confidentiality of data. | Privacy and confidentiality sections in the protocol. Ensure 'privacy' refers to people (the setting in which the research/consent process takes place) while 'confidentiality' refers to data (how study records are kept safe and secure). Consider whether a HIPAA Authorization is present/needed. |
+| `vulnerable_populations_protections` | 46.111(b) | When some or all of the subjects are likely to be vulnerable to coercion or undue influence, additional safeguards have been included to protect their rights and welfare. | The vulnerable-populations section in the protocol, and the inclusion/exclusion criteria section. If vulnerable populations are included, ensure there is adequate justification for including them. Confirm consent signatures are appropriate (LAR, etc.). |
 
 ---
 
@@ -730,6 +740,39 @@ For each of the 7 review types × 12 document kinds = 84 cells, confirm Y/M/N. E
 1. For drug/device review types, do the .111 checks need to pull in 21 CFR Parts 50/56/312/812 citations? Yes/no.
 2. If yes: which subset of those sections? (Engineering will add to the pinned corpus.)
 3. If no: confirm FDA guidance stays out-of-scope and the system cites only 45 CFR 46 for drug/device studies.
+
+---
+
+### D4. Required-docs gap is advisory at Stage 4 (NEW in v0.5.3) 🔴
+
+**Status:** OPEN — needs SME confirmation
+**Blocks:** nothing (R5 shipped with this behavior); this is a policy
+sign-off, not a build blocker
+**Files:** `src/review/runner.py`, `src/review/decisions.py`
+
+R5 added a deterministic `required_docs` check that runs for **every**
+review type (exempt / expedited / convened) alongside the LLM-backed
+criteria checks. It compares the attached document kinds against the
+SME-owned `corpus/document_requirements.yaml` matrix
+(`evaluate_requirements`) and writes a `ReviewCheck` row with one of
+`complete` / `missing_required` / `missing_conditional`.
+
+**The design decision the code made (flagged here for sign-off):** a
+`missing_required` or `missing_conditional` outcome is **advisory** — it
+surfaces to the analyst (the `review.required_docs` signal) but does
+**NOT** block review-stage completion. The rationale: the missing
+document is surfaced for the analyst's **Stage-5 determination**, which
+is itself the human-in-the-loop gate (design.md §3.3 constraint 3). The
+review stage can therefore complete (and the determination stage
+activate) with a known required-docs gap, leaving the analyst to decide
+at Stage 5 whether the gap warrants a contingency / deferral / request
+to the PI.
+
+**Question for the SME:** Confirm this policy — that a missing required
+document is surfaced at Stage 4 but does NOT, on its own, block the
+review from completing (the decision lands at Stage 5). If the SME
+prefers a hard block at Stage 4, that is a behavior change to the
+completion rule (`review_completion_state`) and a follow-on PR.
 
 ---
 

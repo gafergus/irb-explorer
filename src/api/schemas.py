@@ -104,6 +104,105 @@ class TriageState(BaseModel):
     confirmed: bool
 
 
+class ReviewCheckOut(BaseModel):
+    """Wire shape of one LLM-backed Stage 4 review check (.111 / eligibility).
+
+    ``outcome`` is the per-check :class:`ReviewOutcome` vocabulary. The
+    deterministic ``required_docs`` check is NOT serialized here — it carries a
+    different outcome vocabulary and is split out into
+    :class:`RequiredDocsOut`. See the DUAL VOCABULARY note on
+    ``ReviewCheck.outcome`` in db/models.py.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    check_id: str
+    outcome: Literal["pass", "fail_major", "fail_minor", "not_applicable"]
+    evidence_excerpt: str | None
+    reasoning: str | None
+    confidence: Literal["low", "medium", "high"] | None
+    citation_section_id: str | None
+    prompt_version: str | None
+    created_at: datetime
+
+
+class RequiredDocsOut(BaseModel):
+    """Wire shape of the deterministic ``required_docs`` check.
+
+    Distinct from :class:`ReviewCheckOut` because its outcome vocabulary
+    (complete | missing_required | missing_conditional) is NOT the per-check
+    pass/fail enum — the DUAL VOCABULARY split (Task-5 contract). Built from
+    the ``required_docs`` ReviewCheck row's attributes (from_attributes).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    outcome: Literal["complete", "missing_required", "missing_conditional"]
+    reasoning: str | None
+
+
+class FindingOut(BaseModel):
+    """Wire shape of one Stage 4 finding + analyst disposition.
+
+    ``finding_text`` is product content (the LLM's deficiency description) —
+    permitted in the API response; it never enters the cross-institutional
+    signal stream.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    check_id: str
+    severity: Literal["major", "minor"]
+    status: Literal[
+        "pending", "accepted", "modified", "rejected", "needs_pi_clarification"
+    ]
+    finding_text: str
+    modified_text: str | None
+    evidence_excerpt: str | None
+    citation_section_id: str | None
+    analyst_reason_code: str | None
+    analyst_decided_at: datetime | None
+    created_at: datetime
+
+
+class ReviewCompletionOut(BaseModel):
+    """Wire shape mirroring the ``review.decisions.ReviewCompletion`` dataclass.
+
+    ``checks_missing`` > 0 means some expected checks produced no row (a
+    partial/failed run); the review is not complete and the frontend should
+    surface "N checks did not run — re-run required".
+    """
+
+    complete: bool
+    total_checks: int
+    checks_expected: int
+    checks_missing: int
+    findings_total: int
+    findings_pending: int
+    findings_terminal: int
+
+
+class ReviewState(BaseModel):
+    """Stage 4 view-model: LLM checks (ROUTING order) + required_docs split
+    out + findings + stage state + completion snapshot.
+
+    ``checks`` excludes the ``required_docs`` row (that lands in
+    ``required_docs``, null until the run produces it). ``review_type`` is the
+    confirmed triage classification, null until triage is confirmed.
+    """
+
+    submission_id: str
+    review_type: str | None
+    checks: list[ReviewCheckOut]
+    required_docs: RequiredDocsOut | None
+    findings: list[FindingOut]
+    stage_applicability: str
+    stage_entered_at: datetime | None
+    stage_completed_at: datetime | None
+    completion: ReviewCompletionOut
+
+
 class StageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -147,6 +246,8 @@ class SubmissionDetail(BaseModel):
     # Same pattern as jurisdictional: always populated by the endpoint
     # (classification null pre-run).
     triage: TriageState | None = None
+    # Same pattern: always populated by the endpoint (checks empty pre-run).
+    review: ReviewState | None = None
 
 
 class StudyCreate(BaseModel):
