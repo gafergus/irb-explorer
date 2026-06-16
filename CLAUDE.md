@@ -5,10 +5,10 @@ Orientation for Claude Code working in this repo. The full design lives in
 [SME_REVIEW.md](SME_REVIEW.md); the forward-looking phase plan is
 [SME_ROADMAP.md](SME_ROADMAP.md). This file is the operational quick-ref.
 
-## Status snapshot (R4 triage + retention re-anchor)
+## Status snapshot (R5 Stage 4 review-check runner)
 
 Shipped since the last CLAUDE.md update (v0.3.x bundle + v0.5 signal
-substrate + R3 on `main`, plus R4 on this branch):
+substrate + R3 + R4 on `main`, plus R5 on this branch):
 
 - **v0.3 baseline** (PR #1) — Study layer, multi-doc intake, 7-type triage
   scaffolding, RNI terminology.
@@ -51,10 +51,29 @@ substrate + R3 on `main`, plus R4 on this branch):
   open-study records never purge; `POST /api/studies/{id}/close`.
   Shared modules extracted: `src/submission_text.py`,
   `src/llm/parsing.py`.
+- **R5 Stage 4 review-check runner** (this branch,
+  `feat/r5-review-runner`) — Stage 4 built end-to-end: `review_checks`
+  + `findings` tables (migration 0014), 10 check prompt modules (8
+  §46.111 + `exempt_eligibility` + `expedited_eligibility`) built from
+  the D1 "where to look" guidance (SME 2026-06-08),
+  `src/review/` runner with type-based routing (exempt →
+  `exempt_eligibility` only; expedited_* → `expedited_eligibility` only,
+  NOT the 8 .111 checks; convened_* → the 8 §46.111 checks; ALL →
+  deterministic `required_docs`), strict-retry + per-check failure
+  isolation (no row + `review.check_failed` + continue + raise at end),
+  finding dispositions (accept/modify/reject/needs_clarification;
+  `needs_pi_clarification` re-dispositionable, terminal dispositions
+  immutable), completion-requires-all-expected-checks (a partial/failed
+  run does NOT complete — surfaces `checks_missing`), advisory
+  `required_docs` (a missing-doc outcome surfaces but does NOT block
+  completion — see SME ask D4), run/state/disposition API +
+  SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
+  `review_model` LLMSettings (Opus-class default).
 
-**434 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
+**613 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
-→ 0012_jurisdictional_checks → 0013_triage_and_study_closure`
+→ 0012_jurisdictional_checks → 0013_triage_and_study_closure
+→ 0014_review_checks_and_findings`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -71,11 +90,19 @@ under the C2/C3 answers (SME-resolved 2026-06-08), and retention is
 re-anchored on study closure per G4 ("retain 3 years after the study
 closes", OHRP 45 CFR 46.115(b)); G4 sub-questions 2–5 (per-kind
 windows, tombstone-after-determination, PHI tier, cadence) remain open
-with documented defaults. R5 is next (D1 approved; the
-SME-additions artifact is STILL to be collected — obtain it
-before finalizing the R5 check prompts); R6 lacks only stipulation
-conventions (E2). Still open: E2, B3 (override reason codes), D3 (FDA
-citations in checks), G7 (signal consent clause).
+with documented defaults. **R5 is now built on this branch** — Stage 4
+review checks shipped v1 from the D1 approved "where to look" guidance
+(the SME-merged artifact was collected and back-ported into the
+SME_ASKS D1.2 table); the D1 Q4 false-positives ask remains OPEN as
+prompt-iteration input. R6 (Stage 5 determination + letters) is next —
+the six letter templates are SME-approved (B2 + E1), but the letter
+`generator` and the `determinations` / `letters` tables are R6 work;
+R6 lacks only stipulation conventions (E2). Still open: E2, B3
+(override reason codes — note R5's findings store no free-text
+`analyst_notes`, the content-free B3 posture), D1 Q4 (review-check
+false-positives), D3 (FDA citations in checks), D4 (advisory
+required-docs gap — new, needs SME sign-off), G7 (signal consent
+clause).
 
 ## The 6-Stage Architecture
 
@@ -237,11 +264,13 @@ Wired into code, not prompt-discipline:
    corpus.check_mapping validate` exits non-zero on any unresolved
    citation; same logic runs in the pytest suite.
 2. **No finding without paired evidence.** Schema enforces excerpt +
-   citation.
+   citation (exercised by R5 Stage 4 findings — every `Finding` carries
+   `evidence_excerpt` + `citation_section_id`).
 3. **No automated determination.** Multiple HITL gates: jurisdictional
    gate decisions (R3), triage classification (R4), finding
-   dispositions (R5), determination outcome (R6), letter confirmation
-   (R6).
+   dispositions (R5 — every Stage 4 finding is analyst-dispositioned;
+   the runner only proposes), determination outcome (R6), letter
+   confirmation (R6).
 4. **All LLM calls audit-logged.** Includes vision calls for branding
    extraction.
 5. **Vocabulary discipline.**
@@ -282,7 +311,12 @@ regardless because the fixture applies migrations to a fresh temp DB.
 
 [`src/pipeline.py`](src/pipeline.py) provides `parse_and_deidentify` plus
 short-circuit helpers for the applicability model. Runs as a FastAPI
-BackgroundTask; swaps to Arq at R8.
+BackgroundTask; swaps to Arq at R8. The Stage 4 review runner
+([`src/review/runner.py`](src/review/runner.py),
+`run_review_and_finalize`) is likewise a BackgroundTask queued from the
+POST run endpoint; it surfaces signals `review.check.{check_id}` per
+LLM check and `review.required_docs` for the deterministic
+required-docs check.
 
 Branding extraction has its own pipeline at
 [`src/branding/pipeline.py`](src/branding/pipeline.py):
@@ -295,7 +329,9 @@ When you add a stage transition (any code path that flips
 `event_type` namespaced under the stage (e.g. `juris.run_failed`,
 `juris.gate_ran`, `juris.gate_failed`, `juris.gate_decided`,
 `triage.proposed`, `triage.run_failed`, `triage.classified`,
-`study.closed`, `determination.outcome_chosen`,
+`study.closed`, `review.check_ran`, `review.check_failed`,
+`review.run_failed`, `review.required_docs_checked`,
+`review.finding_dispositioned`, `determination.outcome_chosen`,
 `stage.applicability_activated`, `stage.applicability_short_circuit`,
 `stage.applicability_override`).
 Branding events follow the same pattern: `brand.extract_started`,
@@ -335,7 +371,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (434 tests)
+make test                        # full Python suite (613 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

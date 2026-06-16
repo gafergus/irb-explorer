@@ -1,0 +1,214 @@
+"""Tests for the ten Stage 4 review-check prompt modules (R5 Task 2)."""
+
+from __future__ import annotations
+
+import pytest
+
+from corpus.check_mapping import load_check_mapping
+from llm.prompts import check_shared
+
+ALL_CHECK_IDS = [
+    "risks_minimized",
+    "risks_reasonable_to_benefits",
+    "equitable_selection",
+    "informed_consent",
+    "documentation_of_consent",
+    "data_monitoring",
+    "privacy_confidentiality",
+    "vulnerable_populations_protections",
+    "exempt_eligibility",
+    "expedited_eligibility",
+]
+
+
+def test_registry_covers_all_ten_check_ids():
+    assert sorted(check_shared.CHECK_PROMPTS) == sorted(ALL_CHECK_IDS)
+    assert sorted(check_shared.check_ids()) == sorted(ALL_CHECK_IDS)
+
+
+def test_registry_matches_check_to_section_stage4_keys():
+    """The prompt registry must cover exactly the Stage-4 check keys in the
+    SME-owned check_to_section.yaml — a check added there but forgotten in
+    the registry (or vice versa) fails here, closing the double-maintenance
+    gap. Stage-4 = the 8 .111 checks + the 2 pathway-eligibility checks;
+    jurisdictional gates and subpart-applicability flags are not Stage 4."""
+    mapping_keys = set(load_check_mapping())
+    non_stage4 = {
+        "is_research",
+        "human_subjects",
+        "institution_engaged",
+        "subpart_b_applicability",
+        "subpart_c_applicability",
+        "subpart_d_applicability",
+    }
+    expected_stage4 = mapping_keys - non_stage4
+    assert set(check_shared.check_ids()) == expected_stage4
+
+
+def test_get_prompt_matches_registry():
+    for check_id in ALL_CHECK_IDS:
+        assert check_shared.get_prompt(check_id) is check_shared.CHECK_PROMPTS[check_id]
+
+
+def test_get_prompt_unknown_raises():
+    with pytest.raises(KeyError):
+        check_shared.get_prompt("not_a_real_check")
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_module_has_required_attributes(check_id):
+    mod = check_shared.get_prompt(check_id)
+    assert mod.PROMPT_ID == f"check_{check_id}"
+    assert mod.PROMPT_VERSION == "v1"
+    assert mod.CHECK_ID == check_id
+    assert isinstance(mod.CITATION_IDS, list) and mod.CITATION_IDS
+    assert isinstance(mod.SYSTEM, str) and mod.SYSTEM
+    assert isinstance(mod.CHECK_LABEL, str) and mod.CHECK_LABEL
+    assert isinstance(mod.CRITERION, str) and mod.CRITERION
+    assert callable(mod.render_user_prompt)
+    # shared renderer is reused verbatim
+    assert mod.render_user_prompt is check_shared.render_user_prompt
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_citation_ids_match_check_mapping(check_id):
+    """Pins prompt CITATION_IDS to the SME-owned check_to_section.yaml."""
+    mapping = load_check_mapping()
+    assert check_id in mapping, f"{check_id} missing from check_to_section.yaml"
+    mod = check_shared.get_prompt(check_id)
+    assert mod.CITATION_IDS == mapping[check_id].citations
+
+
+def test_risks_minimized_has_two_citations():
+    """risks_minimized maps to BOTH (a)(1) and (a)(2) per check_to_section.yaml."""
+    mapping = load_check_mapping()
+    assert mapping["risks_minimized"].citations == [
+        "45_CFR_46.111(a)(1)",
+        "45_CFR_46.111(a)(2)",
+    ]
+    mod = check_shared.get_prompt("risks_minimized")
+    assert mod.CITATION_IDS == mapping["risks_minimized"].citations
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_system_contains_severity_rubric(check_id):
+    system = check_shared.get_prompt(check_id).SYSTEM
+    assert "fail_major" in system
+    assert "fail_minor" in system
+    # the two-tier intent: major == criterion fails; minor == does not defeat
+    assert "FAILS the criterion" in system
+    assert "does NOT defeat" in system
+    assert "no 'informational' tier" in system
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_system_contains_propose_not_decide(check_id):
+    system = check_shared.get_prompt(check_id).SYSTEM
+    assert "PROPOSE" in system
+    assert "never decide" in system
+    assert "analyst dispositions every finding" in system
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_system_quotes_evidence_from_submission(check_id):
+    system = check_shared.get_prompt(check_id).SYSTEM
+    assert "verbatim from the SUBMISSION" in system
+
+
+def test_expedited_eligibility_has_categories_caveat():
+    mod = check_shared.get_prompt("expedited_eligibility")
+    assert "EXPEDITED CATEGORY CAVEAT" in mod.SYSTEM
+    assert "not included in the provided" in mod.SYSTEM
+    assert "cap confidence at medium" in mod.SYSTEM
+
+
+def test_only_expedited_has_categories_caveat():
+    for check_id in ALL_CHECK_IDS:
+        if check_id == "expedited_eligibility":
+            continue
+        assert "EXPEDITED CATEGORY CAVEAT" not in check_shared.get_prompt(check_id).SYSTEM
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_render_injects_all_slots(check_id):
+    mod = check_shared.get_prompt(check_id)
+    out = mod.render_user_prompt(
+        submission_text="SUBMISSION_SENTINEL",
+        regulation_text="REGULATION_SENTINEL",
+        corpus_version="CORPUS_SENTINEL",
+    )
+    assert "SUBMISSION_SENTINEL" in out
+    assert "REGULATION_SENTINEL" in out
+    assert "CORPUS_SENTINEL" in out
+    # response schema substituted
+    assert '"outcome"' in out
+    # no leftover placeholders
+    assert "{{" not in out
+    assert "{response_schema}" not in out
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_render_strict_appends_suffix(check_id):
+    mod = check_shared.get_prompt(check_id)
+    base = mod.render_user_prompt(
+        submission_text="S", regulation_text="R", corpus_version="v1"
+    )
+    strict = mod.render_user_prompt(
+        submission_text="S", regulation_text="R", corpus_version="v1", strict=True
+    )
+    assert len(strict) > len(base)
+    assert strict.endswith(check_shared.PROMPT_V1_STRICT_SUFFIX)
+    assert "No markdown fences" in strict
+
+
+def test_response_schema_has_two_tier_outcome():
+    schema = check_shared.RESPONSE_SCHEMA_DESCRIPTION
+    for token in ("pass", "fail_major", "fail_minor", "not_applicable"):
+        assert token in schema
+    assert "finding_text" in schema
+    assert "evidence_excerpt" in schema
+    assert "confidence" in schema
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_no_hardcoded_cfr_regulation_body(check_id):
+    """The criterion text is the check definition (fine). But no long
+    verbatim CFR passages may be embedded — the runtime injects regulation
+    text from the corpus. Spot-check: informed_consent must NOT inline the
+    § 46.116 required-elements list."""
+    system = check_shared.get_prompt(check_id).SYSTEM
+    # Markers of an inlined CFR element list / subsection enumeration that
+    # would indicate the regulation body was copied into the prompt.
+    forbidden = [
+        "A statement that the study involves research",
+        "An explanation of the purposes of the research",
+        "A description of any reasonably foreseeable risks",
+        "the expected duration of the subject's participation",
+        "(a)(1) ",  # would indicate copied subsection enumeration
+    ]
+    for marker in forbidden:
+        assert marker not in system, f"{check_id} SYSTEM appears to inline CFR body: {marker!r}"
+
+
+def test_informed_consent_does_not_inline_46_116_elements():
+    mod = check_shared.get_prompt("informed_consent")
+    blob = mod.SYSTEM + " " + mod.CRITERION + " " + mod.WHERE_TO_LOOK
+    # The required-elements enumeration of § 46.116(b)/(c) must not appear.
+    assert "legally authorized representative" in mod.CRITERION  # criterion ref is OK
+    assert "An explanation of the purposes" not in blob
+    assert "alternative procedures or courses of treatment" not in blob
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_modules_import_cleanly(check_id):
+    """Every module is importable and exposes a docstring with the v1
+    engineering provenance note."""
+    mod = check_shared.get_prompt(check_id)
+    assert mod.__doc__
+    assert "engineering v1" in mod.__doc__ or "engineering draft" in mod.__doc__.lower()
+
+
+def test_exempt_eligibility_flagged_engineering_drafted():
+    mod = check_shared.get_prompt("exempt_eligibility")
+    assert "engineering" in mod.__doc__.lower()
+    assert "not D1" in mod.__doc__ or "ENGINEERING DRAFT" in mod.__doc__

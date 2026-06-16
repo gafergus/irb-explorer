@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from api.jurisdictional import build_jurisdictional_state
+from api.review import build_review_state
 from api.schemas import DocumentOut, StageOut, SubmissionDetail
 from api.stages import derive_current_stage, get_stages
 from api.triage import build_triage_state
@@ -39,4 +40,5 @@ def get_submission(
         corpus_version=submission.corpus_version,
         jurisdictional=build_jurisdictional_state(session, submission.id),
         triage=build_triage_state(session, submission.id),
+        review=build_review_state(session, submission.id),
     )
