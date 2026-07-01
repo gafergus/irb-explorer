@@ -36,7 +36,7 @@ export type ExtractStatus = {
   applied_kit: BrandKit;
   contrast_report: { all_pass: boolean; tokens: Array<{
     token: string; fg: string; bg: string; ratio: number; threshold: number;
-    passes_aa: boolean; suggested?: string;
+    passes_aa: boolean; suggested?: string; suggested_field?: keyof BrandKit;
   }> };
 };
 
@@ -63,5 +63,30 @@ export async function postBrandConfirm(version_id: number, applied_kit: BrandKit
     body: JSON.stringify({ applied_kit, per_token_decisions }),
   });
   if (!r.ok) throw new Error(`confirm failed: ${r.status}`);
+  return r.json();
+}
+
+export type BrandVersion = {
+  id: number;
+  source_url: string;
+  extracted_at: string;
+  confirmed_at: string | null;
+};
+
+export async function getBrandVersions(): Promise<BrandVersion[]> {
+  const r = await fetch("/api/admin/brand/versions");
+  if (!r.ok) throw new Error(`versions failed: ${r.status}`);
+  return r.json();
+}
+
+export async function postBrandRollback(version_id: number): Promise<{ active_version_id: number }> {
+  const r = await fetch(`/api/admin/brand/rollback/${version_id}`, { method: "POST" });
+  if (!r.ok) throw new Error(`rollback failed: ${r.status}`);
+  return r.json();
+}
+
+export async function postBrandDeactivate(): Promise<{ active_version_id: number | null }> {
+  const r = await fetch("/api/admin/brand/deactivate", { method: "POST" });
+  if (!r.ok) throw new Error(`deactivate failed: ${r.status}`);
   return r.json();
 }

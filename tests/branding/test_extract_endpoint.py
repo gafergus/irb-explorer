@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -38,9 +37,12 @@ class _StubAnthropic:
         return _Response()
 
 
-def test_extract_endpoint_requires_admin_flag():
+def test_extract_endpoint_requires_admin_flag(monkeypatch):
+    # Explicitly set the flag off — an env var overrides the .env file in
+    # pydantic-settings, so this asserts the disabled case regardless of a
+    # local .env that may have BRAND_ADMIN_ENABLED=true.
+    monkeypatch.setenv("BRAND_ADMIN_ENABLED", "false")
     client = TestClient(create_app())
-    os.environ.pop("BRAND_ADMIN_ENABLED", None)
     r = client.post("/api/admin/brand/extract", json={"url": "https://example.org"})
     assert r.status_code == 404
 

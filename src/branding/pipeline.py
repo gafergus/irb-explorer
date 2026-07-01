@@ -13,6 +13,7 @@ from branding.contrast import evaluate_kit_against_surface
 from branding.extractor import render_page
 from branding.models import BrandKit, BrandKitCandidates
 from branding.palette import sample_palette
+from branding.roles import choose_primary
 from branding.scraper import scrape_html
 from db.models import BrandKitVersion
 from db.session import SessionLocal
@@ -103,8 +104,22 @@ def extract_and_score(
     else:
         surface, surface_alt, text, text_muted = "#ffffff", "#f7f7f7", "#111827", "#6b7280"
 
+    # Rectify the model's role assignment: the vision model frequently files
+    # the institution's signature color under `secondary` and leaves a near-white
+    # background swatch as `primary`. Promote the dominant brand color when so.
+    primary = choose_primary(cand.primary_candidates[0], palette)
+    if primary != cand.primary_candidates[0]:
+        record_event(
+            event_type="brand.primary_rectified",
+            payload={
+                "url": url,
+                "model_primary": cand.primary_candidates[0],
+                "chosen_primary": primary,
+            },
+        )
+
     applied = BrandKit(
-        primary=cand.primary_candidates[0],
+        primary=primary,
         secondary=cand.secondary_candidates[0],
         accent=cand.accent_candidates[0],
         surface=surface,
