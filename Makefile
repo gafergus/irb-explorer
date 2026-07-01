@@ -14,7 +14,7 @@ install:
 	$(PIP) install -e ".[dev]"
 
 dev:
-	$(UVICORN) app:create_app --factory --reload --host 127.0.0.1 --port 8000 --app-dir src
+	AUTH_ENABLED=false BOOTSTRAP_ADMIN_EMAIL=dev@local $(UVICORN) app:create_app --factory --reload --host 127.0.0.1 --port 8000 --app-dir src
 
 test:
 	PYTHONPATH=src $(PYTEST)

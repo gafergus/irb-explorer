@@ -3,7 +3,6 @@
 # auth lands (no auth in codebase yet — single-analyst-per-deploy assumed).
 from __future__ import annotations
 
-import os
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -34,8 +33,11 @@ def _resolve_asset_url(session, asset_id: int | None) -> str | None:
 
 
 def _require_admin_enabled():
-    # OPEN-B1: real RBAC will replace this. Until auth lands, gate via env.
-    if os.environ.get("BRAND_ADMIN_ENABLED", "").lower() not in ("1", "true", "yes"):
+    # OPEN-B1: real RBAC will replace this. Until auth lands, gate via the
+    # BRAND_ADMIN_ENABLED setting (read from .env / environment through
+    # get_settings(), not os.environ — a value set only in .env never lands
+    # in os.environ).
+    if not get_settings().brand_admin_enabled:
         raise HTTPException(status_code=404, detail="not found")
 
 
@@ -112,7 +114,12 @@ def post_confirm(version_id: int, req: ConfirmRequest) -> dict:
 @router.get("/api/brand/assets/{sha256}")
 def get_asset(sha256: str):
     with SessionLocal() as s:
-        asset = s.execute(select(BrandAsset).where(BrandAsset.sha256 == sha256)).scalar_one_or_none()
+        # sha256 is content-addressed, not unique: re-extracting the same site
+        # inserts a fresh BrandAsset row per version pointing at one blob. Any
+        # matching row serves the (identical) bytes — take the first.
+        asset = s.execute(
+            select(BrandAsset).where(BrandAsset.sha256 == sha256).limit(1)
+        ).scalar_one_or_none()
         if asset is None:
             raise HTTPException(status_code=404, detail="asset not found")
     path = get_settings().storage_dir / "brand"
@@ -156,6 +163,22 @@ def post_rollback(version_id: int) -> dict:
         s.commit()
         record_event(event_type="brand.kit_rolled_back", payload={"version_id": version_id})
         return {"active_version_id": version_id}
+
+
+@router.post("/api/admin/brand/deactivate")
+def post_deactivate() -> dict:
+    """Clear the active brand pointer so the app falls back to its default
+    (un-branded) theme. Versions are kept, so the analyst can re-apply one
+    later via rollback. Idempotent when already on the default."""
+    _require_admin_enabled()
+    with SessionLocal() as s:
+        brand = s.get(InstitutionBrand, 1)
+        if brand is None or brand.active_version_id is None:
+            return {"active_version_id": None}
+        brand.active_version_id = None
+        s.commit()
+        record_event(event_type="brand.kit_deactivated", payload={})
+    return {"active_version_id": None}
 
 
 @router.get("/api/brand/active")

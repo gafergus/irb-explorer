@@ -1,7 +1,7 @@
-# Corpus refresh — 2026-06-16
+# Corpus refresh — 2026-06-20
 
-- Pin date: **2026-06-12**
-- Corpus version: **0.6.0**
+- Pin date: **2026-06-17**
+- Corpus version: **0.7.0**
 - New: 0
 - Changed: 49
 - Unchanged: 0

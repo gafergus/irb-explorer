@@ -1,10 +1,11 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { postBrandExtract, getBrandExtractStatus, postBrandConfirm, type ExtractStatus, type BrandKit } from "@/api/client";
 import { applyKitToRoot, loadFonts } from "@/lib/applyKit";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { contrastRatio, HEX_RE } from "@/lib/contrast";
+import { RevertPanel } from "./RevertPanel";
 
 type Step = "url" | "extracting" | "confirm" | "preview";
 
@@ -58,6 +59,8 @@ export function BrandSetupPage() {
           </Button>
         </Card>
       )}
+
+      {step === "url" && <RevertPanel />}
 
       {step === "extracting" && (
         <Card className="p-4">
@@ -183,20 +186,13 @@ function ConfirmTokensPanel({
           {checks.map((c) => (
             <li key={c.token} className={c.passes_aa ? "text-green-700" : "text-destructive font-medium"}>
               {c.token}: {c.ratio}:1 ({c.passes_aa ? "passes" : `fails — needs ${c.threshold}`})
-              {!c.passes_aa && c.suggested && (
+              {!c.passes_aa && c.suggested && c.suggested_field && (
                 <button
                   type="button"
-                  onClick={() => {
-                    const fgField = c.token.startsWith("text_muted_") ? "text_muted"
-                      : c.token.startsWith("text_") ? "text"
-                      : c.token.startsWith("primary_") ? "primary"
-                      : c.token.startsWith("secondary_") ? "secondary"
-                      : "accent";
-                    setToken(fgField as keyof BrandKit, c.suggested!);
-                  }}
+                  onClick={() => setToken(c.suggested_field!, c.suggested!)}
                   className="ml-2 underline"
                 >
-                  use {c.suggested}
+                  use {c.suggested} for {c.suggested_field}
                 </button>
               )}
             </li>
@@ -213,11 +209,12 @@ function ConfirmTokensPanel({
   );
 }
 
-function PreviewAndConfirmPanel({
+export function PreviewAndConfirmPanel({
   versionId, appliedKit,
 }: { versionId: number; appliedKit: BrandKit }) {
   const queryClient = useQueryClient();
 
+  const confirmedRef = useRef(false);
   const cssVars = useMemo(() => synthCssVars(appliedKit), [appliedKit]);
 
   useEffect(() => {
@@ -226,8 +223,11 @@ function PreviewAndConfirmPanel({
     applyKitToRoot(fake);
     loadFonts(fake);
     return () => {
-      // Restore prior brand variables on unmount unless we already confirmed
-      // (in which case the parent's ThemeProvider re-fetch will paint the right kit).
+      // Restore prior brand variables on unmount unless we already confirmed.
+      // After confirm the ThemeProvider re-fetch owns #brand-vars; restoring the
+      // stale pre-preview vars here would wipe the just-activated kit (so the
+      // brand appeared to "not apply" once you navigated away).
+      if (confirmedRef.current) return;
       const style = document.getElementById("brand-vars") as HTMLStyleElement | null;
       if (style) style.textContent = prior;
     };
@@ -236,6 +236,7 @@ function PreviewAndConfirmPanel({
   const confirmMutation = useMutation({
     mutationFn: () => postBrandConfirm(versionId, appliedKit, []),
     onSuccess: async () => {
+      confirmedRef.current = true;
       await queryClient.invalidateQueries({ queryKey: ["brand", "active"] });
     },
   });
