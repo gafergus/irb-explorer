@@ -9,9 +9,9 @@ import uuid
 from typing import Any
 
 import pytest
+from llm_stub import _GARBAGE, _SeqProvider, make_factory, seed_submission
 from sqlalchemy import select
 
-from api.stages import initialize_stages
 from db.models import (
     AuditEvent,
     DeidStatus,
@@ -21,15 +21,9 @@ from db.models import (
     JurisdictionalCheck,
     LLMCall,
     StageName,
-    Study,
-    StudyStatus,
-    Submission,
-    SubmissionKind,
     SubmissionStage,
-    SubmissionStatus,
 )
 from db.session import SessionLocal
-from ingest.storage import write_deidentified
 from jurisdictional.runner import (
     GATE_ORDER,
     GATE_SUGGESTION_IDS,
@@ -52,94 +46,18 @@ _VALID_PAYLOAD = json.dumps(
 
 _FENCED_PAYLOAD = f"Here is my answer:\n```json\n{_VALID_PAYLOAD}\n```\n"
 
-_GARBAGE = "I am sorry, I cannot produce JSON today."
 
-
-class _SeqProvider:
-    """Returns queued responses in order; falls back to the valid payload
-    when the queue is exhausted."""
-
-    def __init__(self, responses: list[str] | None = None) -> None:
-        self._responses = list(responses or [])
-        self.calls: list[dict[str, Any]] = []
-
-    def send(
-        self,
-        *,
-        system: str,
-        messages: list[dict[str, Any]],
-        model: str,
-        max_tokens: int,
-    ) -> ProviderResult:
-        self.calls.append(
-            {
-                "system": system,
-                "messages": messages,
-                "model": model,
-                "max_tokens": max_tokens,
-            }
-        )
-        text = self._responses.pop(0) if self._responses else _VALID_PAYLOAD
-        return ProviderResult(text=text, input_tokens=10, output_tokens=5)
-
-
-def _factory(stub: _SeqProvider) -> Any:
-    def _fn(_name: ProviderName) -> _SeqProvider:
-        return stub
-
-    return _fn
+def _seq(responses: list[str] | None = None) -> _SeqProvider:
+    """Convenience constructor — avoids repeating the default keyword."""
+    return _SeqProvider(responses, default=_VALID_PAYLOAD)
 
 
 def _seed_submission(
     docs: list[tuple[DocumentKind, str, str]] | None = None,
 ) -> str:
-    """Create Study → Submission (+ stage rows) → Documents with real
-    de-identified JSON blobs in the tmp STORAGE_DIR. Returns submission id."""
-    with SessionLocal() as s:
-        study = Study(title="t", pi_name="pi", status=StudyStatus.ACTIVE)
-        s.add(study)
-        s.flush()
-        sub = Submission(
-            study_id=study.id,
-            kind=SubmissionKind.INITIAL,
-            status=SubmissionStatus.DEIDENTIFIED,
-        )
-        s.add(sub)
-        s.flush()
-        initialize_stages(s, sub.id)
-        s.commit()
-        submission_id = sub.id
-
-    for kind, filename, text in docs or []:
-        document_id = str(uuid.uuid4())
-        locator = write_deidentified(
-            submission_id,
-            document_id,
-            json.dumps(
-                {
-                    "redacted_text": text,
-                    "presidio_spans": [],
-                    "llm_added_spans": [],
-                    "needs_human_review": False,
-                    "llm_call_ids": [],
-                    "error_message": None,
-                }
-            ),
-        )
-        with SessionLocal() as s:
-            s.add(
-                Document(
-                    id=document_id,
-                    submission_id=submission_id,
-                    kind=kind,
-                    filename=filename,
-                    original_path="unused",
-                    deidentified_path=locator,
-                    deid_status=DeidStatus.DONE,
-                )
-            )
-            s.commit()
-    return submission_id
+    """Thin wrapper around the shared seed_submission helper (no stage override
+    needed for jurisdictional tests — stages stay at initialized defaults)."""
+    return seed_submission(docs, applicable_stage=None)
 
 
 def _default_docs() -> list[tuple[DocumentKind, str, str]]:
@@ -162,8 +80,8 @@ def _checks_by_gate(submission_id: str) -> dict[str, JurisdictionalCheck]:
 
 def test_happy_path_writes_checks_audit_signal_and_stage():
     submission_id = _seed_submission(_default_docs())
-    stub = _SeqProvider()
-    run_gates(submission_id, provider_factory=_factory(stub))
+    stub = _seq()
+    run_gates(submission_id, provider_factory=make_factory(stub))
 
     checks = _checks_by_gate(submission_id)
     assert set(checks) == {g for g in GATE_ORDER}
@@ -224,7 +142,7 @@ def test_happy_path_writes_checks_audit_signal_and_stage():
 
 def test_sections_referenced_recorded_on_llm_calls():
     submission_id = _seed_submission(_default_docs())
-    run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+    run_gates(submission_id, provider_factory=make_factory(_seq()))
 
     with SessionLocal() as s:
         rows = s.scalars(
@@ -245,8 +163,8 @@ def test_sections_referenced_recorded_on_llm_calls():
 
 def test_malformed_then_valid_on_strict_retry():
     submission_id = _seed_submission(_default_docs())
-    stub = _SeqProvider([_GARBAGE, _VALID_PAYLOAD])
-    run_gates(submission_id, provider_factory=_factory(stub))
+    stub = _seq([_GARBAGE, _VALID_PAYLOAD])
+    run_gates(submission_id, provider_factory=make_factory(stub))
 
     # Gate A burned two calls (plain + strict); gates B and C one each.
     with SessionLocal() as s:
@@ -277,8 +195,8 @@ def test_malformed_then_valid_on_strict_retry():
 
 def test_malformed_twice_records_needs_review():
     submission_id = _seed_submission(_default_docs())
-    stub = _SeqProvider([_GARBAGE, _GARBAGE])
-    run_gates(submission_id, provider_factory=_factory(stub))
+    stub = _seq([_GARBAGE, _GARBAGE])
+    run_gates(submission_id, provider_factory=make_factory(stub))
 
     check = _checks_by_gate(submission_id)[GateName.IS_RESEARCH]
     assert check.result == "needs_review"
@@ -304,8 +222,8 @@ def test_malformed_twice_records_needs_review():
 
 def test_code_fenced_json_parses_without_retry():
     submission_id = _seed_submission(_default_docs())
-    stub = _SeqProvider([_FENCED_PAYLOAD, _FENCED_PAYLOAD, _FENCED_PAYLOAD])
-    run_gates(submission_id, provider_factory=_factory(stub))
+    stub = _seq([_FENCED_PAYLOAD, _FENCED_PAYLOAD, _FENCED_PAYLOAD])
+    run_gates(submission_id, provider_factory=make_factory(stub))
 
     assert len(stub.calls) == 3  # no strict retries
     checks = _checks_by_gate(submission_id)
@@ -315,7 +233,7 @@ def test_code_fenced_json_parses_without_retry():
 def test_no_deidentified_documents_raises():
     submission_id = _seed_submission(docs=[])
     with pytest.raises(GateRunnerError):
-        run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+        run_gates(submission_id, provider_factory=make_factory(_seq()))
 
 
 def test_pending_deid_documents_do_not_count():
@@ -337,10 +255,10 @@ def test_pending_deid_documents_do_not_count():
 
 def test_rerun_replaces_undecided_checks_in_place():
     submission_id = _seed_submission(_default_docs())
-    run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+    run_gates(submission_id, provider_factory=make_factory(_seq()))
     first = {g: c.llm_call_id for g, c in _checks_by_gate(submission_id).items()}
 
-    run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+    run_gates(submission_id, provider_factory=make_factory(_seq()))
     checks = _checks_by_gate(submission_id)
     assert len(checks) == 3  # no duplicate rows — unique constraint holds
     for gate, check in checks.items():
@@ -350,7 +268,7 @@ def test_rerun_replaces_undecided_checks_in_place():
 def test_rerun_with_terminal_analyst_decision_raises():
     """A gate with a terminal (yes/no) analyst decision blocks the whole run."""
     submission_id = _seed_submission(_default_docs())
-    run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+    run_gates(submission_id, provider_factory=make_factory(_seq()))
 
     with SessionLocal() as s:
         row = s.scalars(
@@ -363,9 +281,9 @@ def test_rerun_with_terminal_analyst_decision_raises():
         row.analyst_action = "accept"
         s.commit()
 
-    stub = _SeqProvider()
+    stub = _seq()
     with pytest.raises(GateRunnerError):
-        run_gates(submission_id, provider_factory=_factory(stub))
+        run_gates(submission_id, provider_factory=make_factory(stub))
     assert stub.calls == []  # refused before burning any LLM calls
 
 
@@ -374,7 +292,7 @@ def test_rerun_with_needs_review_resets_analyst_fields():
     resets analyst_* fields to NULL so the fresh LLM result awaits a fresh
     HITL decision."""
     submission_id = _seed_submission(_default_docs())
-    run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+    run_gates(submission_id, provider_factory=make_factory(_seq()))
 
     # Manually set analyst_decision = needs_review on IS_RESEARCH.
     with SessionLocal() as s:
@@ -391,8 +309,8 @@ def test_rerun_with_needs_review_resets_analyst_fields():
         s.commit()
 
     # Re-run should succeed (needs_review is non-terminal).
-    stub = _SeqProvider()
-    run_gates(submission_id, provider_factory=_factory(stub))
+    stub = _seq()
+    run_gates(submission_id, provider_factory=make_factory(stub))
     assert stub.calls != []  # LLM calls were made
 
     # Analyst fields reset to NULL; LLM fields replaced.
@@ -407,7 +325,7 @@ def test_rerun_with_needs_review_resets_analyst_fields():
 
 def test_unknown_submission_raises():
     with pytest.raises(GateRunnerError):
-        run_gates(str(uuid.uuid4()), provider_factory=_factory(_SeqProvider()))
+        run_gates(str(uuid.uuid4()), provider_factory=make_factory(_seq()))
 
 
 # ---------------------------------------------------------------------------
@@ -512,7 +430,7 @@ def test_gate_failure_continues_remaining_gates_and_raises_at_end():
 def test_text_budget_truncates_and_run_still_completes():
     """Assembled text exceeding MAX_SUBMISSION_TEXT_CHARS is truncated,
     the truncation marker is present, and run_gates still succeeds."""
-    from jurisdictional.runner import MAX_SUBMISSION_TEXT_CHARS
+    from submission_text import MAX_SUBMISSION_TEXT_CHARS
 
     # Build a doc whose text alone exceeds the budget.
     big_text = "A" * (MAX_SUBMISSION_TEXT_CHARS + 50_000)
@@ -520,8 +438,8 @@ def test_text_budget_truncates_and_run_still_completes():
         [(DocumentKind.PROTOCOL, "big.pdf", big_text)]
     )
 
-    stub = _SeqProvider()
-    run_gates(submission_id, provider_factory=_factory(stub))
+    stub = _seq()
+    run_gates(submission_id, provider_factory=make_factory(stub))
 
     # The first user prompt passed to the stub must contain the truncation marker.
     first_prompt = stub.calls[0]["messages"][0]["content"]
@@ -547,7 +465,7 @@ def test_no_deid_docs_emits_run_failed_audit_event():
     submission_id = _seed_submission([])
 
     with pytest.raises(GateRunnerError):
-        run_gates(submission_id, provider_factory=_factory(_SeqProvider()))
+        run_gates(submission_id, provider_factory=make_factory(_seq()))
 
     with SessionLocal() as s:
         failed_events = s.scalars(

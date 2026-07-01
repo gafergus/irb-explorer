@@ -2,7 +2,19 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -106,6 +118,11 @@ STAGE_ORDER: tuple[StageName, ...] = (
 
 class Study(Base):
     __tablename__ = "studies"
+    # Composite index for the retention sweeper: (status, closed_at) avoids
+    # a full table scan when filtering closed studies past a cutoff date.
+    __table_args__ = (
+        Index("ix_studies_status_closed_at", "status", "closed_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -118,6 +135,7 @@ class Study(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     submissions: Mapped[list["Submission"]] = relationship(
         back_populates="study", cascade="all, delete-orphan"
@@ -144,6 +162,9 @@ class Submission(Base):
         ForeignKey("users.id"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
+    # Denormalized mirror of TriageClassification.analyst_review_type;
+    # decide_triage() is the sole writer (set together with triage_confirmed_at,
+    # which is the single immutability marker for a confirmed triage).
     triage_classification: Mapped[str | None] = mapped_column(String(32), nullable=True)
     triage_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     corpus_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -329,6 +350,249 @@ class JurisdictionalCheck(Base):
     analyst_decided_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
+
+
+class TriageAction(StrEnum):
+    """Purposeful subset of the catalog's ``disposition_actions``.
+
+    ``override`` and ``needs_clarification`` are gate-decision semantics that
+    belong to Stage 2 jurisdictional checks, not to a mandatory triage
+    classification. ``reject`` does not apply because every submission must
+    receive *some* classification. Only ``accept`` and ``modify`` are
+    meaningful analyst actions on a proposed triage outcome.
+    """
+
+    ACCEPT = "accept"
+    MODIFY = "modify"
+
+
+class TriageClassification(Base):
+    """LLM-proposed review-type classification + analyst HITL decision for Stage 3.
+
+    Exactly one row per submission (enforced by unique constraint). The LLM
+    populates ``proposed_review_type``, ``subpart_b/c/d``, ``evidence_excerpt``,
+    ``reasoning``, ``confidence``, ``llm_call_id``, and ``prompt_version``;
+    the analyst's HITL decision lands in the ``analyst_*`` fields. Until an
+    analyst acts, all analyst fields are null — see design.md §3.3 constraint 3.
+    """
+
+    __tablename__ = "triage_classifications"
+    __table_args__ = (
+        UniqueConstraint(
+            "submission_id",
+            name="uq_triage_classifications_submission",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), index=True, nullable=False
+    )
+    proposed_review_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    subpart_b: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    subpart_c: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    subpart_d: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confidence: Mapped[str | None] = mapped_column(
+        String(8), nullable=True
+    )  # low | medium | high
+    llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # Analyst HITL decision — null until analyst acts
+    analyst_review_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    analyst_action: Mapped[str | None] = mapped_column(
+        String(24), nullable=True
+    )  # accept | modify
+    analyst_reason_code: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    analyst_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    analyst_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+
+
+class ReviewOutcome(StrEnum):
+    """Per-check outcome codes for Stage 4 review checks.
+
+    Mirrors the ``review.check.*`` ``outcome_codes`` in
+    ``corpus/suggestion_catalog.yaml`` (the SME-resolved 2-tier severity
+    rubric: major / minor only).
+    """
+
+    PASS = "pass"
+    FAIL_MAJOR = "fail_major"
+    FAIL_MINOR = "fail_minor"
+    NOT_APPLICABLE = "not_applicable"
+
+
+class ReviewCheck(Base):
+    """Per-check LLM (or deterministic) result for Stage 4 review checks.
+
+    One row per (submission, check) pair (enforced by unique constraint). The
+    LLM populates ``outcome``, ``evidence_excerpt``, ``reasoning``,
+    ``confidence``, ``citation_section_id``, ``llm_call_id``, and
+    ``prompt_version``. The deterministic ``required_docs`` check writes a row
+    with ``llm_call_id`` null. A failing check (``fail_major`` / ``fail_minor``)
+    spawns one or more :class:`Finding` rows.
+    """
+
+    __tablename__ = "review_checks"
+    __table_args__ = (
+        UniqueConstraint(
+            "submission_id",
+            "check_id",
+            name="uq_review_checks_submission_check",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), index=True, nullable=False
+    )
+    check_id: Mapped[str] = mapped_column(
+        String(64), nullable=False
+    )  # e.g. risks_minimized | required_docs | expedited_eligibility
+    # DUAL VOCABULARY (Task-5 API/frontend contract): this column holds
+    # ReviewOutcome enum values (pass | fail_major | fail_minor |
+    # not_applicable) for LLM-backed checks, BUT the review.required_docs
+    # vocabulary (complete | missing_required | missing_conditional) for the
+    # single check_id == "required_docs" row. Consumers MUST branch on
+    # check_id — never parse `outcome` as a single enum across all rows.
+    outcome: Mapped[str] = mapped_column(
+        String(16), nullable=False
+    )  # see DUAL VOCABULARY note above
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confidence: Mapped[str | None] = mapped_column(
+        String(8), nullable=True
+    )  # low | medium | high
+    citation_section_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    # null for the deterministic required_docs check
+    llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Severity(StrEnum):
+    """Finding severity, derived from the failing :class:`ReviewOutcome`.
+
+    ``fail_major`` → :attr:`MAJOR`, ``fail_minor`` → :attr:`MINOR`. The
+    runner builds ``Finding.severity`` from this enum; the column stays a
+    plain ``String(8)``.
+    """
+
+    MAJOR = "major"
+    MINOR = "minor"
+
+
+class FindingStatus(StrEnum):
+    """Disposition status of a Stage 4 finding (analyst HITL)."""
+
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    MODIFIED = "modified"
+    REJECTED = "rejected"
+    NEEDS_PI_CLARIFICATION = "needs_pi_clarification"
+
+
+class FindingAction(StrEnum):
+    """Purposeful subset of the catalog's ``disposition_actions``.
+
+    ``override`` is a Stage 2 gate-decision semantic only; it does not apply to
+    finding disposition. Only ``accept``, ``modify``, ``reject``, and
+    ``needs_clarification`` are meaningful analyst actions on a finding.
+    """
+
+    ACCEPT = "accept"
+    MODIFY = "modify"
+    REJECT = "reject"
+    NEEDS_CLARIFICATION = "needs_clarification"
+
+
+class Finding(Base):
+    """A deficiency raised by a failing Stage 4 review check + analyst HITL.
+
+    Produced when a :class:`ReviewCheck` returns ``fail_major`` / ``fail_minor``.
+    At MVP the runner creates at most one PENDING finding per (submission,
+    check); the partial unique index ``uq_findings_pending_per_check`` enforces
+    this. The schema permits multiple terminal (dispositioned) findings per
+    check for future multi-finding support.
+    ``finding_text`` is the LLM's deficiency description (product content; it
+    never enters the cross-institutional signal stream). The analyst's
+    disposition lands in ``status`` / ``modified_text`` / ``analyst_*``. Until
+    an analyst acts, ``status`` is ``pending`` and analyst fields are null —
+    see design.md §3.3 constraint 3.
+
+    DELIBERATE DEVIATION FROM design.md §7: the §7 sketch lists an
+    ``analyst_notes`` free-text column. We intentionally omit it — the
+    content-free (B3) posture forbids free-text analyst notes; ``modified_text``
+    (the analyst's replacement finding text) covers the edit need and stays
+    local.
+    """
+
+    __tablename__ = "findings"
+    __table_args__ = (
+        # At most one PENDING finding per (submission, check) — enforces the
+        # runner's one-pending-finding-per-check invariant at the DB layer.
+        # Partial/filtered index leaves room for multiple TERMINAL findings
+        # per check (future multi-finding support). Both SQLite and Postgres
+        # support filtered indexes via the *_where dialect kwargs.
+        Index(
+            "uq_findings_pending_per_check",
+            "submission_id",
+            "check_id",
+            unique=True,
+            sqlite_where=text("status = 'pending'"),
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), index=True, nullable=False
+    )
+    check_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    review_check_id: Mapped[str] = mapped_column(
+        ForeignKey("review_checks.id"), nullable=False
+    )
+    severity: Mapped[str] = mapped_column(String(8), nullable=False)  # major | minor
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=FindingStatus.PENDING
+    )  # pending | accepted | modified | rejected | needs_pi_clarification
+    finding_text: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_doc_id: Mapped[str | None] = mapped_column(
+        ForeignKey("documents.id"), nullable=True
+    )
+    citation_section_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    # analyst's replacement finding text (product content, local only)
+    modified_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    analyst_reason_code: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    analyst_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    analyst_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class AppSetting(Base):

@@ -303,6 +303,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions/{submission_id}/triage/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Triage Classifier
+         * @description Queue the Stage 3 triage classifier for this submission.
+         *
+         *     Synchronous refusals (409) — see module docstring: the triage stage
+         *     must be applicable, and triage must not be analyst-confirmed.
+         */
+        post: operations["run_triage_classifier_api_submissions__submission_id__triage_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Triage State
+         * @description Current Stage 3 state — 200 with null classification when not yet run.
+         */
+        get: operations["get_triage_state_api_submissions__submission_id__triage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/triage/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Triage Classification
+         * @description Record the analyst's HITL decision on the triage classification.
+         *
+         *     `user_id` on the audit events is the analyst's email (human-readable
+         *     actor string); `user_id_fk` is the `users.id` FK stored on the
+         *     classification row. The decisions module only flushes — this endpoint
+         *     commits.
+         */
+        post: operations["decide_triage_classification_api_submissions__submission_id__triage_decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/review/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Review Checks
+         * @description Queue the Stage 4 review checks for this submission.
+         *
+         *     Synchronous refusals (409) — see module docstring: the review stage must
+         *     be applicable (triage confirmed, not short-circuited), and the review
+         *     stage must not already be completed.
+         */
+        post: operations["run_review_checks_api_submissions__submission_id__review_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review State
+         * @description Current Stage 4 state — 200 with empty checks when not yet run.
+         *
+         *     Pure read: never calls ``complete_review_if_resolved``.
+         */
+        get: operations["get_review_state_api_submissions__submission_id__review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/review/findings/{finding_id}/disposition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disposition Finding
+         * @description Record the analyst's HITL disposition on one Stage 4 finding.
+         *
+         *     `user_id` on the audit events is the analyst's email; `user_id_fk` is the
+         *     `users.id` FK stored on the finding row. The decisions module only flushes
+         *     — this endpoint commits (which also persists any review-stage completion
+         *     triggered by dispositioning the last finding).
+         */
+        post: operations["disposition_finding_api_submissions__submission_id__review_findings__finding_id__disposition_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/studies": {
         parameters: {
             query?: never;
@@ -350,6 +489,38 @@ export interface paths {
         put?: never;
         /** Attach Document To Study */
         post: operations["attach_document_to_study_api_studies__study_id__documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Study
+         * @description Close a study — this starts the OHRP retention clock.
+         *
+         *     Per SME answer G4 (2026-06-08), IRB records are retained for 3 years
+         *     after the study closes (45 CFR 46.115(b)); `closed_at` is the anchor
+         *     the retention sweeper measures its post-closure windows from.
+         *
+         *     DRAFT studies are closable by design — a study may be abandoned before
+         *     any submission; closure starts its retention clock.  Only CLOSED is
+         *     rejected (409); DRAFT and ACTIVE both transition to CLOSED.
+         *
+         *     Reopening a closed study is deliberately out of scope: closure starts
+         *     the retention clock, and reopening would need policy decisions about
+         *     whether the clock restarts, pauses, or voids.
+         */
+        post: operations["close_study_api_studies__study_id__close_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -642,6 +813,61 @@ export interface components {
             /** Guidelines Url */
             guidelines_url?: string | null;
         };
+        /** FindingDispositionIn */
+        FindingDispositionIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accept" | "modify" | "reject" | "needs_clarification";
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Modified Text */
+            modified_text?: string | null;
+            /** Modified Severity */
+            modified_severity?: ("major" | "minor") | null;
+        };
+        /**
+         * FindingOut
+         * @description Wire shape of one Stage 4 finding + analyst disposition.
+         *
+         *     ``finding_text`` is product content (the LLM's deficiency description) —
+         *     permitted in the API response; it never enters the cross-institutional
+         *     signal stream.
+         */
+        FindingOut: {
+            /** Id */
+            id: string;
+            /** Check Id */
+            check_id: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "major" | "minor";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "modified" | "rejected" | "needs_pi_clarification";
+            /** Finding Text */
+            finding_text: string;
+            /** Modified Text */
+            modified_text: string | null;
+            /** Evidence Excerpt */
+            evidence_excerpt: string | null;
+            /** Citation Section Id */
+            citation_section_id: string | null;
+            /** Analyst Reason Code */
+            analyst_reason_code: string | null;
+            /** Analyst Decided At */
+            analyst_decided_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** GateDecisionIn */
         GateDecisionIn: {
             /**
@@ -735,8 +961,9 @@ export interface components {
          *     they will move into this model when the admin panel ships credential
          *     editing UI.
          *
-         *     Per-call-type entries (``jurisdictional_*``) let operators route a
-         *     specific call type to a different provider/model than the default.
+         *     Per-call-type entries (``jurisdictional_*``, ``triage_*``, ``review_*``)
+         *     let operators route a specific call type to a different provider/model
+         *     than the default.
          */
         LLMSettings: {
             /**
@@ -761,12 +988,80 @@ export interface components {
              * @default claude-sonnet-4-6
              */
             jurisdictional_model: string;
+            /**
+             * Triage Provider
+             * @default anthropic_direct
+             * @enum {string}
+             */
+            triage_provider: "anthropic_direct" | "anthropic_bedrock" | "anthropic_vertex" | "openai_direct" | "azure_openai";
+            /**
+             * Triage Model
+             * @default claude-opus-4-8
+             */
+            triage_model: string;
+            /**
+             * Review Provider
+             * @default anthropic_direct
+             * @enum {string}
+             */
+            review_provider: "anthropic_direct" | "anthropic_bedrock" | "anthropic_vertex" | "openai_direct" | "azure_openai";
+            /**
+             * Review Model
+             * @default claude-opus-4-8
+             */
+            review_model: string;
+        };
+        /**
+         * RequiredDocsOut
+         * @description Wire shape of the deterministic ``required_docs`` check.
+         *
+         *     Distinct from :class:`ReviewCheckOut` because its outcome vocabulary
+         *     (complete | missing_required | missing_conditional) is NOT the per-check
+         *     pass/fail enum — the DUAL VOCABULARY split (Task-5 contract). Built from
+         *     the ``required_docs`` ReviewCheck row's attributes (from_attributes).
+         */
+        RequiredDocsOut: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "complete" | "missing_required" | "missing_conditional";
+            /** Reasoning */
+            reasoning: string | null;
+        };
+        /**
+         * RequirementsGapsOut
+         * @description Wire shape of the document-requirements gap report (Y/M/N partition).
+         */
+        RequirementsGapsOut: {
+            /**
+             * Review Type
+             * @enum {string}
+             */
+            review_type: "exempt" | "expedited_other" | "expedited_drug" | "expedited_device" | "convened_other" | "convened_drug" | "convened_device";
+            /** Missing Required */
+            missing_required: string[];
+            /** Missing Conditional */
+            missing_conditional: string[];
+            /** Satisfied */
+            satisfied: string[];
+            /** Not Applicable */
+            not_applicable: string[];
         };
         /**
          * RetentionSettings
-         * @description Blob purge windows in days. Defaults to the 3-year regulatory floor
-         *     agreed with the SME (2026-05-24). Operators can extend but not shorten
-         *     below 1095 without an explicit confirmation in the UI.
+         * @description Blob purge windows in days, measured **post-closure** — i.e. from
+         *     `Study.closed_at`, not from row age (SME answer G4, 2026-06-08:
+         *     retention for 3 years after the study closes, per OHRP / 45 CFR
+         *     46.115(b)). Defaults to the 3-year regulatory floor (1095 days);
+         *     operators can extend but not shorten below 1095 without an explicit
+         *     confirmation in the UI.
+         *
+         *     `llm_blobs_days` governs both closure-anchored LLM blobs (calls with
+         *     a `submission_id`, anchored on the study's `closed_at`) and
+         *     age-anchored orphan LLM blobs (calls with no submission — branding
+         *     extraction etc. — anchored on the call's own timestamp because there
+         *     is no study to anchor to).
          */
         RetentionSettings: {
             /**
@@ -784,6 +1079,91 @@ export interface components {
              * @default 0 3 * * *
              */
             sweep_cron: string;
+        };
+        /**
+         * ReviewCheckOut
+         * @description Wire shape of one LLM-backed Stage 4 review check (.111 / eligibility).
+         *
+         *     ``outcome`` is the per-check :class:`ReviewOutcome` vocabulary. The
+         *     deterministic ``required_docs`` check is NOT serialized here — it carries a
+         *     different outcome vocabulary and is split out into
+         *     :class:`RequiredDocsOut`. See the DUAL VOCABULARY note on
+         *     ``ReviewCheck.outcome`` in db/models.py.
+         */
+        ReviewCheckOut: {
+            /** Check Id */
+            check_id: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "pass" | "fail_major" | "fail_minor" | "not_applicable";
+            /** Evidence Excerpt */
+            evidence_excerpt: string | null;
+            /** Reasoning */
+            reasoning: string | null;
+            /** Confidence */
+            confidence: ("low" | "medium" | "high") | null;
+            /** Citation Section Id */
+            citation_section_id: string | null;
+            /** Prompt Version */
+            prompt_version: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * ReviewCompletionOut
+         * @description Wire shape mirroring the ``review.decisions.ReviewCompletion`` dataclass.
+         *
+         *     ``checks_missing`` > 0 means some expected checks produced no row (a
+         *     partial/failed run); the review is not complete and the frontend should
+         *     surface "N checks did not run — re-run required".
+         */
+        ReviewCompletionOut: {
+            /** Complete */
+            complete: boolean;
+            /** Total Checks */
+            total_checks: number;
+            /** Checks Expected */
+            checks_expected: number;
+            /** Checks Missing */
+            checks_missing: number;
+            /** Findings Total */
+            findings_total: number;
+            /** Findings Pending */
+            findings_pending: number;
+            /** Findings Terminal */
+            findings_terminal: number;
+        };
+        /**
+         * ReviewState
+         * @description Stage 4 view-model: LLM checks (ROUTING order) + required_docs split
+         *     out + findings + stage state + completion snapshot.
+         *
+         *     ``checks`` excludes the ``required_docs`` row (that lands in
+         *     ``required_docs``, null until the run produces it). ``review_type`` is the
+         *     confirmed triage classification, null until triage is confirmed.
+         */
+        ReviewState: {
+            /** Submission Id */
+            submission_id: string;
+            /** Review Type */
+            review_type: string | null;
+            /** Checks */
+            checks: components["schemas"]["ReviewCheckOut"][];
+            required_docs: components["schemas"]["RequiredDocsOut"] | null;
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            /** Stage Applicability */
+            stage_applicability: string;
+            /** Stage Entered At */
+            stage_entered_at: string | null;
+            /** Stage Completed At */
+            stage_completed_at: string | null;
+            completion: components["schemas"]["ReviewCompletionOut"];
         };
         /** RolePatch */
         RolePatch: {
@@ -825,6 +1205,22 @@ export interface components {
             s3_access_key_id?: string | null;
             /** S3 Secret Access Key */
             s3_secret_access_key?: string | null;
+        };
+        /**
+         * StudyClosed
+         * @description Response for POST /api/studies/{id}/close — closure starts the
+         *     OHRP retention clock (`closed_at` anchors the sweeper windows).
+         */
+        StudyClosed: {
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+            /**
+             * Closed At
+             * Format: date-time
+             */
+            closed_at: string;
         };
         /** StudyCreate */
         StudyCreate: {
@@ -948,6 +1344,8 @@ export interface components {
             /** Corpus Version */
             corpus_version?: string | null;
             jurisdictional?: components["schemas"]["JurisdictionalState"] | null;
+            triage?: components["schemas"]["TriageState"] | null;
+            review?: components["schemas"]["ReviewState"] | null;
         };
         /** SubmissionOut */
         SubmissionOut: {
@@ -1052,6 +1450,81 @@ export interface components {
             consent_clause_version?: string | null;
             /** Instance Id */
             instance_id?: string | null;
+        };
+        /**
+         * TriageClassificationOut
+         * @description Wire shape of the LLM-proposed triage classification + analyst decision.
+         */
+        TriageClassificationOut: {
+            /**
+             * Proposed Review Type
+             * @enum {string}
+             */
+            proposed_review_type: "exempt" | "expedited_other" | "expedited_drug" | "expedited_device" | "convened_other" | "convened_drug" | "convened_device";
+            /** Subpart B */
+            subpart_b: boolean | null;
+            /** Subpart C */
+            subpart_c: boolean | null;
+            /** Subpart D */
+            subpart_d: boolean | null;
+            /** Evidence Excerpt */
+            evidence_excerpt: string | null;
+            /** Reasoning */
+            reasoning: string | null;
+            /** Confidence */
+            confidence: ("low" | "medium" | "high") | null;
+            /** Prompt Version */
+            prompt_version: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Analyst Review Type */
+            analyst_review_type: ("exempt" | "expedited_other" | "expedited_drug" | "expedited_device" | "convened_other" | "convened_drug" | "convened_device") | null;
+            /** Analyst Action */
+            analyst_action: ("accept" | "modify") | null;
+            /** Analyst Reason Code */
+            analyst_reason_code: string | null;
+            /** Analyst Decided At */
+            analyst_decided_at: string | null;
+        };
+        /** TriageDecisionIn */
+        TriageDecisionIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accept" | "modify";
+            /**
+             * Review Type
+             * @enum {string}
+             */
+            review_type: "exempt" | "expedited_other" | "expedited_drug" | "expedited_device" | "convened_other" | "convened_drug" | "convened_device";
+            /** Reason Code */
+            reason_code?: string | null;
+        };
+        /**
+         * TriageState
+         * @description Stage 3 view-model: classification + requirements gaps + stage state.
+         *
+         *     `requirements` is computed against the analyst-decided review type when
+         *     one exists, else the LLM-proposed type; it is null until a
+         *     classification exists.
+         */
+        TriageState: {
+            /** Submission Id */
+            submission_id: string;
+            classification: components["schemas"]["TriageClassificationOut"] | null;
+            requirements: components["schemas"]["RequirementsGapsOut"] | null;
+            /** Stage Applicability */
+            stage_applicability: string;
+            /** Stage Entered At */
+            stage_entered_at: string | null;
+            /** Stage Completed At */
+            stage_completed_at: string | null;
+            /** Confirmed */
+            confirmed: boolean;
         };
         /** UserOut */
         UserOut: {
@@ -1774,6 +2247,217 @@ export interface operations {
             };
         };
     };
+    run_triage_classifier_api_submissions__submission_id__triage_run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_triage_state_api_submissions__submission_id__triage_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_triage_classification_api_submissions__submission_id__triage_decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriageDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageClassificationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_review_checks_api_submissions__submission_id__review_run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_review_state_api_submissions__submission_id__review_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disposition_finding_api_submissions__submission_id__review_findings__finding_id__disposition_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FindingDispositionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_studies_api_studies_get: {
         parameters: {
             query?: never;
@@ -1934,6 +2618,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_study_api_studies__study_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyClosed"];
                 };
             };
             /** @description Validation Error */
