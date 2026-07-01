@@ -18,7 +18,7 @@ __pycache__/
 htmlcov/
 
 # Virtualenvs
-.venv/
+.venv
 venv/
 env/
 .env

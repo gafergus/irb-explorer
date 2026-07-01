@@ -44,6 +44,165 @@ class JurisdictionalState(BaseModel):
     outcome_preview: str | None
 
 
+#: The seven review-type pathways — pinned to
+#: `triage.document_requirements.REVIEW_TYPES` by a test; never drift.
+ReviewType = Literal[
+    "exempt",
+    "expedited_other",
+    "expedited_drug",
+    "expedited_device",
+    "convened_other",
+    "convened_drug",
+    "convened_device",
+]
+
+
+class TriageClassificationOut(BaseModel):
+    """Wire shape of the LLM-proposed triage classification + analyst decision."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    proposed_review_type: ReviewType
+    subpart_b: bool | None
+    subpart_c: bool | None
+    subpart_d: bool | None
+    evidence_excerpt: str | None
+    reasoning: str | None
+    confidence: Literal["low", "medium", "high"] | None
+    prompt_version: str | None
+    created_at: datetime
+    analyst_review_type: ReviewType | None
+    analyst_action: Literal["accept", "modify"] | None
+    analyst_reason_code: str | None
+    analyst_decided_at: datetime | None
+
+
+class RequirementsGapsOut(BaseModel):
+    """Wire shape of the document-requirements gap report (Y/M/N partition)."""
+
+    review_type: ReviewType
+    missing_required: list[str]
+    missing_conditional: list[str]
+    satisfied: list[str]
+    not_applicable: list[str]
+
+
+class TriageState(BaseModel):
+    """Stage 3 view-model: classification + requirements gaps + stage state.
+
+    `requirements` is computed against the analyst-decided review type when
+    one exists, else the LLM-proposed type; it is null until a
+    classification exists.
+    """
+
+    submission_id: str
+    classification: TriageClassificationOut | None
+    requirements: RequirementsGapsOut | None
+    stage_applicability: str
+    stage_entered_at: datetime | None
+    stage_completed_at: datetime | None
+    confirmed: bool
+
+
+class ReviewCheckOut(BaseModel):
+    """Wire shape of one LLM-backed Stage 4 review check (.111 / eligibility).
+
+    ``outcome`` is the per-check :class:`ReviewOutcome` vocabulary. The
+    deterministic ``required_docs`` check is NOT serialized here — it carries a
+    different outcome vocabulary and is split out into
+    :class:`RequiredDocsOut`. See the DUAL VOCABULARY note on
+    ``ReviewCheck.outcome`` in db/models.py.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    check_id: str
+    outcome: Literal["pass", "fail_major", "fail_minor", "not_applicable"]
+    evidence_excerpt: str | None
+    reasoning: str | None
+    confidence: Literal["low", "medium", "high"] | None
+    citation_section_id: str | None
+    prompt_version: str | None
+    created_at: datetime
+
+
+class RequiredDocsOut(BaseModel):
+    """Wire shape of the deterministic ``required_docs`` check.
+
+    Distinct from :class:`ReviewCheckOut` because its outcome vocabulary
+    (complete | missing_required | missing_conditional) is NOT the per-check
+    pass/fail enum — the DUAL VOCABULARY split (Task-5 contract). Built from
+    the ``required_docs`` ReviewCheck row's attributes (from_attributes).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    outcome: Literal["complete", "missing_required", "missing_conditional"]
+    reasoning: str | None
+
+
+class FindingOut(BaseModel):
+    """Wire shape of one Stage 4 finding + analyst disposition.
+
+    ``finding_text`` is product content (the LLM's deficiency description) —
+    permitted in the API response; it never enters the cross-institutional
+    signal stream.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    check_id: str
+    severity: Literal["major", "minor"]
+    status: Literal[
+        "pending", "accepted", "modified", "rejected", "needs_pi_clarification"
+    ]
+    finding_text: str
+    modified_text: str | None
+    evidence_excerpt: str | None
+    citation_section_id: str | None
+    analyst_reason_code: str | None
+    analyst_decided_at: datetime | None
+    created_at: datetime
+
+
+class ReviewCompletionOut(BaseModel):
+    """Wire shape mirroring the ``review.decisions.ReviewCompletion`` dataclass.
+
+    ``checks_missing`` > 0 means some expected checks produced no row (a
+    partial/failed run); the review is not complete and the frontend should
+    surface "N checks did not run — re-run required".
+    """
+
+    complete: bool
+    total_checks: int
+    checks_expected: int
+    checks_missing: int
+    findings_total: int
+    findings_pending: int
+    findings_terminal: int
+
+
+class ReviewState(BaseModel):
+    """Stage 4 view-model: LLM checks (ROUTING order) + required_docs split
+    out + findings + stage state + completion snapshot.
+
+    ``checks`` excludes the ``required_docs`` row (that lands in
+    ``required_docs``, null until the run produces it). ``review_type`` is the
+    confirmed triage classification, null until triage is confirmed.
+    """
+
+    submission_id: str
+    review_type: str | None
+    checks: list[ReviewCheckOut]
+    required_docs: RequiredDocsOut | None
+    findings: list[FindingOut]
+    stage_applicability: str
+    stage_entered_at: datetime | None
+    stage_completed_at: datetime | None
+    completion: ReviewCompletionOut
+
+
 class StageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -84,6 +243,11 @@ class SubmissionDetail(BaseModel):
     # Always populated by the endpoint (empty checks pre-run); optional so
     # the model stays constructible from bare attributes elsewhere.
     jurisdictional: JurisdictionalState | None = None
+    # Same pattern as jurisdictional: always populated by the endpoint
+    # (classification null pre-run).
+    triage: TriageState | None = None
+    # Same pattern: always populated by the endpoint (checks empty pre-run).
+    review: ReviewState | None = None
 
 
 class StudyCreate(BaseModel):
@@ -101,6 +265,17 @@ class StudyCreated(BaseModel):
     created_at: datetime
     updated_at: datetime
     initial_submission_id: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StudyClosed(BaseModel):
+    """Response for POST /api/studies/{id}/close — closure starts the
+    OHRP retention clock (`closed_at` anchors the sweeper windows)."""
+
+    id: str
+    status: str
+    closed_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
 

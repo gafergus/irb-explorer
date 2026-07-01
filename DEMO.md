@@ -1,12 +1,14 @@
-# Demo + SME Video Guide (post-v0.3.x bundle)
+# Demo + SME Video Guide (post-R5 — Stages 1–4 built)
 
 Goal: an 8–10 minute screen recording for Michael Rossano and Melissa
-Scotti that walks through the system as it stands today — the 6-stage
-pipeline foundation (R1+R2 shipped), the section-keyed corpus, the new
-gate prompts and letter drafts they're being asked to validate, the
-**adaptive institution branding** wizard (post-v0.3 feature), the
-**auth + admin + retention** path (the early-shipped pieces of R8),
-and the audit trail.
+Scotti that walks through the system as it stands today. The big change
+since the last cut: **Stages 2, 3, and 4 are now live and demoable** —
+the recording can walk an actual submission through the three
+jurisdictional gates (Stage 2 / R3), the triage classification (Stage 3
+/ R4), and the §46.111 review checks (Stage 4 / R5), each with the
+human-in-the-loop accept/override gate. Also shown: the section-keyed
+corpus, the **adaptive institution branding** wizard, the **auth +
+admin + retention + signal** path, and the audit trail.
 
 Script and prep below assume macOS.
 
@@ -25,13 +27,15 @@ rm -rf data/
 make install
 make fixtures
 make refresh-corpus      # one-time; pulls 45 CFR 46 via the eCFR MCP
-make db-upgrade          # applies migrations 0001 → 0011
+make db-upgrade          # applies migrations 0001 → 0014
 
-# Health checks — both should pass.
+# Health checks — all should pass.
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
-# → OK — 22 citations across 13 checks all resolve.
+# → OK — 25 citations across 16 checks all resolve.
+PYTHONPATH=src .venv/bin/python -m telemetry.check_catalog validate
+# → OK — suggestion catalog resolves.
 make verify-mcp
-# → OK — pin=2026-04-28, 46.111 …, 17 paragraphs.
+# → OK — pin=2026-05-07, 46.111 …, 17 paragraphs.
 
 # Warm Docling's model cache so the on-camera parse doesn't take 90s.
 PYTHONPATH=src .venv/bin/pytest tests/parsing/test_docling_parser.py::test_parses_bio300_protocol -q
@@ -63,9 +67,12 @@ PHI_LLM_VERIFICATION_ENABLED=False
 BRAND_ADMIN_ENABLED=true        # so the /admin/brand wizard is reachable
 ```
 
-For a fully-wired demo (real Anthropic calls for both de-id verification
-AND the branding vision call), also set `ANTHROPIC_API_KEY=sk-…` in
-`.env` and leave the LLM flag at default `True`. **Watch for the
+For a fully-wired demo (real Anthropic calls for de-id verification, the
+branding vision call, AND the live Stage 2–4 gate / triage / review LLM
+calls), also set `ANTHROPIC_API_KEY=sk-…` in `.env` and leave the LLM
+flag at default `True`. **A live key is what makes the Stage 2–4
+walkthrough run on camera** — without it the jurisdictional gates,
+triage, and review checks have nothing to call. **Watch for the
 stale-shell-export trap** — if your shell rc exports `ANTHROPIC_API_KEY`,
 that wins over `.env` (pydantic-settings prefers env vars). See §6
 troubleshooting.
@@ -86,12 +93,17 @@ troubleshooting.
 
 - `corpus/cfr_45_46/46_111.md` — show the section-keyed format.
 - `corpus/check_to_section.yaml` — show the 16-check mapping.
-- `corpus/document_requirements.yaml` — show the 7×12 review-type-by-
-  document-kind matrix (v0.3).
-- `src/llm/prompts/jurisdictional_is_research.py` — show the v1-draft
-  Gate A prompt the SMEs will validate.
-- `src/letters/templates/not_research.md` — show one of the v1-draft
-  letter templates.
+- `corpus/document_requirements.yaml` — show the review-type-by-
+  document-kind matrix.
+- `src/llm/prompts/jurisdictional_is_research.py` — show the now-built,
+  SME-approved (B1) Gate A prompt. Gates A/B are at v1, Gate C at v2.
+- `src/llm/prompts/triage_classifier.py` — show the now-built Stage 3
+  triage prompt (C2/C3/C4 policy encoded).
+- `src/llm/prompts/check_informed_consent.py` — show one of the 10
+  Stage 4 review-check prompts built from the D1 "where to look"
+  guidance (8 §46.111 checks + exempt/expedited eligibility).
+- `src/letters/templates/not_research.md` — show one of the six
+  SME-approved (B2 + E1) letter templates. Note these are drafted at R6.
 - `IMG_6081.png` and `docs/workflow_v0_3.png` — the 6-stage workflow
   diagrams.
 
@@ -115,16 +127,23 @@ shareable link with no encoding step. Free tier covers a 10 min clip.
 
 ---
 
-## 3. The script (~9 minutes)
+## 3. The script (~11 minutes)
+
+The Stage 2–4 walkthrough (§ "End-to-end upload + the live Stage 2–4
+walkthrough") is the longest beat and the new heart of the demo — budget
+for it. If you need to trim back toward 9 minutes, compress the branding
+and admin beats, not the live-stage walk.
 
 ### (0:00–0:30) Open
 
 > "This is IRB Explorer, the in-progress system around the canonical
-> 6-stage IRB workflow. I'll walk through what's wired up today, what
-> the SMEs are being asked to validate, and where the human-in-the-loop
-> gates are. Every finding traces back to specific document text and a
-> specific regulatory section. Letters are drafts until the analyst
-> confirms — the analyst owns every transition."
+> 6-stage IRB workflow. The big news in this cut: Stages 1 through 4 are
+> built — I'll walk an actual submission through the jurisdictional
+> gates, triage, and the §46.111 review live. I'll show where the
+> human-in-the-loop gates are, and what the SMEs still need to weigh in
+> on. Every finding traces back to specific document text and a specific
+> regulatory section. Letters are drafts until the analyst confirms —
+> the analyst owns every transition."
 
 Show `docs/workflow_v0_3.png` briefly. Mention Stages 1–6 (Intake →
 Jurisdictional → Triage → Review → Determination → Post-Approval) and
@@ -146,8 +165,10 @@ Open `corpus/check_to_section.yaml` and `corpus/document_requirements.yaml`.
 > "These two files are the actual product knowledge. The first maps
 > every enumerated review check to its regulatory section, by hand,
 > with the SME. The second is the required-documents matrix — for each
-> of the seven v0.3 review types, which document kinds must be present
-> before Stage 4 review can start. Both are SME-owned."
+> of the seven review types, which document kinds must be present.
+> Both are SME-owned. You'll see the matrix come alive in Stage 3
+> (an advisory gap summary) and Stage 4 (the deterministic required-
+> docs check)."
 
 Switch to a terminal:
 
@@ -155,7 +176,7 @@ Switch to a terminal:
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
 ```
 
-> "OK — 22 citations across 13 checks all resolve. The hard constraint
+> "OK — 25 citations across 16 checks all resolve. The hard constraint
 > from the design — *no hallucinated regulatory citations* — is
 > enforced here at test time, not in prompt discipline."
 
@@ -219,10 +240,10 @@ Click **Confirm & activate**.
 
 Click on **Admin** (or visit `/admin`).
 
-> "The admin panel is gated on the admin role. Five tabs: auth, storage,
-> LLM, retention, users. All runtime config — no code deploys
-> required to change the OIDC issuer, swap S3 buckets, or move from
-> Anthropic direct to AWS Bedrock."
+> "The admin panel is gated on the admin role. Six tabs: auth, storage,
+> LLM, retention, users, and signal. All runtime config — no code
+> deploys required to change the OIDC issuer, swap S3 buckets, or move
+> from Anthropic direct to AWS Bedrock."
 
 Walk through one of the tabs briefly — the LLM tab is most demonstrative.
 
@@ -235,13 +256,26 @@ Walk through one of the tabs briefly — the LLM tab is most demonstrative.
 
 Briefly show the **Retention** tab.
 
-> "Retention sweeper. Configurable per-document-kind retention window.
-> The sweeper writes tombstone timestamps on `documents` and
-> `llm_calls` rows that age out, removes the blob files from
-> STORAGE_DIR, and audit-logs each sweep. Nothing's hard-deleted
-> without a trace — there's always a tombstone for the auditor."
+> "Retention sweeper. Retention is anchored on study closure — open-
+> study records never purge; the clock starts when the analyst closes
+> the study, and the policy retains three years past closure per OHRP
+> 45 CFR 46.115(b). The sweeper writes tombstone timestamps on
+> `documents` and `llm_calls` rows that age out, removes the blob
+> files from STORAGE_DIR, and audit-logs each sweep. Nothing's
+> hard-deleted without a trace — there's always a tombstone for the
+> auditor."
 
-### (4:30–6:00) End-to-end upload demo
+Briefly show the **Signal** tab (new in v0.5).
+
+> "The signal tab is content-free cross-institutional telemetry. It's a
+> consent toggle plus an operator-pull export. The signal stream
+> carries catalog IDs, enum codes, integer counts, and hash references
+> only — never any protocol content. That invariant is enforced
+> structurally in the schema, not by prompt discipline. Off by default;
+> nothing leaves the box until an admin both flips consent and runs the
+> export."
+
+### (4:30–8:00) End-to-end upload + the live Stage 2–4 walkthrough
 
 Switch to the browser **Dashboard** at **`http://127.0.0.1:5173/`**.
 
@@ -253,7 +287,7 @@ Submit.
 
 > "Stage 1 begins with a draft Study. Documents are attached as they
 > arrive — protocol, consent, HIPAA authorization, recruitment
-> material, and so on. Twelve document kinds tracked at v0.3."
+> material, and so on. Twelve document kinds tracked."
 
 In the Study workspace, click **Add document**. Upload
 `tests/fixtures/protocols/NCT04650555_BIO300.pdf`. Pick **Protocol**
@@ -270,11 +304,87 @@ fallback fired).
 
 Once the document is settled, click **Submit for Review**.
 
-> "That's the Stage 1 → Stage 2 transition. The submission appears
-> with stage `intake` complete. The next phase of the build — R3 —
-> wires the three jurisdictional gates to run here."
+> "That's the Stage 1 → Stage 2 transition. The submission appears with
+> stage `intake` complete and Stage 2, Jurisdictional, now active.
+> This is where the recording gets interesting — Stages 2 through 4
+> are now wired end-to-end."
 
-### (6:00–7:00) Audit trail
+#### Stage 2 — Jurisdictional (the three gates)
+
+In the Study workspace, the **JurisdictionalPanel** is now present.
+Click **Run jurisdictional gates**.
+
+> "Stage 2 asks three questions, in order: Is this activity research?
+> Are there human subjects? Is this institution engaged? Each gate is
+> a single LLM call. The regulation text is injected into the prompt
+> from the pinned corpus — Gate A on 45 CFR 46.102(l), Gate B on the
+> human-subject definition, Gate C on engagement, which also pulls in
+> the OHRP engagement guidance. Each gate comes back yes, no, or
+> needs_review, and — this is the hard constraint — every answer is
+> paired with an evidence excerpt from the documents and a regulatory
+> citation. Nothing free-floating."
+
+Walk one gate's result. Point at the evidence excerpt and the citation.
+
+> "The analyst owns the decision. For each gate I can accept the
+> proposed answer or override it — and a confirmed 'No' on any gate
+> short-circuits the downstream stages. If this isn't research, Stages
+> 3, 4, and 6 flip to not-applicable, and the determination outcome is
+> pre-set; the jurisdictional letter itself gets drafted at Stage 5/6.
+> The gate prompts here are SME-approved — Gates A and B at version 1,
+> Gate C at version 2."
+
+Accept all three gates as **yes** (so the demo proceeds to triage).
+Confirming the gates activates Stage 3.
+
+#### Stage 3 — Triage (the review-type classification)
+
+The **TriagePanel** is now active. Click **Run triage**.
+
+> "Stage 3 proposes the review pathway. One LLM call, with §46.104,
+> §46.110, and the relevant subpart text injected from the corpus,
+> proposes one of the seven review types — exempt, expedited, or
+> convened variants — plus any Subpart B, C, or D flags for pregnant
+> women, prisoners, or children. The analyst accepts or modifies; a
+> confirmed triage is immutable."
+
+Point at the document-requirements gap summary.
+
+> "Underneath, the system shows a document-requirements gap summary —
+> which required document kinds for the proposed review type aren't
+> attached yet. That's advisory; it informs the analyst but doesn't
+> block. Confirming triage activates Stage 4."
+
+Accept the proposed review type (pick **convened** if you want to show
+the full eight-check review in Stage 4).
+
+#### Stage 4 — Review (the §46.111 checks)
+
+The **ReviewPanel** is now active. Click **Run review**.
+
+> "Stage 4 routes by the review type triage settled on. A convened
+> review runs the eight §46.111 criteria — risks minimized, risks
+> reasonable to benefits, equitable selection, informed consent,
+> documentation of consent, data monitoring, privacy and
+> confidentiality, vulnerable-population protections. An exempt or
+> expedited submission runs the matching eligibility check instead.
+> And every review type runs a deterministic required-docs check — no
+> LLM, just the matrix. These check prompts were built from the SMEs'
+> approved 'where to look' guidance."
+
+Walk a finding. Point at the paired evidence + citation, and the
+severity.
+
+> "Each check produces evidence-paired findings — every finding has an
+> excerpt and a citation, same constraint as the gates. The analyst
+> dispositions each one: accept, modify, reject, or flag for PI
+> clarification. Severity is two tiers, major or minor. And the review
+> completes only when every expected check has run and every finding is
+> resolved — a partial or failed run does not complete; it surfaces
+> which checks are still missing. Completing the review activates Stage
+> 5, Determination, which is the next phase of the build."
+
+### (8:00–9:00) Audit trail
 
 Switch to terminal C (the open `sqlite3` session).
 
@@ -288,10 +398,13 @@ SELECT stage_name, applicability, entered_at, completed_at
 ```
 
 > "Each submission has six rows in `submission_stages`, one per stage.
-> Intake is `applicable` and complete; the rest are `pending`. When R3
-> ships, a 'Not Research' decision at Stage 2 will auto-flip Stages
-> 2B/2C/3/4/6 to `not_applicable` with a link back to the audit event
-> that triggered the short-circuit."
+> Because we walked Stages 2, 3, and 4, you'll see Intake, Jurisdictional,
+> Triage, and Review all `applicable` — Review just activated Stage 5,
+> which is still `pending`. And this is live now, not aspirational: a
+> confirmed 'No' at Stage 2 actually flips Stages 3, 4, and 6 to
+> `not_applicable`, each with a link back to the audit event that
+> triggered the short-circuit. Run a second submission and reject the
+> first gate if you want to show that path on camera."
 
 ```sql
 SELECT timestamp, event_type, json_extract(payload, '$.document_id') AS doc
@@ -300,9 +413,15 @@ SELECT timestamp, event_type, json_extract(payload, '$.document_id') AS doc
 ```
 
 > "Every state transition writes an audit event. Parse start, parse
-> done, de-id start, de-id done. And from earlier — brand.extract_started,
-> brand.extract_completed, brand.kit_confirmed. If the IRB office ever
-> asks 'what happened on submission X', the answer is one query away."
+> done, de-id start, de-id done. Then the Stage 2–4 trail we just
+> created: juris.gate_ran and juris.gate_decided for each gate,
+> triage.proposed and triage.classified, review.check_ran and
+> review.finding_dispositioned per check, stage.applicability_activated
+> as each stage turns on. And from earlier — brand.extract_started,
+> brand.extract_completed, brand.kit_confirmed, plus signal.* events
+> if telemetry is consented. study.closed lands when an analyst closes
+> a study. If the IRB office ever asks 'what happened on submission X',
+> the answer is one query away."
 
 ```sql
 SELECT id, prompt_id, prompt_version, provider, model,
@@ -314,72 +433,106 @@ SELECT id, prompt_id, prompt_version, provider, model,
 > and model, the SHA-256 hashes of the input and output, and the token
 > counts. The full input and output text persists to disk under
 > `data/llm/{hash}.txt` — an investigator can reconstruct any call,
-> including the vision call for branding."
+> including the vision call for branding, the three jurisdictional
+> gates, the triage classification, and every Stage 4 review check.
+> Note the Stage 4 checks default to an Opus-class model — the
+> `review_provider` / `review_model` settings are separately
+> configurable from the de-id path."
 
-(With Presidio-only mode this table will be empty for the de-id path
-but will still have the branding vision call. Call that out.)
+(With Presidio-only mode, the de-id verification rows will be absent,
+but the table will still carry the branding vision call plus — if a
+live `ANTHROPIC_API_KEY` was set — every gate, triage, and review-check
+call from the Stage 2–4 walkthrough. If you ran the whole flow with a
+live key, this table tells the full story. Call that out.)
 
-### (7:00–8:00) What the SMEs are validating
+### (9:00–10:00) What the SMEs already approved — and what's still open
 
-> "Now the part for the SMEs. The repository has v1-draft prompts and
-> letter templates that we need you to review — and a set of new
-> v0.4 governance topics that came along with the recent build."
+> "Now the part for the SMEs. A lot of what was in the last cut as an
+> open ask is now resolved and built — so this section is mostly a
+> thank-you and a short list of what's still in your court."
 
-In the editor, open `src/llm/prompts/jurisdictional_is_research.py`.
+In the editor, open `src/llm/prompts/jurisdictional_is_research.py` and
+`src/llm/prompts/check_informed_consent.py`.
 
-> "Gate A — Is the activity research? — anchored on 45 CFR 46.102(l).
-> The prompt embeds an explicit how-to-decide rubric: what counts as
-> research, the well-recognized non-research categories like quality
-> improvement and surveillance, and the edge cases that should default
-> to *needs_review* rather than guess. We need the SMEs to validate
-> the language."
+> "These prompts are no longer drafts pending your review — they're
+> built on your sign-off. The jurisdictional gates went in under your
+> B1 approval, Gates A and B at version 1 and Gate C at version 2. The
+> ten Stage 4 review-check prompts were built from your D1 'where to
+> look' guidance. The triage classifier encodes your C2 and C3 policy
+> answers. The six letter templates are approved under B2 and E1 — they
+> get wired into the generator at Stage 5/6. The OHRP guidance scope is
+> settled under A2, with three documents ingested into the corpus. The
+> severity rubric is your approved two-tier major/minor. The retention
+> anchor — three years post study-closure — is your G4 answer."
 
-Open `src/letters/templates/not_research.md`.
+Open `src/letters/templates/not_research.md` to show one approved
+template, then move to the open asks.
 
-> "Six letter templates — three jurisdictional, three determination.
-> Each has frontmatter listing the token slots the generator fills.
-> Tone, citations, sign-off conventions, distribution list — all SME
-> territory."
+> "What's still genuinely open, and where we need you:
+>
+> 1. **E2 — stipulation conventions.** This one blocks R6. When a
+>    determination requires changes before approval, how should the
+>    stipulations read — format, ordering, must-vs-should language? We
+>    can't finalize the determination letters without it.
+> 2. **D4 — the advisory required-docs gap.** New this cut. Stage 3 and
+>    Stage 4 surface missing required documents as advisory — they
+>    inform but don't block. We need you to confirm that posture, or
+>    tell us where a missing document should hard-stop.
+> 3. **B3 — override and finding reason codes.** When an analyst
+>    overrides a gate or rejects a finding, should we capture a
+>    structured reason code? Note we deliberately store no free-text
+>    analyst notes on findings — the content-free posture — so this
+>    would be a controlled enum you'd own.
+> 4. **D3 — FDA citations in the checks.** Should the review checks
+>    cite FDA regulations alongside 45 CFR 46 where applicable?
+> 5. **D1 Q4 — review-check false positives.** As you watch the Stage 4
+>    findings, flag any check that fires where it shouldn't — that's
+>    direct prompt-iteration input.
+> 6. **G7 — the signal consent clause.** The exact consent language for
+>    the cross-institutional telemetry toggle."
 
-> "Beyond the prompts and letters, the v0.4 governance topics from
-> `SME_REVIEW.md` are: (1) branding extraction policy — is the public-
-> website-vision pattern acceptable; (2) auth provisioning — who
-> assigns admin role and on what basis; (3) retention windows — per
-> document kind, with sign-off from the privacy office; (4) provider
-> acceptance — which of the five LLM providers are BAA-eligible; (5)
-> encrypted settings key custody."
-
-### (8:00–9:00) Hard constraints + asks
+### (10:00–11:00) Hard constraints + asks
 
 > "The constraints from the design that matter most:
 >
 > 1. Every regulatory citation must resolve to real text. The validator
 >    you saw earlier guards this. The eCFR MCP is for refresh only.
-> 2. No automated determination. Every transition is analyst-confirmed.
-> 3. Every LLM call is audit-logged — de-id, jurisdictional, vision.
-> 4. Vocabulary discipline — exempt, expedited, convened, minimal risk,
+> 2. No automated determination. Every transition is analyst-confirmed —
+>    now demonstrated at three live gates: the jurisdictional gates, the
+>    triage classification, and every Stage 4 finding disposition.
+> 3. Every LLM call is audit-logged — de-id, jurisdictional, triage,
+>    every review check, and vision.
+> 4. No finding without paired evidence — every Stage 4 finding carries
+>    an excerpt and a citation, schema-enforced.
+> 5. Vocabulary discipline — exempt, expedited, convened, minimal risk,
 >    greater than minimal risk, RNI. Never 'no risk', 'high risk', or
 >    'Adverse Event'.
-> 5. Letters are drafts until confirmed. Brand kits are drafts until
+> 6. Letters are drafts until confirmed. Brand kits are drafts until
 >    confirmed.
+> 7. The signal stream is content-free — IDs, codes, and counts only.
 >
 > What we're asking from the SMEs in this packet, in priority order:
 >
-> 1. Validate the three jurisdictional gate prompts in
->    `src/llm/prompts/jurisdictional_*.py` — these block R3.
-> 2. Review the six letter templates in `src/letters/templates/`.
-> 3. Decide which OHRP guidance enters scope for Gate C.
-> 4. Validate `corpus/document_requirements.yaml` — the 7×12 matrix.
-> 5. Confirm the BAA path and which LLM providers are acceptable.
-> 6. Severity rubric.
-> 7. **v0.4: branding extraction policy.**
-> 8. **v0.4: retention windows per document kind.**
-> 9. **v0.4: auth + admin-role provisioning model.**
+> 1. **E2 — stipulation conventions.** Blocks R6 / the determination
+>    letters.
+> 2. **D4 — confirm the advisory required-docs-gap posture** (new this
+>    cut).
+> 3. **B3 — override / finding reason codes** (controlled enum, no
+>    free text).
+> 4. **D3 — whether the review checks should cite FDA regulations.**
+> 5. **D1 Q4 — flag any Stage 4 review-check false positives** as
+>    prompt-iteration input.
+> 6. **G7 — the signal consent clause.**
+>
+> Already resolved and built, for the record: the jurisdictional gates
+> (B1), all six letter templates (B2 + E1), the OHRP scope (A2), the
+> per-check 'where to look' guidance (D1), the triage policy (C2/C3),
+> the severity rubric (A5), and the retention anchor (G4).
 >
 > The full SME packet is `SME_REVIEW.md` in the repo. Comments and
 > edits back via the project channel or by editing the files directly."
 
-### (9:00) Stop recording
+### (11:00) Stop recording
 
 ⏹ in the menu bar or **Cmd+Ctrl+Esc**.
 
@@ -404,7 +557,7 @@ ffmpeg -i ~/Desktop/demo.mov -vcodec libx264 -crf 28 -preset slow \
        -acodec aac -b:a 128k ~/Desktop/demo-compressed.mp4
 ```
 
-A 9-minute 1080p screen recording typically goes from ~700 MB → ~60 MB.
+An ~11-minute 1080p screen recording typically goes from ~850 MB → ~75 MB.
 
 ### What to send the SMEs
 
@@ -412,15 +565,16 @@ Three things in one email/Slack:
 
 1. **The video** (Loom link, compressed `.mp4` attachment, or Google
    Drive link).
-2. **`SME_REVIEW.md`** — paste inline or link to the repo file. Draw
-   their eyes to §2.4 (jurisdictional gates), §2.5 (determination
-   outcomes), §2.6 (post-approval triggers), §2.8 (review-type matrix),
-   and the **v0.4 §11 — operational governance topics**
-   (branding, auth, retention, multi-provider, encrypted settings).
-3. **The asks** — keep it terse. Lift from `SME_REVIEW.md` §5 + §11.
+2. **`SME_REVIEW.md`** — paste inline or link to the repo file. Most of
+   the prior asks are resolved; draw their eyes to the **still-open**
+   ones: E2 (stipulation conventions), D4 (advisory required-docs gap),
+   B3 (override / finding reason codes), D3 (FDA citations), D1 Q4
+   (review-check false positives), and G7 (signal consent clause).
+3. **The asks** — keep it terse. Lead with E2 and D4. The §8 list above
+   is the canonical short form.
 
 Suggested subject line:
-*"IRB Explorer — gate prompts + letter drafts + v0.4 governance topics for SME review"*
+*"IRB Explorer — Stages 1–4 now live; open asks E2/D4/B3 for SME review"*
 
 ---
 
@@ -437,7 +591,10 @@ Suggested subject line:
 | `make refresh-corpus` fails / hangs | `uvx ecfr-mcp` not installed | `.venv/bin/pip install ecfr-mcp` |
 | Browser at `:5173` shows blank page | Vite not running | `cd frontend && npm run dev` |
 | Browser at `:8000` shows 404 | You're on the FastAPI port, not Vite | Use `:5173` |
-| Upload returns 500 | Dev DB not migrated | `make db-upgrade` |
+| Upload returns 500 | Dev DB not migrated | `make db-upgrade` (now applies 0001 → 0014) |
+| `500 no such table: jurisdictional_checks` / `triage_classifications` / `review_checks` | Dev DB predates R3/R4/R5 migrations | `make db-upgrade` |
+| Stage 2/3/4 "Run …" button does nothing / gate panel stays empty | No live `ANTHROPIC_API_KEY` — the gates, triage, and review checks are real LLM calls | Set `ANTHROPIC_API_KEY` in `.env` (and clear any stale shell export — see below) |
+| Stage 4 review won't complete | A check failed or a finding is still undispositioned — a partial run does not complete | Check the panel's `checks_missing`; disposition all findings |
 | Anthropic 401 / `invalid x-api-key` despite a valid key in `.env` | **Stale shell export shadows `.env`** | `unset ANTHROPIC_API_KEY`, OR comment out the export in `~/.bashrc`/`~/.zshrc` and start a fresh shell. Pydantic-settings prefers env vars over the `.env` file by design. |
 | `make test` fails on `test_parses_bio300_protocol` | Fixture missing or model cache cold | `make fixtures` then re-run |
 | Frontend `npm run typecheck` fails after backend Pydantic change | Stale `types.gen.ts` | `cd frontend && npm run gen:api` (requires `make dev` on `:8000`) |

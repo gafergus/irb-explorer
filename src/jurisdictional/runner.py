@@ -23,22 +23,18 @@ carry an analyst decision are immutable: re-running raises
 
 from __future__ import annotations
 
-import json
 import logging
-import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import cast
 
-from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+import submission_text as submission_text_module
 from audit.log import record_event
 from corpus.check_mapping import load_check_mapping
 from corpus.loader import current_corpus_version, load_section
 from db.models import (
-    DeidStatus,
-    Document,
     GateName,
     GateResult,
     JurisdictionalCheck,
@@ -47,9 +43,9 @@ from db.models import (
     SubmissionStage,
 )
 from db.session import SessionLocal
-from ingest.storage import read_text
 from jurisdictional.schemas import GateResultPayload
 from llm import client as llm_client
+from llm.parsing import try_parse_payload
 from llm.prompts import (
     jurisdictional_human_subjects,
     jurisdictional_institution_engaged,
@@ -58,14 +54,12 @@ from llm.prompts import (
 from llm.providers import Provider, ProviderName
 from settings.models import LLMSettings
 from settings.store import SettingsGroup, get_group
+from submission_text import SubmissionTextError
 from telemetry.catalog import load_catalog
 from telemetry.emit import emit_suggestion_surfaced
 from telemetry.models import SuggestionSurfaced
 
 log = logging.getLogger(__name__)
-
-# ~100k tokens; truncate assembled submission text at this byte limit.
-MAX_SUBMISSION_TEXT_CHARS = 400_000
 
 GATE_ORDER: tuple[GateName, ...] = (
     GateName.IS_RESEARCH,
@@ -85,84 +79,22 @@ _GATE_PROMPT_MODULES = {
 
 _UNPARSEABLE_REASONING = "model output unparseable after strict retry"
 
-_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
-
 
 class GateRunnerError(Exception):
     """Raised when the gate runner cannot (or must not) proceed."""
 
 
 def assemble_submission_text(session: Session, submission_id: str) -> str:
-    """Concatenate the de-identified text of every `deid_status == done`
-    document on the submission, with document-kind headers.
-
-    Reads each document's `deidentified_path` blob (JSON written by
-    `pipeline.deidentify_document_task`) and extracts `redacted_text`.
-    Raises `GateRunnerError` when no de-identified document exists.
+    """Assemble the submission's de-identified text via the shared
+    `submission_text` module, re-raising `SubmissionTextError` as
+    `GateRunnerError` to preserve this runner's public API.
     """
-    documents = (
-        session.query(Document)
-        .filter_by(submission_id=submission_id, deid_status=DeidStatus.DONE.value)
-        .order_by(Document.created_at, Document.id)
-        .all()
-    )
-    parts: list[str] = []
-    skipped_pathless = 0
-    for doc in documents:
-        if not doc.deidentified_path:
-            log.warning(
-                "document %s on submission %s has deid_status=done but no "
-                "deidentified_path — skipping",
-                doc.id,
-                submission_id,
-            )
-            skipped_pathless += 1
-            continue
-        try:
-            blob = json.loads(read_text(doc.deidentified_path))
-        except Exception as exc:
-            raise GateRunnerError(
-                f"de-identified blob unreadable for document {doc.id}: {exc}"
-            ) from exc
-        parts.append(
-            f"=== {doc.kind}: {doc.filename} ===\n\n{blob['redacted_text']}"
+    try:
+        return submission_text_module.assemble_submission_text(
+            session, submission_id
         )
-    if not parts:
-        if skipped_pathless:
-            # All deid_status=done docs were pathless — give a specific message.
-            raise GateRunnerError(
-                f"submission {submission_id} has {skipped_pathless} de-identified "
-                "document(s) with deid_status=done but none have a deidentified_path"
-            )
-        raise GateRunnerError(
-            f"submission {submission_id} has no de-identified documents — "
-            "gates need de-identified text to run"
-        )
-
-    assembled = "\n\n".join(parts)
-
-    # Text budget: truncate at a document boundary where possible.
-    # OPEN: real chunking strategy for oversize submissions (R5 shares this problem)
-    if len(assembled) > MAX_SUBMISSION_TEXT_CHARS:
-        original_size = len(assembled)
-        # Walk backwards from the limit to find the last document boundary.
-        cutoff = assembled.rfind("\n\n===", 0, MAX_SUBMISSION_TEXT_CHARS)
-        if cutoff <= 0:
-            cutoff = MAX_SUBMISSION_TEXT_CHARS
-        assembled = (
-            assembled[:cutoff]
-            + "\n\n=== TRUNCATED: submission text exceeded budget ==="
-        )
-        log.warning(
-            "submission %s: assembled text %d chars exceeds budget %d; "
-            "truncated at char %d",
-            submission_id,
-            original_size,
-            MAX_SUBMISSION_TEXT_CHARS,
-            cutoff,
-        )
-
-    return assembled
+    except SubmissionTextError as exc:
+        raise GateRunnerError(str(exc)) from exc
 
 
 def run_gates(
@@ -316,7 +248,7 @@ def _run_single_gate(
             max_tokens=1024,
             provider_factory=provider_factory,
         )
-        payload = _try_parse_payload(result.text)
+        payload = try_parse_payload(result.text, GateResultPayload)
         if payload is not None:
             break
         log.warning(
@@ -425,30 +357,3 @@ def _upsert_check(
     row.llm_call_id = llm_call_id
     row.prompt_version = prompt_version
     session.flush()
-
-
-def _try_parse_payload(text: str) -> GateResultPayload | None:
-    """Best-effort `GateResultPayload` extraction from a model response.
-
-    Accepts bare JSON or JSON inside a markdown code fence. Tolerates
-    trailing prose after valid JSON via raw_decode. Returns None on any
-    parse/validation failure (caller retries with the strict suffix).
-    """
-    if not text:
-        return None
-    candidates: list[str] = []
-    stripped = text.strip()
-    if stripped.startswith("{"):
-        candidates.append(stripped)
-    fence = _JSON_FENCE_RE.search(stripped)
-    if fence:
-        candidates.append(fence.group(1))
-    decoder = json.JSONDecoder()
-    for candidate in candidates:
-        try:
-            obj, _ = decoder.raw_decode(candidate)
-            return GateResultPayload.model_validate(obj)
-        except (json.JSONDecodeError, ValidationError) as exc:
-            log.debug("_try_parse_payload: parse attempt failed: %s", exc)
-            continue
-    return None

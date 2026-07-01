@@ -5,6 +5,78 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.5.3 — Stage 4 review-check runner built (2026-06-14).** Phase R5
+implemented: Alembic 0014 adds `review_checks` (one row per
+submission × check, unique-constrained; dual-vocabulary `outcome`
+column) and `findings` (deficiency rows; `severity` major/minor,
+`status` pending/accepted/modified/rejected/needs_pi_clarification, the
+partial unique index `uq_findings_pending_per_check` enforcing one
+pending finding per check). 10 check prompt modules ship v1 from the D1
+approved "where to look" guidance (Rossano/Scotti 2026-06-08): the 8
+§46.111 criteria checks + `exempt_eligibility` + `expedited_eligibility`
+(the last carries an OHRP-categories-not-in-corpus caveat). The
+`src/review/` runner routes by review type — **exempt →
+`exempt_eligibility` only; expedited_* → `expedited_eligibility` only
+(NOT the 8 §46.111 checks); convened_* → the 8 §46.111 checks; ALL →
+the deterministic `required_docs` check** — runs one LLM call per check
+with one strict retry, and isolates per-check failure (no row +
+`review.check_failed` + continue, then raise `ReviewRunnerError` at the
+end). Finding dispositions (`src/review/decisions.py`):
+accept / modify / reject / needs_clarification; `needs_pi_clarification`
+is re-dispositionable, the three terminal statuses are immutable (409 at
+the API). The review stage completes — and the determination stage flips
+applicable — ONLY when EVERY expected check (per route + `required_docs`)
+produced a row AND all are resolved; a partial/failed run does NOT
+complete (`checks_missing` surfaced). A `missing_required` /
+`missing_conditional` `required_docs` outcome is **advisory** — it
+surfaces for the Stage-5 determination (the HITL gate, §3.3 constraint 3)
+but does NOT block review completion (DESIGN DECISION; flagged for SME
+sign-off as ask D4). §5.8–§5.10 corrected to this implementation; §7
+findings annotation updated as-built (no stored `analyst_notes`; the B3
+content-free posture); §21.9 R5 emitters marked wired. Run / state /
+disposition API under `/api/submissions/{id}/review` (state embedded in
+SubmissionDetail) + ReviewPanel frontend. `LLMSettings` gains
+`review_provider` / `review_model` (Opus-class default per §6). New
+audit events: `review.check_ran`, `review.check_failed`,
+`review.run_failed`, `review.required_docs_checked`,
+`review.finding_dispositioned`. D1 Q4 (review-check false-positives)
+remains OPEN as prompt-iteration input. Tests 434 → 613 (+ 1
+pre-existing skip).
+
+**v0.5.2 — Stage 3 triage built + retention re-anchored on study
+closure (2026-06-11).** Phase R4 implemented: Alembic 0013 adds
+`triage_classifications` (one row per submission, unique-constrained;
+LLM result fields + analyst decision fields + Subpart B/C/D booleans)
+plus `studies.closed_at` and a composite (status, closed_at) index.
+`src/triage/` runner + decisions, the run / state / decision API under
+`/api/submissions/{id}/triage` (state also embedded in
+SubmissionDetail), and the TriagePanel frontend (shared review
+components extracted). §5.8 corrected where the spec predated the
+implementation: analyst actions are accept / modify only (modify
+requires a catalog reason code); a single classification row carries
+the subpart booleans; there is no `needs_review` triage outcome —
+unparseable output after one strict retry writes NO row, records
+exactly one `triage.run_failed`, and surfaces the failure (asymmetric
+with the Stage 2 gates by design); confirmed triage is immutable —
+re-classification is an R7 amendment concern; document-requirements
+gaps are advisory at Stage 3 (`evaluate_requirements` lifted into
+product code under `src/triage/document_requirements.py`, evals
+delegate to it) with the `review.required_docs` signal deferred to R5.
+Prompt `triage_classifier` v1 (engineering draft; C4/C2/C3 SME policy
+from the 2026-06-08 packet encoded; exempt takes precedence when both
+exempt and expedited plausibly apply; `# OPEN:` the expedited-review
+categories list is not yet in the pinned corpus). §18 rewritten to
+closure-anchor semantics per G4 (SME-resolved 2026-06-08, OHRP 45 CFR
+46.115(b)): open-study records never purge; orphan LLM blobs keep the
+age window; `retention.purged` payloads carry `anchor`;
+`POST /api/studies/{id}/close` (409 on double-close) + `study.closed`
+event; G4 sub-questions 2–5 remain open with documented defaults.
+`LLMSettings` gains `triage_provider` / `triage_model` (Opus-class
+default per §6). Shared modules extracted from jurisdictional:
+`src/submission_text.py`, `src/llm/parsing.py`. New audit events:
+`triage.proposed`, `triage.run_failed`, `triage.classified`,
+`study.closed`. Tests 359 → 434 (+ 1 pre-existing skip).
+
 **v0.5.1 — Stage 2 jurisdictional gates built (2026-06-11).** Phase R3
 implemented: Alembic 0012 adds `jurisdictional_checks` (one row per
 submission × gate, unique-constrained; LLM result fields + analyst
@@ -337,36 +409,140 @@ This is the highest-value automation in the MVP. Build it well.
 
 ### 5.8 Triage Classification
 
-Three pathways: exempt (46.104), expedited (46.110), convened review.
+Seven review types (v0.3 taxonomy): `exempt` (46.104) /
+`expedited_other` / `expedited_drug` / `expedited_device` (46.110) /
+`convened_other` / `convened_drug` / `convened_device`.
 
-Output: classification + pathway-specific category number + cited rationale.
+Runner semantics (v0.5.2, `src/triage/runner.py`): one LLM call
+proposes the review type, the Subpart B/C/D booleans, a verbatim
+evidence excerpt, reasoning, and a confidence level — all on a
+**single** `triage_classifications` row per submission (the subpart
+flags live as booleans on that row, not as separate findings). The
+pinned regulation text (§46.104, §46.110, and the Subpart B/C/D
+applicability sections — 11 sections, keyed off
+`check_to_section.yaml`) is corpus-injected into the prompt
+(`triage_classifier` v1; C2/C3 institutional policy encoded; exempt
+takes precedence when both exempt and expedited plausibly apply;
+`# OPEN:` the expedited-review categories list is not yet in the
+pinned corpus, so category membership cannot be text-verified).
+Malformed output gets one strict retry; there is **no `needs_review`
+triage outcome** — a classification row without a review type is
+meaningless, so after a second parse failure NO row is written,
+exactly one `triage.run_failed` audit event records the failure, and
+the error is surfaced to the analyst (deliberately asymmetric with the
+Stage 2 gates, where `needs_review` is itself a meaningful result —
+§5.14). A successful run records `triage.proposed`.
 
-Subpart applicability detection runs in parallel: pregnant women / fetuses / neonates (B), prisoners (C), children (D). Triggers a flag on the finding. Subpart-specific checklists deferred to v2; the flag is the MVP deliverable.
+Subpart applicability detection (pregnant women / fetuses / neonates
+(B), prisoners (C), children (D)) rides the same call. Subpart-specific
+checklists deferred to v2; the flag is the MVP deliverable.
 
-Analyst gate is mandatory here. The classification determines which downstream checklist runs.
+Decision semantics (v0.5.2, `src/triage/decisions.py`): the analyst
+**accepts** the proposed type or **modifies** it to a different one —
+those are the only two actions; modify requires a reason code from the
+SME-owned catalog. Confirming records `triage.classified` (plus the
+content-free dispositioned signal, §21.9) and activates the review
+stage. A confirmed triage is **immutable** — re-classification after
+confirmation is an R7 amendment concern, not a re-decision (409 at the
+API).
+
+Document-requirements gaps are computed at Stage 3 as **advisory**
+context for the analyst: `evaluate_requirements`
+(`src/triage/document_requirements.py`, reading the SME-owned
+`corpus/document_requirements.yaml`) is product code; the eval harness
+delegates to the same function so the two cannot drift. As of R5 the
+same `evaluate_requirements` call backs the deterministic Stage 4
+`required_docs` check, which surfaces the `review.required_docs` signal
+(§5.9); the Stage 3 surfacing remains advisory context.
+
+Analyst gate is mandatory here (§3.3 constraint 3). The classification
+determines which downstream checklist runs.
 
 ### 5.9 Checklist Runner
 
-Pathway-specific. For convened review, walks 45 CFR 46.111(a)(1) through (a)(7) plus 46.111(b). For expedited, confirms category eligibility and minimal risk. For exempt, confirms category eligibility and any required limited IRB review elements.
+Pathway-specific (v0.5.3, `src/review/runner.py` + `src/review/routing.py`).
+The runner routes by the **confirmed** triage review type. The routing is
+UNAMBIGUOUS (the route map is the single source of truth in
+`review.routing.ROUTING`):
 
-Each check is a discrete LLM call with:
-- The check definition
-- The mapped regulatory sections (full text)
-- The relevant extracted fields from protocol and application
-- A required output schema: finding, severity, evidence (document excerpt), citation (regulation section)
+- **exempt** → the `exempt_eligibility` check ONLY (confirms category
+  eligibility + any required limited IRB review elements).
+- **expedited_other / expedited_drug / expedited_device** → the
+  `expedited_eligibility` check ONLY (confirms category eligibility +
+  minimal risk). It does **NOT** run the 8 §46.111 checks — the 8
+  criteria checks are **convened-only**. (Escalation of an expedited
+  submission to the full board is an analyst action, not an automatic
+  consequence of the runner.)
+- **convened_other / convened_drug / convened_device** → the **8 §46.111
+  approval-criteria checks**, in (a)(1)–(7) + (b) order: `risks_minimized`,
+  `risks_reasonable_to_benefits`, `equitable_selection`,
+  `informed_consent`, `documentation_of_consent`, `data_monitoring`,
+  `privacy_confidentiality`, `vulnerable_populations_protections` (the
+  last carries the §46.111(b) additional-safeguards criterion).
+- **ALL review types** additionally run the deterministic `required_docs`
+  check (not LLM-backed; not in the route map — it always runs).
 
-Hard validation: any cited section ID must exist in the corpus. Any finding without paired evidence and citation is rejected and re-run with a stricter prompt. After two failures, marks "needs human review" and surfaces to the analyst.
+Each LLM-backed check is a discrete call with the check definition, the
+mapped regulatory sections (full text, corpus-injected — never embedded
+in the prompt), the assembled submission text, and a required output
+schema: `outcome`, `finding_text`, `evidence_excerpt`, `reasoning`,
+`confidence`. Each check upserts one `ReviewCheck` row; a failing
+outcome (`fail_major` / `fail_minor`) spawns one pending `Finding`.
+
+**Dual-vocabulary `outcome` column.** For LLM-backed checks the column
+holds `ReviewOutcome` values (`pass` / `fail_major` / `fail_minor` /
+`not_applicable`). For the single `required_docs` row it holds the
+required-docs vocabulary (`complete` / `missing_required` /
+`missing_conditional`). Consumers MUST branch on `check_id` — never parse
+`outcome` as one enum across all rows.
+
+Validation: any cited section ID must exist in the corpus; a finding
+without paired evidence + citation is rejected. **Per-check failure
+isolation:** a check whose output cannot be parsed after one strict
+retry (or whose provider call raises) writes NO `ReviewCheck` row,
+records a `review.check_failed` audit event, and the run CONTINUES
+through the remaining checks; if any check failed, `run_review` raises
+`ReviewRunnerError` at the very end. Pre-flight/assembly failures record
+one `review.run_failed` and raise immediately.
+
+**Advisory required-docs.** A `missing_required` / `missing_conditional`
+`required_docs` outcome surfaces (`review.required_docs` signal) but does
+NOT block review completion — the gap is surfaced for the Stage-5
+determination, which is itself the HITL gate (§3.3 constraint 3). This is
+a deliberate design decision; it is flagged for SME confirmation as ask
+D4 (SME_ASKS.md).
+
+**Completion.** The review stage completes — and the determination stage
+flips `applicable` (`stage.applicability_activated`) — ONLY when EVERY
+expected check for the confirmed review type (the route + `required_docs`)
+produced a `ReviewCheck` row AND all are resolved. A partial/failed run
+(any check missing a row) does NOT complete; `checks_missing` is
+surfaced and the analyst can re-run to evaluate the missing criteria.
 
 ### 5.10 Findings Workspace
 
-State machine per finding:
-- `pending` (system generated, not yet reviewed)
-- `accepted` (analyst confirmed as-is)
-- `modified` (analyst edited the finding text or severity)
-- `rejected` (analyst dismissed the finding)
-- `needs_pi_clarification` (analyst flagged for PI query)
+State machine per finding (v0.5.3, `src/review/decisions.py`):
+- `pending` (system generated, not yet dispositioned)
+- `accepted` (analyst confirmed as-is — terminal, immutable)
+- `modified` (analyst edited the finding text via `modified_text` and/or
+  severity — terminal, immutable)
+- `rejected` (analyst dismissed the finding — terminal, immutable)
+- `needs_pi_clarification` (analyst flagged for PI query — **NON-terminal**:
+  once the PI answers, the analyst re-dispositions to accept / modify /
+  reject; mirrors the Stage 2 gate's `needs_review` carve-out)
 
-Analyst works through items in any order. UI shows source document highlights and regulatory text alongside each finding.
+Analyst actions: `accept` / `modify` / `reject` / `needs_clarification`.
+`accept` changes no text/severity; `modify` requires non-empty
+`modified_text` and may set a new severity; `reject` and
+`needs_clarification` change no text. A reason code (catalog-validated) is
+required for modify / reject / needs_clarification, optional for accept.
+Re-dispositioning a terminal finding raises `FindingAlreadyDecidedError`
+(409 at the API). Each disposition records `review.finding_dispositioned`
+(content-free — enum fields + IDs only, never the finding prose) plus the
+content-free dispositioned signal (§21.9).
+
+Analyst works through items in any order. UI shows source document
+highlights and regulatory text alongside each finding.
 
 ### 5.11 Report Generation
 
@@ -540,11 +716,27 @@ extracted_fields
   id, submission_id, source_kind, field_name, field_value,
   source_excerpt, source_page, confidence
 
-findings
-  id, submission_id, check_id, severity, status,
+review_checks                            # as-built v0.5.3 / Alembic 0014
+  id, submission_id, check_id, outcome, evidence_excerpt,
+  reasoning, confidence, citation_section_id, llm_call_id,
+  prompt_version, created_at
+  # one row per (submission, check) — unique. DUAL-VOCABULARY `outcome`:
+  #   LLM checks -> pass|fail_major|fail_minor|not_applicable;
+  #   required_docs row -> complete|missing_required|missing_conditional.
+  # Branch on check_id; never parse `outcome` as one enum across all rows.
+
+findings                                  # as-built v0.5.3 / Alembic 0014
+  id, submission_id, check_id, review_check_id, severity (major|minor),
+  status (pending|accepted|modified|rejected|needs_pi_clarification),
   finding_text, evidence_excerpt, evidence_doc_id,
-  citation_section_id, llm_call_id, analyst_notes,
-  modified_text
+  citation_section_id, llm_call_id, modified_text,
+  analyst_reason_code, analyst_user_id, analyst_decided_at
+  # partial unique index uq_findings_pending_per_check: one PENDING
+  # finding per (submission, check). NOTE: the pre-R5 §7 sketch listed an
+  # `analyst_notes` free-text column — DROPPED in the as-built table for
+  # the B3 content-free posture (no free-text analyst notes). `modified_text`
+  # (the analyst's replacement finding text) covers the edit need and stays
+  # local; it never enters the signal stream.
 
 llm_calls
   id, submission_id, timestamp, prompt_version, model,
@@ -597,12 +789,17 @@ parent), `latest_determination_id`, `approved_against_corpus_version`.
 
 Hashes for input and output rather than full text in `llm_calls` if storage becomes a concern; keep the full text addressable in object storage with the hash as the key.
 
-**v0.5 annotation — derived `suggestion_id` (documented now, no
-migration).** When R5 and R3 land, `findings` will carry a derived
-`suggestion_id` (`review.check.{check_id}` from its `check_id`) and
-`jurisdictional_checks` a derived `suggestion_id` from its gate, so
-`signal.*` events (§21) join cleanly back to their product rows. The
-columns ship with the R3/R5 migrations, not before.
+**v0.5 annotation — `suggestion_id` is COMPUTED at emit time, NOT a
+stored column (corrected as-built v0.5.3).** The earlier sketch
+anticipated a derived `suggestion_id` column shipping with the R3/R5
+migrations. Both as-built migrations chose otherwise: R3 (Alembic 0012,
+`jurisdictional_checks`) and R5 (Alembic 0014, `review_checks` /
+`findings`) store **no** `suggestion_id` column. The emitter derives the
+ID at emit time (`review.check.{check_id}` from a `ReviewCheck.check_id`;
+the gate's suggestion ID from `jurisdictional_checks.gate`) and writes it
+only into the `signal.*` event payload (§21), which joins back to its
+product row via the existing `submission_id` + `check_id` / `gate`. No
+column was added.
 
 **v0.5 annotation — telemetry settings.** Runtime signal controls live
 in the encrypted settings store (§17) as the `TelemetrySettings`
@@ -1264,31 +1461,58 @@ the audit trail.
 
 ### 18.2 Mechanism (`src/retention/sweeper.py`)
 
-Scheduled (or on-demand via `POST /api/admin/retention/sweep`) job that:
+**Purge clocks anchor on study closure, not record age** (v0.5.2; SME
+answer G4, 2026-06-08: "All IRB records should follow the OHRP regs —
+i.e. retention for 3 years after the study closes", 45 CFR 46.115(b)).
 
-1. For each `documents` row whose `created_at` exceeds the configured
-   retention window for that document kind: writes
+Scheduled (or on-demand via `POST /api/admin/retention/sweep`) job:
+
+1. A `documents` row is purgeable iff its owning study (Document →
+   Submission → Study) is `closed`, has a non-null `closed_at`, and
+   that closure is older than the configured window (3-year floor).
+   Documents of open or never-closed studies are **never purged**,
+   regardless of how old the documents themselves are. Purge writes
    `retention_purged_at = now`, deletes the blob files from
    `{STORAGE_DIR}/`, leaves the row intact.
-2. Same pattern for `llm_calls`: writes `retention_purged_at`, deletes
+2. `llm_calls` rows **with** a `submission_id` are part of the IRB
+   record and use the same closure anchor via the same join. Rows
+   **without** a `submission_id` (branding extraction, ad-hoc admin
+   calls) have no study to anchor to and keep an age-based window on
+   `LLMCall.timestamp`. Purge writes `retention_purged_at`, deletes
    the `{STORAGE_DIR}/llm/{sha256}.txt` blob, leaves the row's hash
    columns intact.
-3. Writes an `audit_events` row with per-kind counts.
+3. Studies that are `closed` with `closed_at IS NULL` (legacy data
+   from before the closure clock existed) are defensively excluded.
+4. Writes `retention.purged` audit events; each payload records which
+   anchor applied: `"anchor": "study_closed_at"` or `"anchor": "age"`.
 
 The DB rows survive forever — `retention_purged_at` is the tombstone.
+The sweep is idempotent (already-tombstoned rows are skipped).
+
+Study closure: `POST /api/studies/{id}/close` sets `studies.closed_at`
+(migration 0013; composite (status, closed_at) index) and records a
+`study.closed` audit event. Double-close is refused with 409; draft
+studies are closable by design (a study withdrawn before activation
+still starts its retention clock).
 
 ### 18.3 Configuration
 
-Per-kind windows in the admin panel → Retention tab. No sensible
-defaults exist; the institution's Records-Management policy is the
-source of truth. The sweeper refuses to run with zero-day windows
-(safety guard).
+Two windows (`originals_days`, `llm_blobs_days`) in the admin panel →
+Retention tab, defaulting to the 3-year OHRP floor (1095 days) per G4.
+The Pydantic settings model enforces the floor (`ge=1095`): operators
+can extend but not shorten below it.
 
-### 18.4 Open dependencies
+### 18.4 Open dependencies (G4 sub-questions 2–5)
 
-- Per-kind retention windows — see SME_REVIEW.md §11.4.
-- Whether de-identified documents get a longer window than originals.
-- Sweep cadence — nightly / weekly / manual.
+The closure re-anchor resolves G4's headline question; the
+sub-questions remain open and ship with documented defaults:
+
+- Per-document-kind windows (currently one `originals_days` window +
+  one `llm_blobs_days` window).
+- Whether tombstoning should wait out a determination/appeal window.
+- PHI vs non-PHI tier — whether de-identified documents get a longer
+  window than originals (currently one tier).
+- Sweep cadence — nightly / weekly / manual (currently on-demand).
 
 ## 19. Multi-Provider LLM Gateway
 
@@ -1519,9 +1743,9 @@ stdlib `signal` module. The event-type namespace strings remain
 
 ### 21.9 Future emitter call sites (contract locked now)
 
-No product path emits yet — R3/R5/R6 are gated on SME sign-offs
-(B1/B2/D1/E1). A test-exercised reference emitter proves the path.
-When the stages land, the call sites are:
+R3 and R5 are now wired (B1 / D1 sign-offs landed); R6 / R7 remain
+gated on SME sign-offs (B2 / E1 and F1). A test-exercised reference
+emitter proves the path. The call sites are:
 
 - **R3 (Stage 2 gates).** Each gate run emits
   `signal.suggestion_surfaced` for its `juris.gate.*` ID with outcome
@@ -1530,11 +1754,14 @@ When the stages land, the call sites are:
   duplicate**, the existing `stage.applicability_override` event: the
   override event records the workflow fact, the signal event records
   the content-free suggestion disposition.
-- **R5 (Stage 4).** The checklist runner emits surfaced per
-  `review.check.{check_id}`; severity travels as outcome code
-  (`fail_major` / `fail_minor`, per the SME 2-tier rubric). The
-  findings workspace emits dispositioned with `action` +
-  `reason_code`. The required-docs check emits `review.required_docs`.
+- **R5 (Stage 4) — WIRED (v0.5.3).** The checklist runner emits
+  surfaced per `review.check.{check_id}` (the suggestion ID derived at
+  emit time from `ReviewCheck.check_id`); severity travels as outcome
+  code (`fail_major` / `fail_minor`, per the SME 2-tier rubric). The
+  findings workspace emits dispositioned with `action` + `reason_code`
+  (`review.finding_dispositioned` records the content-free workflow
+  fact alongside). The deterministic required-docs check emits
+  `review.required_docs` (surfaced).
 - **R6 (Stage 5).** `determination.outcome` surfaced + dispositioned
   on the analyst's outcome choice.
 - **R7 (Stage 6).** RNI suggestion IDs deferred pending F1; no

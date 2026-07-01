@@ -1,4 +1,29 @@
-"""Single-pass retention sweep.
+"""Single-pass retention sweep, anchored on study closure.
+
+Selection semantics (SME answer G4, 2026-06-08: "All IRB records should
+follow the OHRP regs — i.e. retention for 3 years after the study
+closes", 45 CFR 46.115(b)):
+
+- **Documents** are purgeable iff the owning study (via
+  Document → Submission → Study) is `closed`, has a non-null
+  `closed_at`, and that closure is older than the configured window
+  (`originals_days`, 3-year floor). Documents of open or never-closed
+  studies are NEVER purged, regardless of how old the documents
+  themselves are — the purge clock starts at study closure, not at
+  document age.
+- **LLM calls with a `submission_id`** are part of the IRB record and
+  use the same closure anchor via the same join (window:
+  `llm_blobs_days`).
+- **LLM calls without a `submission_id`** (branding extraction,
+  ad-hoc admin calls) are not part of any IRB record and have no study
+  to anchor to, so they keep an age-based window on `LLMCall.timestamp`
+  (window: `llm_blobs_days`).
+- Studies that are `closed` but have `closed_at IS NULL` (legacy data
+  from before the closure clock existed) are defensively excluded —
+  there is nothing to anchor the window to.
+
+Each `retention.purged` audit payload records which anchor applied:
+`"anchor": "study_closed_at"` or `"anchor": "age"`.
 
 `run_retention_sweep()` is idempotent and safe to invoke repeatedly: rows
 with `retention_purged_at IS NOT NULL` are skipped. Operators can trigger
@@ -8,20 +33,25 @@ swap in a later phase.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from db.models import Document, LLMCall
+from db.models import Document, LLMCall, Study, StudyStatus, Submission
 from db.session import SessionLocal
 from ingest.storage import get_storage_backend
 from settings.models import RetentionSettings
 from settings.store import SettingsGroup, get_group
 
 log = logging.getLogger(__name__)
+
+ANCHOR_STUDY_CLOSED_AT = "study_closed_at"
+ANCHOR_AGE = "age"
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +63,10 @@ class RetentionSweepReport:
 
 
 def _now() -> datetime:
-    return datetime.utcnow()
+    # datetime.now(UTC) is timezone-aware; SQLite strips tzinfo on write so
+    # DB columns stay naive, and SQLAlchemy handles the aware→naive comparison
+    # in WHERE clauses without error (verified in tests).
+    return datetime.now(UTC)
 
 
 def _document_blob_locators(row: Document) -> list[str]:
@@ -45,6 +78,122 @@ def _document_blob_locators(row: Document) -> list[str]:
     return locators
 
 
+def _purge_documents(
+    session: Session,
+    *,
+    sweep_at: datetime,
+    cutoff: datetime,
+    user_id: str | None,
+) -> tuple[int, int]:
+    """Purge documents of studies closed before `cutoff`. Returns
+    (documents_purged, blob_delete_failures)."""
+    backend = get_storage_backend()
+    purged = 0
+    failures = 0
+    doc_rows = list(
+        session.scalars(
+            select(Document)
+            .join(Submission, Document.submission_id == Submission.id)
+            .join(Study, Submission.study_id == Study.id)
+            .where(
+                Document.retention_purged_at.is_(None),
+                Study.status == StudyStatus.CLOSED,
+                Study.closed_at.is_not(None),
+                Study.closed_at < cutoff,
+            )
+        )
+    )
+    for row in doc_rows:
+        blobs_deleted: list[str] = []
+        for locator in _document_blob_locators(row):
+            try:
+                backend.delete(locator)
+                blobs_deleted.append(locator)
+            except Exception as exc:
+                failures += 1
+                log.warning(
+                    "retention.delete_failed locator=%s error=%s",
+                    locator,
+                    exc,
+                )
+        row.retention_purged_at = sweep_at
+        record_event(
+            event_type="retention.purged",
+            user_id=user_id,
+            submission_id=row.submission_id,
+            payload={
+                "kind": "document",
+                "document_id": row.id,
+                "blobs_deleted": len(blobs_deleted),
+                "created_at": row.created_at.isoformat(),
+                "anchor": ANCHOR_STUDY_CLOSED_AT,
+            },
+            session=session,
+        )
+        purged += 1
+    return purged, failures
+
+
+def _purge_llm_calls(
+    session: Session,
+    *,
+    sweep_at: datetime,
+    cutoff: datetime,
+    user_id: str | None,
+) -> int:
+    """Purge LLM-call rows past their window. Submission-linked calls
+    anchor on study closure; orphan calls (no submission → no study to
+    anchor to) anchor on the call's own timestamp. Returns the count."""
+    closed_rows = list(
+        session.scalars(
+            select(LLMCall)
+            .join(Submission, LLMCall.submission_id == Submission.id)
+            .join(Study, Submission.study_id == Study.id)
+            .where(
+                LLMCall.retention_purged_at.is_(None),
+                Study.status == StudyStatus.CLOSED,
+                Study.closed_at.is_not(None),
+                Study.closed_at < cutoff,
+            )
+        )
+    )
+    orphan_rows = list(
+        session.scalars(
+            select(LLMCall).where(
+                LLMCall.submission_id.is_(None),
+                LLMCall.timestamp < cutoff,
+                LLMCall.retention_purged_at.is_(None),
+            )
+        )
+    )
+    purged = 0
+    for row, anchor in itertools.chain(
+        ((r, ANCHOR_STUDY_CLOSED_AT) for r in closed_rows),
+        ((r, ANCHOR_AGE) for r in orphan_rows),
+    ):
+        # LLM blobs are content-deduped by hash. We tombstone the row
+        # here but defer physical deletion to storage-side lifecycle
+        # rules so a still-referenced hash isn't yanked out from under
+        # another row.
+        row.retention_purged_at = sweep_at
+        record_event(
+            event_type="retention.purged",
+            user_id=user_id,
+            submission_id=row.submission_id,
+            payload={
+                "kind": "llm_call",
+                "llm_call_id": row.id,
+                "input_hash": row.input_hash,
+                "output_hash": row.output_hash,
+                "timestamp": row.timestamp.isoformat(),
+                "anchor": anchor,
+            },
+            session=session,
+        )
+        purged += 1
+    return purged
+
+
 def run_retention_sweep(
     *,
     now: datetime | None = None,
@@ -52,87 +201,27 @@ def run_retention_sweep(
 ) -> RetentionSweepReport:
     """Walk past-window rows, delete blobs, tombstone rows.
 
+    Windows are measured from `Study.closed_at` (post-closure, per G4 /
+    OHRP), except orphan LLM calls which fall back to age — see the
+    module docstring for the full selection semantics.
+
     `user_id` (the operator triggering the sweep) is attached to each
     `retention.purged` audit row for traceability.
     """
     cfg = get_group(SettingsGroup.RETENTION)
     assert isinstance(cfg, RetentionSettings)
-    backend = get_storage_backend()
 
     sweep_at = now or _now()
     doc_cutoff = sweep_at - timedelta(days=cfg.originals_days)
     llm_cutoff = sweep_at - timedelta(days=cfg.llm_blobs_days)
 
-    documents_purged = 0
-    llm_calls_purged = 0
-    blob_delete_failures = 0
-
     with SessionLocal() as session:
-        doc_rows = list(
-            session.scalars(
-                select(Document).where(
-                    Document.created_at < doc_cutoff,
-                    Document.retention_purged_at.is_(None),
-                )
-            )
+        documents_purged, blob_delete_failures = _purge_documents(
+            session, sweep_at=sweep_at, cutoff=doc_cutoff, user_id=user_id
         )
-        for row in doc_rows:
-            blobs_deleted: list[str] = []
-            for locator in _document_blob_locators(row):
-                try:
-                    backend.delete(locator)
-                    blobs_deleted.append(locator)
-                except Exception as exc:
-                    blob_delete_failures += 1
-                    log.warning(
-                        "retention.delete_failed locator=%s error=%s",
-                        locator,
-                        exc,
-                    )
-            row.retention_purged_at = sweep_at
-            record_event(
-                event_type="retention.purged",
-                user_id=user_id,
-                submission_id=row.submission_id,
-                payload={
-                    "kind": "document",
-                    "document_id": row.id,
-                    "blobs_deleted": len(blobs_deleted),
-                    "created_at": row.created_at.isoformat(),
-                },
-                session=session,
-            )
-            documents_purged += 1
-
-        llm_rows = list(
-            session.scalars(
-                select(LLMCall).where(
-                    LLMCall.timestamp < llm_cutoff,
-                    LLMCall.retention_purged_at.is_(None),
-                )
-            )
+        llm_calls_purged = _purge_llm_calls(
+            session, sweep_at=sweep_at, cutoff=llm_cutoff, user_id=user_id
         )
-        for row in llm_rows:
-            # LLM blobs are content-deduped by hash. We tombstone the row
-            # here but defer physical deletion to storage-side lifecycle
-            # rules so a still-referenced hash isn't yanked out from under
-            # another row.
-            row.retention_purged_at = sweep_at
-            record_event(
-                event_type="retention.purged",
-                user_id=user_id,
-                submission_id=row.submission_id,
-                payload={
-                    "kind": "llm_call",
-                    "llm_call_id": row.id,
-                    "input_hash": row.input_hash,
-                    "output_hash": row.output_hash,
-                    "timestamp": row.timestamp.isoformat(),
-                },
-                session=session,
-            )
-            llm_calls_purged += 1
-
         session.commit()
 
     return RetentionSweepReport(
