@@ -13,7 +13,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
-    if (!data) return;
+    if (data === undefined) return; // still loading — leave the current paint alone
+    if (data === null) {
+      // No active brand: drop the injected vars so index.css defaults (the
+      // white/near-black theme) take over without needing a reload.
+      document.getElementById("brand-vars")?.remove();
+      return;
+    }
     applyKitToRoot(data);
     loadFonts(data);
   }, [data]);
