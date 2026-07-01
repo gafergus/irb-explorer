@@ -43,3 +43,39 @@ def test_evaluate_kit_flags_failing_tokens():
 def test_evaluate_kit_all_pass_for_good_kit():
     report = evaluate_kit_against_surface(_kit())
     assert report["all_pass"] is True
+
+
+def test_white_on_primary_suggestion_targets_primary_not_surface():
+    # A near-white primary fails white_on_primary. The fix must recolor the
+    # brand's primary, never the page surface.
+    kit = _kit(primary="#f8f7f7")
+    report = evaluate_kit_against_surface(kit)
+    tok = next(t for t in report["tokens"] if t["token"] == "white_on_primary")
+    assert tok["passes_aa"] is False
+    assert tok["suggested_field"] == "primary"
+
+
+def test_primary_rows_share_one_coherent_suggestion():
+    # primary drives primary_on_surface (3:1) and white_on_primary (4.5:1).
+    # Both must offer the SAME substitute, solved for the stricter threshold.
+    kit = _kit(primary="#f8f7f7")
+    report = evaluate_kit_against_surface(kit)
+    pos = next(t for t in report["tokens"] if t["token"] == "primary_on_surface")
+    wop = next(t for t in report["tokens"] if t["token"] == "white_on_primary")
+    assert pos["suggested"] == wop["suggested"]
+    assert contrast_ratio(pos["suggested"], kit.surface) >= 4.5
+
+
+def test_applying_every_suggestion_resolves_kit_no_dead_end():
+    # The anti-dead-end invariant: applying each failing token's suggestion to
+    # the field it names must yield an all-pass kit in one shot.
+    kit = _kit(primary="#f8f7f7", accent="#f2c10d")
+    report = evaluate_kit_against_surface(kit)
+    assert report["all_pass"] is False
+    updates: dict[str, str] = {}
+    for t in report["tokens"]:
+        if not t["passes_aa"]:
+            assert "suggested" in t and "suggested_field" in t
+            updates[t["suggested_field"]] = t["suggested"]
+    fixed = kit.model_copy(update=updates)
+    assert evaluate_kit_against_surface(fixed)["all_pass"] is True

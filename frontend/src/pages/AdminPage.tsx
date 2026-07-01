@@ -99,9 +99,14 @@ export default function AdminPage() {
             Signed in as {me.data.email}
           </p>
         </div>
-        <Button asChild variant="outline">
-          <Link to="/">Back to dashboard</Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button asChild variant="outline">
+            <Link to="/admin/brand">Branding setup</Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link to="/">Back to dashboard</Link>
+          </Button>
+        </div>
       </header>
 
       <Tabs defaultValue="auth">

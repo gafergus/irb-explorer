@@ -40,3 +40,29 @@ def test_rollback_flips_pointer_to_prior_version(monkeypatch):
     assert r.json()["active_version_id"] == old
     with SessionLocal() as s:
         assert s.get(InstitutionBrand, 1).active_version_id == old
+
+
+def test_deactivate_reverts_to_default_no_active_brand(monkeypatch):
+    monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    v = _seed("#a51c30")
+    with SessionLocal() as s:
+        s.merge(InstitutionBrand(id=1, active_version_id=v)); s.commit()
+
+    client = TestClient(create_app())
+    assert client.get("/api/brand/active").status_code == 200
+
+    r = client.post("/api/admin/brand/deactivate")
+    assert r.status_code == 200
+    assert r.json()["active_version_id"] is None
+    # Active brand now resolves to "none" → the app falls back to its default theme.
+    assert client.get("/api/brand/active").status_code == 404
+    with SessionLocal() as s:
+        assert s.get(InstitutionBrand, 1).active_version_id is None
+
+
+def test_deactivate_is_idempotent_when_already_default(monkeypatch):
+    monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    client = TestClient(create_app())
+    r = client.post("/api/admin/brand/deactivate")
+    assert r.status_code == 200
+    assert r.json()["active_version_id"] is None
