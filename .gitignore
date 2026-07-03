@@ -47,3 +47,7 @@ data/
 
 # Corpus reference PDFs (re-downloadable; not the committed CFR text)
 corpus/*.pdf
+
+# Demo video: node deps + generated audio/frames/video (keep source *.mjs)
+demo_video/node_modules/
+demo_video/out/
