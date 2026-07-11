@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 
 from auth.dependency import require_admin
 
+from .mlpacks import router as mlpacks_router
 from .retention import router as retention_router
 from .settings import router as settings_router
 from .signal import router as signal_router
@@ -23,5 +24,6 @@ router.include_router(settings_router)
 router.include_router(users_router)
 router.include_router(retention_router)
 router.include_router(signal_router)
+router.include_router(mlpacks_router)
 
 __all__ = ["router"]

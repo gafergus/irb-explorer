@@ -407,6 +407,9 @@ for the ML deps (scikit-learn, spacy, Pillow, etc.).
   codes; SME-owned content review (same class as check_to_section.yaml).
   Code may regenerate/extend it via PRs, but changes to the ID list or
   reason-code list need SME sign-off.
+- `corpus/ml_packs.yaml` — optional ML-pack catalog (id/version/url/sha256).
+  Engineering owns the mechanism; the id/version list + pinned checksums are
+  release-managed (fill `sha256` before publishing a pack URL).
 - `corpus/cfr_45_46/_meta.yaml` — corpus pin date. Updated by
   `scripts/refresh_corpus.py` only.
 - `corpus/document_requirements.yaml` — SME-owned matrix of which

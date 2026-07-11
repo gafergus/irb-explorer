@@ -89,3 +89,22 @@ export interface ConsentRequest {
   consented_by: string;
   clause_version: string;
 }
+
+// --- ML packs --------------------------------------------------------------
+
+export type MlPackStatus = "available" | "downloading" | "installed" | "error";
+
+export interface MlPackState {
+  id: string;
+  name: string;
+  description: string;
+  kind: string;
+  version: string;
+  size_bytes: number;
+  platform: string;
+  url: string;
+  import_check: string;
+  installed: boolean;
+  status: MlPackStatus;
+  error: string | null;
+}
