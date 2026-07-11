@@ -12,6 +12,7 @@ import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { JurisdictionalPanel } from "@/components/JurisdictionalPanel";
 import { TriagePanel } from "@/components/TriagePanel";
 import { ReviewPanel } from "@/components/ReviewPanel";
+import { DeterminationPanel } from "@/components/DeterminationPanel";
 import { StageStepper, type Stage, type StageName } from "@/components/StageStepper";
 import { useStudy, useSubmitForReview } from "@/hooks/useStudies";
 import { cn } from "@/lib/utils";
@@ -99,6 +100,18 @@ export default function StudyPage() {
     reviewStage?.applicability === "applicable";
   const showReview = !isDraft && !!submission && !!reviewStage;
 
+  // Determination (Stage 5) — reachable once the review stage is complete or the
+  // determination stage has already been activated.
+  const determinationStage = (submission?.stages ?? []).find(
+    (s) => s.stage_name === "determination",
+  );
+  const reviewComplete = !!reviewStage?.completed_at;
+  const showDetermination =
+    !isDraft &&
+    !!submission &&
+    !!determinationStage &&
+    (reviewComplete || determinationStage.applicability === "applicable");
+
   return (
     <div className="mx-auto max-w-5xl p-8 space-y-6">
       <header className="flex items-baseline justify-between">
@@ -159,6 +172,14 @@ export default function StudyPage() {
           submissionId={submission.id}
           studyId={study.id}
           reviewApplicable={reviewApplicable}
+        />
+      )}
+
+      {showDetermination && (
+        <DeterminationPanel
+          submissionId={submission.id}
+          studyId={study.id}
+          reviewComplete={reviewComplete}
         />
       )}
 

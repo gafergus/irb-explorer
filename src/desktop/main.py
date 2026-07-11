@@ -64,9 +64,10 @@ def _ensure_fernet_key(data_dir: Path) -> str:
         return key_file.read_text().strip()
     from cryptography.fernet import Fernet
 
+    from desktop.config_store import write_secret_file
+
     key = Fernet.generate_key().decode()
-    key_file.write_text(key)
-    key_file.chmod(0o600)
+    write_secret_file(key_file, key)  # created 0600 atomically
     return key
 
 
