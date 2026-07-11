@@ -8,6 +8,7 @@ from api.auth import router as auth_router
 from api.determination import router as determination_router
 from api.desktop import router as desktop_router
 from api.desktop import setup_router
+from api.docs import router as docs_router
 from api.health import router as health_router
 from api.jurisdictional import router as jurisdictional_router
 from api.review import router as review_router
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
     app.include_router(brand_router)
     app.include_router(desktop_router)
     app.include_router(setup_router)
+    app.include_router(docs_router)
 
     # When SERVE_FRONTEND is enabled and the production build exists, mount
     # the React app at root. In development the React app runs on Vite at

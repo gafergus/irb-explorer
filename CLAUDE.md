@@ -5,10 +5,37 @@ Orientation for Claude Code working in this repo. The full design lives in
 [SME_REVIEW.md](SME_REVIEW.md); the forward-looking phase plan is
 [SME_ROADMAP.md](SME_ROADMAP.md). This file is the operational quick-ref.
 
-## Status snapshot (R5 Stage 4 review-check runner)
+## Status snapshot (R6 determination + revision loop; desktop app; ML packs)
 
-Shipped since the last CLAUDE.md update (v0.3.x bundle + v0.5 signal
-substrate + R3 + R4 on `main`, plus R5 on this branch):
+**Newest work (on `main`):**
+
+- **R6 Stage 5 — Determination + letters** — `determinations` /
+  `stipulations` / `determination_letters` tables (migration 0015);
+  deterministic suggested outcome from confirmed Stage-4 findings
+  (`src/determination/workflow.py`), Jinja letter generator with
+  corpus-resolved citations + draft-then-confirm (`src/letters/generator.py`;
+  E2 stipulation-wording placeholder in `stipulation_conventions.py`),
+  determination API + `DeterminationPanel`.
+- **R6 Contingent revision loop** — `revisions` table + stipulation adequacy
+  (migration 0016); record-revision / mark-adequacy / finalize-after-revision
+  (the one sanctioned `contingent → approved` transition, gated on all
+  stipulations adequate) + revision UI. Full flow validated end-to-end:
+  bad protocol → findings → Contingent PI letter → resubmit → adequacy →
+  final Approval.
+- **Standalone desktop app** — PyInstaller macOS `.app` (`src/desktop/main.py`):
+  uvicorn-in-thread + WKWebView window + auto-migrate + per-user data dir,
+  local single-user mode, first-run Anthropic-key/offline setup
+  (`src/api/desktop.py`), back/forward nav. `resource_root()` for frozen-bundle
+  paths; signed + notarized `.dmg` pipeline (`IRB Explorer.spec`,
+  `entitlements.plist`). numpy k-means replaced sklearn in the branding palette.
+- **ML packs** — `src/mlpacks/` + `corpus/ml_packs.yaml`: optional heavy ML
+  components install on demand outside the bundle (SHA-256 verify, safe
+  extract, sys.path activation). Admin **Components** tab installs from a
+  catalog URL or a local file.
+- **In-app docs viewer** — `src/api/docs.py` serves a whitelist of markdown
+  docs; the frontend `/docs` page renders them.
+
+Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
 
 - **v0.3 baseline** (PR #1) — Study layer, multi-doc intake, 7-type triage
   scaffolding, RNI terminology.
@@ -70,10 +97,10 @@ substrate + R3 + R4 on `main`, plus R5 on this branch):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**613 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
+**661 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
-→ 0014_review_checks_and_findings`
+→ 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
