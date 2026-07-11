@@ -21,12 +21,15 @@ See [DEMO.md](DEMO.md) for the demo + video-recording guide.
 
 ## Status
 
-**Stages 1–4 are built.** Phases R1, R2, R3 (Stage 2 jurisdictional
+**Stages 1–5 are built.** Phases R1, R2, R3 (Stage 2 jurisdictional
 gates), R4 (Stage 3 triage + retention re-anchor), R5 (Stage 4 review
-runner), most of R8 (auth + admin + retention + deploy infra), the
-**adaptive institution branding** cross-cut, and the **v0.5 signal
-substrate** have all shipped. Only R6 (Stage 5 determination + letters)
-and R7 (Stage 6 post-approval) remain. The branding feature (PR #2)
+runner), **R6 (Stage 5 determination + PI letters + the Contingent
+revision loop)**, most of R8 (auth + admin + retention + deploy infra),
+the **adaptive institution branding** cross-cut, and the **v0.5 signal
+substrate** have all shipped. Also shipped: a **standalone signed/notarized
+macOS desktop app** (double-click, embedded SQLite, first-run key setup),
+on-demand **ML packs** (admin Components tab), and an **in-app docs viewer**
+(`/docs`). Only R7 (Stage 6 post-approval) remains. The branding feature
 adds a setup wizard at `/admin/brand` that extracts colors, typography,
 and logo from the institution's website via a hybrid scraper + Claude
 vision pass, WCAG-AA-enforced, then themes the entire UI from the
@@ -41,12 +44,15 @@ confirmed kit.
 | **R3** | Stage 2 — Jurisdictional Determinations + short-circuit runner | ✅ shipped (PR #13) |
 | **R4** | Stage 3 — Triage & Classification (7 review types) + retention re-anchor | ✅ shipped (PR #14) |
 | **R5** | Stage 4 — Review (§ 46.111 walk + exempt + expedited + required-docs check) | ✅ shipped (PR #15) |
-| R6 | Stage 5 — Determination + PI revision loop + letter generator | ⏳ next (blocked on E2 stipulation conventions) |
+| **R6** | Stage 5 — Determination + PI letter generator + Contingent revision loop | ✅ shipped |
 | R7 | Stage 6 — Post-Approval Oversight (CR / Amendment / RNI) | planned |
 | **R8 (partial)** | Auth + admin panel + retention sweeper + multi-provider LLM + Dockerfile + GHA build-image | ✅ shipped early |
 | **Branding** (cross-cut) | URL-driven institution-skin setup wizard | ✅ shipped |
+| **Desktop app** | Signed/notarized macOS `.app` + `.dmg` (uvicorn + WKWebView, embedded SQLite, first-run key setup) | ✅ shipped |
+| **ML packs** | On-demand install of heavy ML components (admin Components tab; URL or local file) | ✅ shipped |
+| **Docs viewer** | In-app `/docs` page rendering the usage docs | ✅ shipped |
 
-**613 tests passing** (+ 1 pre-existing skip). `45 CFR 46` corpus
+**661 tests passing** (+ 1 pre-existing skip). `45 CFR 46` corpus
 pinned to the **eCFR 2026-05-07 snapshot** (49 sections across Subparts
 A–E, refreshed via the eCFR MCP, corpus version 0.5.0) plus 3
 SME-approved OHRP guidance docs. 13 v0.1 review checks + 3 jurisdictional

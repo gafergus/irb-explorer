@@ -31,6 +31,9 @@ export default function DashboardPage() {
         </div>
         <div className="flex items-center gap-2">
           <Button asChild variant="outline">
+            <Link to="/docs">Docs</Link>
+          </Button>
+          <Button asChild variant="outline">
             <Link to="/admin">Admin</Link>
           </Button>
           <Button asChild>
