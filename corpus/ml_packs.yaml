@@ -1,0 +1,35 @@
+# Catalog of optional ML packs (SME/engineering-owned; needs sign-off for the
+# id/version list — same class as suggestion_catalog.yaml).
+#
+# Heavy ML components ship as downloadable "packs" (pre-built, relocatable
+# site-packages trees or model dirs, .tar.gz) installed OUTSIDE the signed app
+# bundle and activated via sys.path. Each entry is validated by
+# mlpacks.models.PackSpec. An empty `sha256` means "not yet pinned" — integrity
+# verification is skipped until a real checksum is filled in (local-file
+# installs are then trusted; pin the checksum before publishing pack URLs).
+packs:
+  - id: docling-parser
+    name: High-fidelity document parser (Docling, CPU)
+    description: >-
+      IBM Docling + CPU PyTorch for layout-aware PDF parsing. Enables the
+      'docling' parser backend for higher-fidelity tables and scanned documents.
+    kind: parser
+    version: "2.0.0"
+    size_bytes: 838860800
+    platform: any
+    url: "https://packs.irb-explorer.example.org/docling-parser-2.0.0.tar.gz"
+    sha256: ""
+    import_check: docling
+
+  - id: spacy-en-lg
+    name: Large de-identification model (en_core_web_lg)
+    description: >-
+      spaCy large English model for higher-recall PHI detection. Enables the
+      'en_core_web_lg' de-identification model.
+    kind: deid_model
+    version: "3.7.1"
+    size_bytes: 445644800
+    platform: any
+    url: "https://packs.irb-explorer.example.org/spacy-en-lg-3.7.1.tar.gz"
+    sha256: ""
+    import_check: en_core_web_lg

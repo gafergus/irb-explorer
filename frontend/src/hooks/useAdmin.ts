@@ -11,6 +11,7 @@ import type {
   ConsentState,
   CurrentUser,
   LLMSettings,
+  MlPackState,
   RetentionSettings,
   StorageSettings,
   TelemetrySettings,
@@ -228,5 +229,58 @@ export function usePostSignalConsent() {
       ),
     onSuccess: () =>
       qc.invalidateQueries({ queryKey: ["admin", "settings", "telemetry"] }),
+  });
+}
+
+// --- ML packs --------------------------------------------------------------
+
+export function useMlPacks() {
+  return useQuery({
+    queryKey: ["admin", "mlpacks"],
+    queryFn: async () => jsonOrThrow<MlPackState[]>(await fetch(`${ADMIN}/mlpacks`)),
+    // Poll while any pack is downloading so the state badge updates live.
+    refetchInterval: (query) => {
+      const data = query.state.data as MlPackState[] | undefined;
+      return data?.some((p) => p.status === "downloading") ? 2000 : false;
+    },
+  });
+}
+
+export function useInstallPack() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (packId: string) =>
+      jsonOrThrow<MlPackState>(
+        await fetch(`${ADMIN}/mlpacks/${packId}/install`, { method: "POST" }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "mlpacks"] }),
+  });
+}
+
+export function useInstallPackFile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ packId, file }: { packId: string; file: File }) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      return jsonOrThrow<MlPackState>(
+        await fetch(`${ADMIN}/mlpacks/${packId}/install-file`, {
+          method: "POST",
+          body: fd,
+        }),
+      );
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "mlpacks"] }),
+  });
+}
+
+export function useRemovePack() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (packId: string) =>
+      jsonOrThrow<MlPackState>(
+        await fetch(`${ADMIN}/mlpacks/${packId}`, { method: "DELETE" }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "mlpacks"] }),
   });
 }

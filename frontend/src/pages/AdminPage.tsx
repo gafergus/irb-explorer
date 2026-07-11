@@ -8,7 +8,9 @@
  * submitted unchanged.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { cn } from "@/lib/utils";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -40,7 +42,11 @@ import {
 import {
   useAuthSettings,
   useCurrentUser,
+  useInstallPack,
+  useInstallPackFile,
   useLLMSettings,
+  useMlPacks,
+  useRemovePack,
   usePatchUserRole,
   usePostSignalConsent,
   usePutAuthSettings,
@@ -117,6 +123,7 @@ export default function AdminPage() {
           <TabsTrigger value="retention">Retention</TabsTrigger>
           <TabsTrigger value="users">Users</TabsTrigger>
           <TabsTrigger value="signal">Signal</TabsTrigger>
+          <TabsTrigger value="components">Components</TabsTrigger>
         </TabsList>
 
         <TabsContent value="auth">
@@ -136,6 +143,9 @@ export default function AdminPage() {
         </TabsContent>
         <TabsContent value="signal">
           <SignalPanel />
+        </TabsContent>
+        <TabsContent value="components">
+          <ComponentsPanel />
         </TabsContent>
       </Tabs>
     </div>
@@ -870,6 +880,139 @@ function SignalPanel() {
 }
 
 // --- Shared helpers --------------------------------------------------------
+
+// --- Components (ML packs) panel -------------------------------------------
+
+function fmtPackSize(bytes: number): string {
+  if (!bytes) return "—";
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+}
+
+const PACK_STATUS_TONE: Record<string, string> = {
+  installed: "bg-emerald-500/10 text-emerald-700",
+  downloading: "bg-amber-500/10 text-amber-700",
+  error: "bg-destructive/10 text-destructive",
+  available: "bg-muted text-muted-foreground",
+};
+
+function ComponentsPanel() {
+  const packs = useMlPacks();
+  const install = useInstallPack();
+  const installFile = useInstallPackFile();
+  const remove = useRemovePack();
+  const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  if (packs.isLoading) return <PanelLoading error={packs.error} />;
+  const list = packs.data ?? [];
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Components (ML packs)</CardTitle>
+        <CardDescription>
+          Optional heavy ML components install on demand, outside the app
+          bundle. Download from the catalog, or install a pack file you already
+          have (the offline path). Installs persist per institution.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {list.length === 0 && (
+          <p className="text-sm text-muted-foreground">No packs in the catalog.</p>
+        )}
+        {list.map((p) => (
+          <div key={p.id} className="rounded-md border border-border p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="max-w-xl">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium">{p.name}</span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-xs font-medium",
+                      PACK_STATUS_TONE[p.status] ?? PACK_STATUS_TONE.available,
+                    )}
+                  >
+                    {p.status}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">{p.description}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  v{p.version} · {fmtPackSize(p.size_bytes)} · {p.kind}
+                </p>
+                {p.error && (
+                  <p className="mt-1 text-xs text-destructive">{p.error}</p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {p.installed ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={remove.isPending}
+                    onClick={() =>
+                      remove.mutate(p.id, {
+                        onSuccess: () => toast.success(`${p.name} removed`),
+                        onError: (e) => toast.error(String(e)),
+                      })
+                    }
+                  >
+                    Remove
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      disabled={
+                        p.status === "downloading" || install.isPending || !p.url
+                      }
+                      onClick={() =>
+                        install.mutate(p.id, {
+                          onSuccess: () => toast.success(`Downloading ${p.name}…`),
+                          onError: (e) => toast.error(String(e)),
+                        })
+                      }
+                    >
+                      {p.status === "downloading" ? "Downloading…" : "Download"}
+                    </Button>
+                    <input
+                      ref={(el) => {
+                        fileRefs.current[p.id] = el;
+                      }}
+                      type="file"
+                      accept=".tar.gz,.tgz,application/gzip"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        installFile.mutate(
+                          { packId: p.id, file },
+                          {
+                            onSuccess: () =>
+                              toast.success(`Installed ${p.name} from file`),
+                            onError: (err) => toast.error(String(err)),
+                          },
+                        );
+                        e.target.value = "";
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={installFile.isPending}
+                      onClick={() => fileRefs.current[p.id]?.click()}
+                    >
+                      Install from file…
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
 
 function Field({
   label,
