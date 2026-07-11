@@ -42,7 +42,9 @@ DOCUMENT_KINDS: tuple[str, ...] = (
     "recruitment_material",
 )
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+from resources import resource_root
+
+_REPO_ROOT = resource_root()
 _YAML_PATH = _REPO_ROOT / "corpus" / "document_requirements.yaml"
 
 
