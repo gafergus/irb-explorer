@@ -1,0 +1,173 @@
+"""R6 — determination letter generator.
+
+Assembles a determination letter from a Markdown+frontmatter template
+(``src/letters/templates/``) plus deterministic tokens (study/submission facts,
+corpus-resolved stipulation citations) and the analyst-authored ``rationale``.
+Letters are written with ``confirmed_at = null`` (drafts); nothing issues a
+letter until :func:`confirm_letter` (CLAUDE.md — letters are drafts until
+confirmed). Every stipulation citation must resolve against the corpus loader
+(hard constraint #1).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime, timedelta
+
+import yaml
+from jinja2 import Environment
+from sqlalchemy.orm import Session
+
+from config import get_settings
+from corpus.loader import SectionNotFound, load_section
+from db.models import (
+    Determination,
+    DeterminationLetter,
+    Study,
+    Submission,
+    User,
+)
+from letters.stipulation_conventions import Stipulation as StipView
+from letters.stipulation_conventions import render_stipulations
+from resources import resource_root
+
+TEMPLATE_DIR = resource_root() / "src" / "letters" / "templates"
+
+OUTCOME_TEMPLATE = {
+    "approved": "approved",
+    "contingent": "contingent",
+    "deferred": "deferred_disapproved",
+    "disapproved": "deferred_disapproved",
+}
+
+_PATHWAY_LABEL = {
+    "exempt": "Exempt",
+    "expedited_other": "Expedited",
+    "expedited_drug": "Expedited",
+    "expedited_device": "Expedited",
+    "convened_other": "Full Board (Convened)",
+    "convened_drug": "Full Board (Convened)",
+    "convened_device": "Full Board (Convened)",
+}
+
+_env = Environment(autoescape=False, trim_blocks=False, lstrip_blocks=False)
+
+
+class LetterError(Exception):
+    """Raised on an unknown outcome/template or an unresolved citation."""
+
+
+def _load_template(template_id: str) -> tuple[dict, str]:
+    path = TEMPLATE_DIR / f"{template_id}.md"
+    if not path.exists():
+        raise LetterError(f"letter template not found: {template_id}")
+    raw = path.read_text()
+    if raw.startswith("---"):
+        _, front_raw, body = raw.split("---", 2)
+        front = yaml.safe_load(front_raw) or {}
+    else:
+        front, body = {}, raw
+    return front, body.lstrip("\n")
+
+
+def _fmt_date(dt: datetime) -> str:
+    return dt.strftime("%B %-d, %Y")
+
+
+def _validate_citations(det: Determination) -> None:
+    for stip in det.stipulations:
+        if stip.citation_section_id:
+            try:
+                load_section(stip.citation_section_id)
+            except SectionNotFound as exc:
+                raise LetterError(
+                    f"stipulation #{stip.seq} cites an unresolved section "
+                    f"{stip.citation_section_id!r}"
+                ) from exc
+
+
+def _analyst_name(session: Session, det: Determination) -> str:
+    if det.decided_by:
+        user = session.get(User, det.decided_by)
+        if user:
+            return user.display_name or user.email
+    return "IRB Analyst"
+
+
+def build_tokens(session: Session, det: Determination) -> dict:
+    sub = session.get(Submission, det.submission_id)
+    study = session.get(Study, sub.study_id) if sub else None
+    outcome = det.outcome or ""
+    today = datetime.utcnow()
+    review_type = (sub.triage_classification if sub else None) or ""
+
+    tokens: dict = {
+        "submission_id": (sub.id[:8] if sub else ""),
+        "pi_name": (study.pi_name if study else ""),
+        "study_title": (study.title if study else ""),
+        "determination_date": _fmt_date(today),
+        "analyst_name": _analyst_name(session, det),
+        "pathway": _PATHWAY_LABEL.get(review_type, review_type or "—"),
+        "rationale": det.rationale or "",
+        "irb_number": f"IRB-{sub.id[:8]}" if sub else "",
+        "approved_documents": "the submitted study materials",
+    }
+    if outcome == "approved":
+        tokens["approval_period_end"] = _fmt_date(today + timedelta(days=365))
+    if outcome == "contingent":
+        stips = [
+            StipView(seq=s.seq, text=s.text, citation=s.citation_section_id or "—")
+            for s in sorted(det.stipulations, key=lambda x: x.seq)
+        ]
+        tokens["stipulations"] = render_stipulations(stips)
+        tokens["stipulation_count"] = len(stips)
+        tokens["response_due_date"] = _fmt_date(today + timedelta(days=30))
+    if outcome in ("deferred", "disapproved"):
+        tokens["outcome"] = outcome
+        tokens["resubmission_due_date"] = _fmt_date(today + timedelta(days=60))
+        tokens["reconsideration_window_days"] = 30
+    return tokens
+
+
+def render_letter_markdown(session: Session, det: Determination) -> tuple[str, str, dict]:
+    if det.outcome not in OUTCOME_TEMPLATE:
+        raise LetterError(
+            f"outcome {det.outcome!r} has no letter template (jurisdictional "
+            "outcomes are issued at Stage 2)"
+        )
+    _validate_citations(det)
+    template_id = OUTCOME_TEMPLATE[det.outcome]
+    _, body = _load_template(template_id)
+    tokens = build_tokens(session, det)
+    markdown = _env.from_string(body).render(**tokens)
+    return template_id, markdown, tokens
+
+
+def generate_letter(session: Session, det: Determination) -> DeterminationLetter:
+    """Render + persist a DRAFT letter (``confirmed_at`` null)."""
+    template_id, markdown, tokens = render_letter_markdown(session, det)
+    letter = DeterminationLetter(
+        determination_id=det.id,
+        template_id=template_id,
+        rendered_markdown=markdown,
+        token_values=tokens,
+        confirmed_at=None,
+    )
+    session.add(letter)
+    session.flush()
+    return letter
+
+
+def confirm_letter(session: Session, letter: DeterminationLetter) -> DeterminationLetter:
+    """Confirm/issue a letter: re-validate citations, persist the blob, stamp
+    ``confirmed_at``. The caller owns the commit + the audit event."""
+    det = session.get(Determination, letter.determination_id)
+    _validate_citations(det)
+    storage = get_settings().storage_dir / "letters"
+    storage.mkdir(parents=True, exist_ok=True)
+    sha = hashlib.sha256(letter.rendered_markdown.encode("utf-8")).hexdigest()
+    (storage / f"{sha}.md").write_text(letter.rendered_markdown)
+    letter.blob_ref = f"letters/{sha}.md"
+    letter.confirmed_at = datetime.utcnow()
+    session.flush()
+    return letter

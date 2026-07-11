@@ -11,6 +11,7 @@ required_tokens:
   - analyst_name
   - pathway
   - stipulations
+  - stipulation_count
   - response_due_date
 optional_tokens:
   - irb_number
@@ -93,5 +94,5 @@ Sincerely,
 *This contingent-approval letter was prepared by the IRB Explorer
 pre-review system and confirmed by the named analyst. Submission
 `{{ submission_id }}` received contingent approval on {{ determination_date }}
-under the {{ pathway }} pathway. {{ stipulations|length }} stipulations
+under the {{ pathway }} pathway. {{ stipulation_count }} stipulations
 require response.*

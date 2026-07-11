@@ -1,0 +1,213 @@
+"""Standalone macOS desktop entrypoint.
+
+Boots the FastAPI app (uvicorn) on a private localhost port inside a
+background thread, runs DB migrations against a per-user data directory, and
+displays the React SPA in a native WKWebView window (pywebview).
+
+This is the process the packaged ``.app`` launches. It runs in **local
+single-user mode** (``AUTH_ENABLED=false`` → one implicit local admin), serves
+the frontend from FastAPI, and keeps all state under
+``~/Library/Application Support/IRB Explorer/`` — outside any read-only bundle.
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+APP_NAME = "IRB Explorer"
+
+# Injected into the WKWebView to provide Back/Forward the native window lacks.
+_NAV_JS = r"""
+(function(){
+  if (window.__irbNav) return; window.__irbNav = true;
+  function mk(txt){
+    var b = document.createElement('button');
+    b.textContent = txt;
+    b.style.cssText = 'position:fixed;top:8px;z-index:2147483647;background:rgba(28,28,30,.82);'
+      + 'color:#fff;border:0;border-radius:8px;padding:6px 11px;font:13px -apple-system,system-ui,sans-serif;'
+      + 'cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35);backdrop-filter:blur(6px);';
+    b.onmouseenter=function(){b.style.background='rgba(60,60,64,.95)';};
+    b.onmouseleave=function(){b.style.background='rgba(28,28,30,.82)';};
+    return b;
+  }
+  var back = mk('‹ Back'); back.style.left='10px';
+  var fwd  = mk('Forward ›'); fwd.style.left='84px';
+  function upd(){ back.style.display = (history.length>1)?'block':'none'; }
+  back.onclick=function(){ history.back(); setTimeout(upd,120); };
+  fwd.onclick=function(){ history.forward(); setTimeout(upd,120); };
+  document.body.appendChild(back); document.body.appendChild(fwd);
+  window.addEventListener('popstate', upd); upd();
+})();
+"""
+
+
+def app_support_dir() -> Path:
+    """Per-user, writable data directory (never inside the signed bundle)."""
+    override = os.environ.get("IRB_DATA_DIR")
+    base = Path(override) if override else (
+        Path.home() / "Library" / "Application Support" / APP_NAME
+    )
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _ensure_fernet_key(data_dir: Path) -> str:
+    """Generate + persist the Fernet key that encrypts app_settings, once."""
+    key_file = data_dir / "settings.key"
+    if key_file.exists():
+        return key_file.read_text().strip()
+    from cryptography.fernet import Fernet
+
+    key = Fernet.generate_key().decode()
+    key_file.write_text(key)
+    key_file.chmod(0o600)
+    return key
+
+
+def configure_environment() -> Path:
+    """Point the app at the per-user data dir and desktop run-mode defaults.
+
+    Uses ``setdefault`` for anything a developer might override from the shell
+    so a local run can still be pointed elsewhere.
+    """
+    data_dir = app_support_dir()
+    storage = data_dir / "data"
+    storage.mkdir(parents=True, exist_ok=True)
+    db_path = data_dir / "irb_explorer.db"
+
+    # Make the data dir discoverable by the setup API (config_store.data_dir()).
+    os.environ["IRB_DATA_DIR"] = str(data_dir)
+    os.environ.setdefault("DATABASE_URL", f"sqlite:///{db_path}")
+    os.environ["STORAGE_DIR"] = str(storage)
+    os.environ["SETTINGS_ENCRYPTION_KEY"] = _ensure_fernet_key(data_dir)
+    # Local single-user mode: one implicit local admin, no OIDC sign-in.
+    os.environ.setdefault("AUTH_ENABLED", "false")
+    os.environ["SERVE_FRONTEND"] = "true"
+    os.environ.setdefault("BRAND_ADMIN_ENABLED", "true")
+
+    # Apply the SME's stored choice: a saved Anthropic key enables the LLM
+    # stages; otherwise de-id runs Presidio-only until they set one up.
+    from desktop import config_store
+
+    config_store.apply_to_env()
+    return data_dir
+
+
+def run_migrations() -> None:
+    """Apply alembic migrations against the per-user DB.
+
+    ``alembic.ini`` + the ``alembic/`` tree resolve through
+    ``resource_root()`` — the repo root in dev, ``sys._MEIPASS`` when frozen.
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    from resources import resource_root
+
+    root = resource_root()
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "alembic"))
+    command.upgrade(cfg, "head")
+
+
+def _free_port() -> int:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def _wait_for_health(port: int, timeout: float = 40.0) -> bool:
+    url = f"http://127.0.0.1:{port}/api/healthz"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=1) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.3)
+    return False
+
+
+def _start_server(port: int):
+    """Start uvicorn in a daemon thread. Returns the Server so we can stop it.
+
+    Signal handlers are disabled because uvicorn installs them in ``run()``
+    and ``signal.signal`` only works on the main thread (the window owns main).
+    """
+    import uvicorn
+
+    # Ensure the flat ``src/`` layout is importable when launched as a script.
+    src_dir = Path(__file__).resolve().parents[1]
+    if str(src_dir) not in sys.path:
+        sys.path.insert(0, str(src_dir))
+
+    from app import create_app
+
+    config = uvicorn.Config(
+        create_app(), host="127.0.0.1", port=port, log_level="warning"
+    )
+    server = uvicorn.Server(config)
+    server.install_signal_handlers = lambda: None  # not on main thread
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    return server
+
+
+def main() -> int:
+    configure_environment()
+    run_migrations()
+
+    port = _free_port()
+    server = _start_server(port)
+    if not _wait_for_health(port):
+        print("IRB Explorer: server failed to start", file=sys.stderr)
+        return 1
+
+    # Headless self-test (CI / packaging smoke): prove the frozen app boots +
+    # migrates + serves, without opening the GUI window.
+    if os.environ.get("IRB_SELFTEST"):
+        print(f"SELFTEST OK: server healthy on :{port}", flush=True)
+        server.should_exit = True
+        return 0
+
+    import webview
+
+    from desktop import config_store
+
+    landing = "/" if config_store.is_configured() else "/setup"
+    window = webview.create_window(
+        APP_NAME,
+        f"http://127.0.0.1:{port}{landing}",
+        width=1440,
+        height=920,
+        min_size=(1024, 720),
+    )
+
+    def _inject_nav() -> None:
+        # The WKWebView has no browser chrome, so inject a floating Back
+        # control that drives the SPA's history. It lives on <body> (outside
+        # React's root) so it survives client-side route changes, and hides
+        # itself when there's nowhere to go back to.
+        try:
+            window.evaluate_js(_NAV_JS)
+        except Exception:
+            pass
+
+    window.events.loaded += _inject_nav
+    webview.start()  # blocks on the main thread until the window closes
+
+    server.should_exit = True
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

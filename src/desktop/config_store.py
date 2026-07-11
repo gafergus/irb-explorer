@@ -1,0 +1,78 @@
+"""Per-user desktop configuration: the SME's own LLM key or offline choice.
+
+Pure path/key helpers with no GUI imports, so both the bootstrap
+(``desktop/main.py``) and the setup API (``api/desktop.py``) can use them.
+
+The Anthropic key is stored in the per-user data dir (mode 0600), never in the
+signed app bundle. Choosing "offline" writes a flag so the setup screen isn't
+shown again. Applying to the environment lets ``config.get_settings()`` (which
+reads env live) pick the key up for every LLM call.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+APP_NAME = "IRB Explorer"
+
+
+def data_dir() -> Path:
+    override = os.environ.get("IRB_DATA_DIR")
+    base = Path(override) if override else (
+        Path.home() / "Library" / "Application Support" / APP_NAME
+    )
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _key_file() -> Path:
+    return data_dir() / "anthropic.key"
+
+
+def _offline_flag() -> Path:
+    return data_dir() / "offline.flag"
+
+
+def load_api_key() -> str | None:
+    f = _key_file()
+    if f.exists():
+        key = f.read_text().strip()
+        return key or None
+    return None
+
+
+def save_api_key(key: str) -> None:
+    f = _key_file()
+    f.write_text(key.strip())
+    f.chmod(0o600)
+    _offline_flag().unlink(missing_ok=True)
+
+
+def set_offline() -> None:
+    _offline_flag().write_text("offline")
+    _key_file().unlink(missing_ok=True)
+
+
+def is_offline() -> bool:
+    return _offline_flag().exists()
+
+
+def is_configured() -> bool:
+    """True once the SME has either supplied a key or chosen offline."""
+    return load_api_key() is not None or is_offline()
+
+
+def apply_to_env() -> None:
+    """Mirror the stored choice into process env for config.get_settings().
+
+    A stored key enables the LLM stages (jurisdictional / triage / review /
+    PHI verification). Offline (or unset) leaves de-id on Presidio only.
+    """
+    key = load_api_key()
+    if key:
+        os.environ["ANTHROPIC_API_KEY"] = key
+        os.environ["PHI_LLM_VERIFICATION_ENABLED"] = "true"
+    else:
+        os.environ.pop("ANTHROPIC_API_KEY", None)
+        os.environ["PHI_LLM_VERIFICATION_ENABLED"] = "false"

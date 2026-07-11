@@ -19,7 +19,9 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from resources import resource_root
+
+REPO_ROOT = resource_root()
 CORPUS_DIR = REPO_ROOT / "corpus"
 CFR_DIR = CORPUS_DIR / "cfr_45_46"
 OHRP_DIR = CORPUS_DIR / "ohrp_guidance"

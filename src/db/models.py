@@ -694,3 +694,101 @@ class BrandAsset(Base):
     metadata_json: Mapped[dict] = mapped_column("metadata", JSON, nullable=False, default=dict)
 
     version: Mapped["BrandKitVersion"] = relationship(back_populates="assets")
+
+
+# --- R6 Stage 5 — Determination + letters -----------------------------------
+
+
+class DeterminationOutcome(StrEnum):
+    """Stage 5 determination outcomes (design.md §5.15).
+
+    ``approved`` / ``contingent`` / ``deferred`` / ``disapproved`` are the
+    review-path outcomes the analyst selects. ``not_research`` / ``nhsr`` /
+    ``not_engaged`` arrive from the Stage 2 short-circuit and are recorded, not
+    chosen, at Stage 5.
+    """
+
+    APPROVED = "approved"
+    CONTINGENT = "contingent"
+    DEFERRED = "deferred"
+    DISAPPROVED = "disapproved"
+    NOT_RESEARCH = "not_research"
+    NHSR = "nhsr"
+    NOT_ENGAGED = "not_engaged"
+
+
+class Determination(Base):
+    """One analyst determination per submission (unique).
+
+    ``suggested_outcome`` is the deterministic proposal from the confirmed
+    Stage 4 findings; ``outcome`` is null until the analyst decides (HITL gate
+    — design.md §3.3 constraint 3). ``rationale`` is the analyst-authored prose
+    that fills the letter's ``{{ rationale }}`` slot.
+    """
+
+    __tablename__ = "determinations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), unique=True, index=True, nullable=False
+    )
+    suggested_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    stipulations: Mapped[list["Stipulation"]] = relationship(
+        back_populates="determination", cascade="all, delete-orphan"
+    )
+    letters: Mapped[list["DeterminationLetter"]] = relationship(
+        back_populates="determination", cascade="all, delete-orphan"
+    )
+
+
+class Stipulation(Base):
+    """A numbered Contingent-approval stipulation (analyst-authored until E2).
+
+    ``citation_section_id`` resolves against the corpus loader. Wording
+    conventions are SME-owned (# OPEN: E2) — see
+    ``src/letters/stipulation_conventions.py``.
+    """
+
+    __tablename__ = "stipulations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    determination_id: Mapped[str] = mapped_column(
+        ForeignKey("determinations.id"), index=True, nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    citation_section_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    determination: Mapped["Determination"] = relationship(back_populates="stipulations")
+
+
+class DeterminationLetter(Base):
+    """A rendered determination letter. ``confirmed_at`` null ⇒ **draft**.
+
+    No code path exports/issues a letter with ``confirmed_at`` null
+    (CLAUDE.md — letters are drafts until confirmed).
+    """
+
+    __tablename__ = "determination_letters"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    determination_id: Mapped[str] = mapped_column(
+        ForeignKey("determinations.id"), index=True, nullable=False
+    )
+    template_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    rendered_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    token_values: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    blob_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    determination: Mapped["Determination"] = relationship(back_populates="letters")

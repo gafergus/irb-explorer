@@ -5,6 +5,9 @@ from fastapi.staticfiles import StaticFiles
 
 from api.admin import router as admin_router
 from api.auth import router as auth_router
+from api.determination import router as determination_router
+from api.desktop import router as desktop_router
+from api.desktop import setup_router
 from api.health import router as health_router
 from api.jurisdictional import router as jurisdictional_router
 from api.review import router as review_router
@@ -12,10 +15,11 @@ from api.studies import router as studies_router
 from api.submissions import router as submissions_router
 from api.triage import router as triage_router
 from config import get_settings
+from resources import resource_root
 from web.routes import router as web_router
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-WEB_DIR = Path(__file__).parent / "web"
+REPO_ROOT = resource_root()
+WEB_DIR = REPO_ROOT / "src" / "web"
 FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
 
 
@@ -39,8 +43,11 @@ def create_app() -> FastAPI:
     app.include_router(jurisdictional_router)
     app.include_router(triage_router)
     app.include_router(review_router)
+    app.include_router(determination_router)
     app.include_router(studies_router)
     app.include_router(brand_router)
+    app.include_router(desktop_router)
+    app.include_router(setup_router)
 
     # When SERVE_FRONTEND is enabled and the production build exists, mount
     # the React app at root. In development the React app runs on Vite at
