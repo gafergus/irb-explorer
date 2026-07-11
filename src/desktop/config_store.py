@@ -23,7 +23,19 @@ def data_dir() -> Path:
         Path.home() / "Library" / "Application Support" / APP_NAME
     )
     base.mkdir(parents=True, exist_ok=True)
+    # Owner-only — this dir holds the API key + Fernet key + SQLite DB.
+    try:
+        base.chmod(0o700)
+    except OSError:
+        pass
     return base
+
+
+def write_secret_file(path: Path, content: str) -> None:
+    """Write a secret to ``path`` created 0600 atomically (no readable window)."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(content)
 
 
 def _key_file() -> Path:
@@ -43,9 +55,7 @@ def load_api_key() -> str | None:
 
 
 def save_api_key(key: str) -> None:
-    f = _key_file()
-    f.write_text(key.strip())
-    f.chmod(0o600)
+    write_secret_file(_key_file(), key.strip())
     _offline_flag().unlink(missing_ok=True)
 
 
