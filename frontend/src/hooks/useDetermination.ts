@@ -5,6 +5,8 @@ import type { components } from "@/api/types.gen";
 type DeterminationState = components["schemas"]["DeterminationState"];
 type DecisionIn = components["schemas"]["DecisionIn"];
 type StipulationsIn = components["schemas"]["StipulationsIn"];
+type RevisionIn = components["schemas"]["RevisionIn"];
+type FinalizeIn = components["schemas"]["FinalizeIn"];
 
 const BASE = "/api/submissions";
 
@@ -72,3 +74,31 @@ export const useDraftLetter = mutationHook<void>(
 export const useConfirmLetter = mutationHook<void>(
   (id) => `${BASE}/${id}/determination/letter/confirm`,
 );
+export const useSubmitRevision = mutationHook<RevisionIn>(
+  (id) => `${BASE}/${id}/determination/revision`,
+);
+export const useFinalize = mutationHook<FinalizeIn>(
+  (id) => `${BASE}/${id}/determination/finalize`,
+);
+
+/** Mark one stipulation adequate/inadequate (path has the stipulation id). */
+export function useJudgeStipulation(submissionId: string, studyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (args: { stipulationId: string; adequacy: "adequate" | "inadequate" }) =>
+      jsonOrThrow<DeterminationState>(
+        await fetch(
+          `${BASE}/${submissionId}/determination/stipulations/${args.stipulationId}/adequacy`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ adequacy: args.adequacy }),
+          },
+        ),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["submissions", submissionId, "determination"] });
+      qc.invalidateQueries({ queryKey: ["studies", studyId] });
+    },
+  });
+}

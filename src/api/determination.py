@@ -29,7 +29,12 @@ from determination.workflow import (
     DeterminationAlreadyDecidedError,
     DeterminationError,
     ReviewNotCompleteError,
+    RevisionError,
+    all_stipulations_adequate,
+    finalize_after_revision,
+    mark_stipulation_adequacy,
     record_decision,
+    record_revision,
     run_determination,
 )
 from letters.generator import LetterError, confirm_letter, generate_letter
@@ -51,9 +56,17 @@ class StipulationIn(BaseModel):
 
 
 class StipulationOut(BaseModel):
+    id: str
     seq: int
     text: str
     citation_section_id: str | None = None
+    adequacy: str | None = None
+
+
+class RevisionOut(BaseModel):
+    cycle: int
+    pi_response: str
+    created_at: datetime | None
 
 
 class LetterOut(BaseModel):
@@ -74,6 +87,9 @@ class DeterminationState(BaseModel):
     stage_completed_at: datetime | None
     stipulations: list[StipulationOut]
     letter: LetterOut | None
+    revision_cycle: int
+    revisions: list[RevisionOut]
+    all_stipulations_adequate: bool
 
 
 class DecisionIn(BaseModel):
@@ -83,6 +99,18 @@ class DecisionIn(BaseModel):
 
 class StipulationsIn(BaseModel):
     stipulations: list[StipulationIn]
+
+
+class RevisionIn(BaseModel):
+    pi_response: str
+
+
+class AdequacyIn(BaseModel):
+    adequacy: Literal["adequate", "inadequate"]
+
+
+class FinalizeIn(BaseModel):
+    outcome: Literal["approved", "deferred", "disapproved"]
 
 
 # --- helpers ---------------------------------------------------------------
@@ -126,9 +154,23 @@ def build_state(session: Session, submission_id: str) -> DeterminationState:
         stage_applicability=(stage.applicability if stage else "pending"),
         stage_completed_at=(stage.completed_at if stage else None),
         stipulations=[
-            StipulationOut(seq=s.seq, text=s.text, citation_section_id=s.citation_section_id)
+            StipulationOut(
+                id=s.id,
+                seq=s.seq,
+                text=s.text,
+                citation_section_id=s.citation_section_id,
+                adequacy=s.adequacy,
+            )
             for s in stips
         ],
+        revision_cycle=(det.revision_cycle if det else 0),
+        revisions=[
+            RevisionOut(cycle=r.cycle, pi_response=r.pi_response, created_at=r.created_at)
+            for r in sorted(det.revisions, key=lambda x: x.cycle)
+        ]
+        if det
+        else [],
+        all_stipulations_adequate=(all_stipulations_adequate(det) if det else False),
         letter=(
             LetterOut(
                 id=letter.id,
@@ -290,5 +332,73 @@ def confirm(
         payload={"letter_id": letter.id, "blob_ref": letter.blob_ref},
         session=session,
     )
+    session.commit()
+    return build_state(session, submission_id)
+
+
+# --- Contingent PI-revision loop -------------------------------------------
+
+
+@router.post("/{submission_id}/determination/revision", response_model=DeterminationState)
+def submit_revision(
+    submission_id: str,
+    body: RevisionIn,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    session: Session = Depends(get_session),
+) -> DeterminationState:
+    _require_submission(session, submission_id)
+    try:
+        record_revision(session, submission_id, pi_response=body.pi_response, user_id=user.email)
+    except RevisionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    session.commit()
+    return build_state(session, submission_id)
+
+
+@router.post(
+    "/{submission_id}/determination/stipulations/{stipulation_id}/adequacy",
+    response_model=DeterminationState,
+)
+def judge_stipulation(
+    submission_id: str,
+    stipulation_id: str,
+    body: AdequacyIn,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    session: Session = Depends(get_session),
+) -> DeterminationState:
+    _require_submission(session, submission_id)
+    try:
+        mark_stipulation_adequacy(
+            session,
+            submission_id,
+            stipulation_id=stipulation_id,
+            adequacy=body.adequacy,
+            user_id=user.email,
+            user_id_fk=user.id,
+        )
+    except RevisionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    session.commit()
+    return build_state(session, submission_id)
+
+
+@router.post("/{submission_id}/determination/finalize", response_model=DeterminationState)
+def finalize(
+    submission_id: str,
+    body: FinalizeIn,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    session: Session = Depends(get_session),
+) -> DeterminationState:
+    _require_submission(session, submission_id)
+    try:
+        finalize_after_revision(
+            session,
+            submission_id,
+            outcome=body.outcome,
+            user_id=user.email,
+            user_id_fk=user.id,
+        )
+    except RevisionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
     return build_state(session, submission_id)

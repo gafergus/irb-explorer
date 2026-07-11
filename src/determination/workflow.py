@@ -28,8 +28,11 @@ from db.models import (
     Finding,
     FindingStatus,
     ReviewCheck,
+    Revision,
     StageApplicability,
     StageName,
+    Stipulation,
+    StipulationAdequacy,
     SubmissionStage,
 )
 from review.decisions import review_completion_state
@@ -59,6 +62,21 @@ class ReviewNotCompleteError(DeterminationError):
 
 class DeterminationAlreadyDecidedError(DeterminationError):
     """The determination already carries an analyst outcome (immutable)."""
+
+
+class RevisionError(DeterminationError):
+    """Invalid revision-loop operation (wrong outcome, missing revision, etc.)."""
+
+
+def _get_determination(session: Session, submission_id: str) -> Determination:
+    det = (
+        session.query(Determination)
+        .filter_by(submission_id=submission_id)
+        .one_or_none()
+    )
+    if det is None:
+        raise DeterminationError("no determination for this submission")
+    return det
 
 
 def suggest_outcome(session: Session, submission_id: str) -> str:
@@ -207,4 +225,131 @@ def _apply_stage_transitions(
     ):
         if post is not None and post.applicability == StageApplicability.PENDING.value:
             post.applicability = StageApplicability.NOT_APPLICABLE.value
-    # contingent: determination stays applicable pending the (phased) revision loop
+    # contingent: determination stays applicable pending the revision loop
+
+
+# --- Contingent PI-revision loop -------------------------------------------
+
+
+def record_revision(
+    session: Session,
+    submission_id: str,
+    *,
+    pi_response: str,
+    user_id: str | None = None,
+) -> Determination:
+    """Record a PI resubmission against a Contingent determination.
+
+    Opens a fresh cycle: increments ``revision_cycle`` and resets every
+    stipulation's adequacy so the analyst re-judges the response.
+    """
+    det = _get_determination(session, submission_id)
+    if det.outcome != DeterminationOutcome.CONTINGENT.value:
+        raise RevisionError("revisions apply only to a contingent determination")
+    if not (pi_response or "").strip():
+        raise RevisionError("the PI response cannot be empty")
+    det.revision_cycle += 1
+    session.add(
+        Revision(
+            determination_id=det.id,
+            cycle=det.revision_cycle,
+            pi_response=pi_response.strip(),
+        )
+    )
+    for stip in det.stipulations:
+        stip.adequacy = None
+        stip.adequacy_decided_at = None
+        stip.adequacy_by = None
+    record_event(
+        event_type="determination.revision_received",
+        submission_id=submission_id,
+        user_id=user_id,
+        payload={"cycle": det.revision_cycle},
+        session=session,
+    )
+    session.flush()
+    return det
+
+
+def mark_stipulation_adequacy(
+    session: Session,
+    submission_id: str,
+    *,
+    stipulation_id: str,
+    adequacy: str,
+    user_id: str | None = None,
+    user_id_fk: str | None = None,
+) -> Determination:
+    det = _get_determination(session, submission_id)
+    if adequacy not in {a.value for a in StipulationAdequacy}:
+        raise RevisionError(f"invalid adequacy {adequacy!r}")
+    if not det.revisions:
+        raise RevisionError("record the PI revision before judging stipulations")
+    stip = session.get(Stipulation, stipulation_id)
+    if stip is None or stip.determination_id != det.id:
+        raise RevisionError("stipulation not found for this submission")
+    stip.adequacy = adequacy
+    stip.adequacy_decided_at = datetime.utcnow()
+    stip.adequacy_by = user_id_fk
+    record_event(
+        event_type="determination.stipulation_adequacy",
+        submission_id=submission_id,
+        user_id=user_id,
+        payload={"stipulation_seq": stip.seq, "adequacy": adequacy},
+        session=session,
+    )
+    session.flush()
+    return det
+
+
+def all_stipulations_adequate(det: Determination) -> bool:
+    return bool(det.stipulations) and all(
+        s.adequacy == StipulationAdequacy.ADEQUATE.value for s in det.stipulations
+    )
+
+
+def finalize_after_revision(
+    session: Session,
+    submission_id: str,
+    *,
+    outcome: str,
+    user_id: str | None = None,
+    user_id_fk: str | None = None,
+) -> Determination:
+    """Resolve a Contingent determination after the PI's revision.
+
+    ``approved`` requires every stipulation marked adequate; ``deferred`` /
+    ``disapproved`` are allowed escalations. This is the one sanctioned
+    ``contingent → *`` transition (the initial outcome is otherwise immutable).
+    """
+    det = _get_determination(session, submission_id)
+    if det.outcome != DeterminationOutcome.CONTINGENT.value:
+        raise RevisionError("only a contingent determination can be finalized")
+    if not det.revisions:
+        raise RevisionError("no PI revision has been recorded")
+    allowed = {
+        DeterminationOutcome.APPROVED.value,
+        DeterminationOutcome.DEFERRED.value,
+        DeterminationOutcome.DISAPPROVED.value,
+    }
+    if outcome not in allowed:
+        raise RevisionError(f"cannot finalize a contingent determination as {outcome!r}")
+    if outcome == DeterminationOutcome.APPROVED.value and not all_stipulations_adequate(det):
+        raise RevisionError(
+            "all stipulations must be marked adequate before final approval"
+        )
+
+    now = datetime.utcnow()
+    det.outcome = outcome
+    det.decided_by = user_id_fk
+    det.decided_at = now
+    record_event(
+        event_type="determination.finalized",
+        submission_id=submission_id,
+        user_id=user_id,
+        payload={"outcome": outcome, "cycle": det.revision_cycle},
+        session=session,
+    )
+    _apply_stage_transitions(session, submission_id, outcome, user_id, now)
+    session.flush()
+    return det
