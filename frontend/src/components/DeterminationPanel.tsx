@@ -15,8 +15,11 @@ import {
   useDecideDetermination,
   useDetermination,
   useDraftLetter,
+  useFinalize,
+  useJudgeStipulation,
   useRunDetermination,
   useSetStipulations,
+  useSubmitRevision,
 } from "@/hooks/useDetermination";
 import { cn } from "@/lib/utils";
 
@@ -56,6 +59,9 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
   const stipsM = useSetStipulations(submissionId, studyId);
   const draftM = useDraftLetter(submissionId, studyId);
   const confirmM = useConfirmLetter(submissionId, studyId);
+  const revisionM = useSubmitRevision(submissionId, studyId);
+  const judgeM = useJudgeStipulation(submissionId, studyId);
+  const finalizeM = useFinalize(submissionId, studyId);
 
   const state = q.data;
   const decided = !!state?.outcome;
@@ -63,6 +69,7 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
   const [outcome, setOutcome] = useState<Outcome>("contingent");
   const [rationale, setRationale] = useState("");
   const [stips, setStips] = useState<StipRow[]>([]);
+  const [piResponse, setPiResponse] = useState("");
 
   // Seed the form from server state (suggested outcome + any saved stipulations).
   useEffect(() => {
@@ -304,6 +311,98 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                   <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-4 text-xs leading-relaxed">
                     {letter.rendered_markdown}
                   </pre>
+                )}
+              </div>
+            )}
+
+            {decided && state.outcome === "contingent" && (
+              <div className="space-y-3 border-t border-border pt-4">
+                <div className="text-sm font-medium">
+                  PI revision loop
+                  {state.revision_cycle > 0 ? ` · cycle ${state.revision_cycle}` : ""}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Record the PI's response, mark each stipulation adequate or inadequate, then
+                  issue the final determination.
+                </p>
+                <textarea
+                  value={piResponse}
+                  onChange={(e) => setPiResponse(e.target.value)}
+                  placeholder="Summarize the PI's resubmission / response…"
+                  className="min-h-[70px] w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+                />
+                <Button
+                  variant="outline"
+                  disabled={revisionM.isPending || !piResponse.trim()}
+                  onClick={() =>
+                    revisionM.mutate(
+                      { pi_response: piResponse },
+                      {
+                        onSuccess: () => {
+                          setPiResponse("");
+                          toast.success("PI revision recorded");
+                        },
+                        onError: (err) =>
+                          toast.error(err instanceof Error ? err.message : "Failed"),
+                      },
+                    )
+                  }
+                >
+                  {revisionM.isPending
+                    ? "Recording…"
+                    : `Record PI resubmission${state.revision_cycle > 0 ? " (new cycle)" : ""}`}
+                </Button>
+
+                {state.revision_cycle > 0 && (
+                  <div className="space-y-2 rounded-md border border-border p-3">
+                    <div className="text-sm font-medium">Stipulation adequacy</div>
+                    {state.stipulations.map((s) => (
+                      <div key={s.id} className="flex flex-wrap items-center gap-2 text-sm">
+                        <span className="flex-1">
+                          {s.seq}. {s.text}
+                        </span>
+                        {(["adequate", "inadequate"] as const).map((a) => (
+                          <button
+                            key={a}
+                            type="button"
+                            onClick={() => judgeM.mutate({ stipulationId: s.id, adequacy: a })}
+                            className={cn(
+                              "rounded-md border px-2 py-1 text-xs capitalize",
+                              s.adequacy === a
+                                ? a === "adequate"
+                                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-700"
+                                  : "border-destructive bg-destructive/10 text-destructive"
+                                : "border-border text-muted-foreground hover:bg-accent",
+                            )}
+                          >
+                            {a}
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                    <Button
+                      disabled={finalizeM.isPending || !state.all_stipulations_adequate}
+                      onClick={() =>
+                        finalizeM.mutate(
+                          { outcome: "approved" },
+                          {
+                            onSuccess: () =>
+                              toast.success("Final approval issued — generate the approval letter"),
+                            onError: (err) =>
+                              toast.error(err instanceof Error ? err.message : "Finalize failed"),
+                          },
+                        )
+                      }
+                    >
+                      {finalizeM.isPending ? "Finalizing…" : "Issue final approval"}
+                    </Button>
+                    {!state.all_stipulations_adequate && (
+                      <p className="text-xs text-muted-foreground">
+                        Mark every stipulation adequate to enable final approval, or record another
+                        PI resubmission.
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
             )}

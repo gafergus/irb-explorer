@@ -218,6 +218,112 @@ def test_contingent_letter_renders_stipulations() -> None:
         assert "1 stipulations" in letter.rendered_markdown  # count token, not char len
 
 
+def _contingent_with_stips(n: int = 2) -> str:
+    """A submission decided Contingent with n stipulations."""
+    from db.models import Stipulation
+
+    sub_id = _complete_review(with_major_finding=True)
+    with SessionLocal() as s:
+        run_determination(s, sub_id)
+        det = s.query(Determination).filter_by(submission_id=sub_id).one()
+        for i in range(1, n + 1):
+            s.add(
+                Stipulation(
+                    determination_id=det.id,
+                    seq=i,
+                    text=f"Fix deficiency {i}",
+                    citation_section_id="45_CFR_46.116",
+                )
+            )
+        record_decision(s, sub_id, outcome="contingent", rationale="deficient")
+        s.commit()
+    return sub_id
+
+
+def test_revision_requires_contingent() -> None:
+    from determination.workflow import RevisionError, record_revision
+
+    sub_id = _complete_review(with_major_finding=False)
+    with SessionLocal() as s:
+        run_determination(s, sub_id)
+        record_decision(s, sub_id, outcome="approved", rationale=None)
+        s.commit()
+    with SessionLocal() as s, pytest.raises(RevisionError):
+        record_revision(s, sub_id, pi_response="here is my response")
+
+
+def test_revision_bumps_cycle_and_resets_adequacy() -> None:
+    from db.models import Stipulation, StipulationAdequacy
+    from determination.workflow import mark_stipulation_adequacy, record_revision
+
+    sub_id = _contingent_with_stips()
+    with SessionLocal() as s:
+        det = s.query(Determination).filter_by(submission_id=sub_id).one()
+        record_revision(s, sub_id, pi_response="revised everything")
+        s.commit()
+        det = s.query(Determination).filter_by(submission_id=sub_id).one()
+        assert det.revision_cycle == 1
+        stip = s.query(Stipulation).filter_by(determination_id=det.id).first()
+        mark_stipulation_adequacy(
+            s, sub_id, stipulation_id=stip.id, adequacy="adequate"
+        )
+        s.commit()
+        # a second revision resets adequacy
+        record_revision(s, sub_id, pi_response="round two")
+        s.commit()
+        stip = s.get(Stipulation, stip.id)
+        assert det.revision_cycle == 2
+        assert stip.adequacy is None
+
+
+def test_finalize_requires_all_adequate() -> None:
+    from determination.workflow import RevisionError, finalize_after_revision, record_revision
+
+    sub_id = _contingent_with_stips(n=2)
+    with SessionLocal() as s:
+        record_revision(s, sub_id, pi_response="resp")
+        s.commit()
+    with SessionLocal() as s, pytest.raises(RevisionError):
+        finalize_after_revision(s, sub_id, outcome="approved")  # none marked adequate
+
+
+def test_finalize_approved_completes_and_activates_post_approval() -> None:
+    from db.models import Stipulation
+    from determination.workflow import (
+        finalize_after_revision,
+        mark_stipulation_adequacy,
+        record_revision,
+    )
+
+    sub_id = _contingent_with_stips(n=2)
+    with SessionLocal() as s:
+        det = s.query(Determination).filter_by(submission_id=sub_id).one()
+        record_revision(s, sub_id, pi_response="resp")
+        for stip in s.query(Stipulation).filter_by(determination_id=det.id).all():
+            mark_stipulation_adequacy(
+                s, sub_id, stipulation_id=stip.id, adequacy="adequate"
+            )
+        s.commit()
+        finalize_after_revision(s, sub_id, outcome="approved")
+        s.commit()
+        det = s.query(Determination).filter_by(submission_id=sub_id).one()
+        assert det.outcome == "approved"
+        det_stage = s.scalar(
+            select(SubmissionStage).where(
+                SubmissionStage.submission_id == sub_id,
+                SubmissionStage.stage_name == StageName.DETERMINATION.value,
+            )
+        )
+        post = s.scalar(
+            select(SubmissionStage).where(
+                SubmissionStage.submission_id == sub_id,
+                SubmissionStage.stage_name == StageName.POST_APPROVAL.value,
+            )
+        )
+        assert det_stage.completed_at is not None
+        assert post.applicability == StageApplicability.APPLICABLE.value
+
+
 def test_generator_rejects_unresolved_citation() -> None:
     sub_id = _complete_review(with_major_finding=True)
     with SessionLocal() as s:

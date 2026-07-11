@@ -544,6 +544,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions/{submission_id}/determination/revision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Revision */
+        post: operations["submit_revision_api_submissions__submission_id__determination_revision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/determination/stipulations/{stipulation_id}/adequacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Judge Stipulation */
+        post: operations["judge_stipulation_api_submissions__submission_id__determination_stipulations__stipulation_id__adequacy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/determination/finalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finalize */
+        post: operations["finalize_api_submissions__submission_id__determination_finalize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/studies": {
         parameters: {
             query?: never;
@@ -825,6 +876,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdequacyIn */
+        AdequacyIn: {
+            /**
+             * Adequacy
+             * @enum {string}
+             */
+            adequacy: "adequate" | "inadequate";
+        };
         /**
          * AuthSettings
          * @description OIDC config. `authentik_bundled` uses the in-stack Authentik service
@@ -937,6 +996,12 @@ export interface components {
             /** Stipulations */
             stipulations: components["schemas"]["StipulationOut"][];
             letter: components["schemas"]["LetterOut"] | null;
+            /** Revision Cycle */
+            revision_cycle: number;
+            /** Revisions */
+            revisions: components["schemas"]["RevisionOut"][];
+            /** All Stipulations Adequate */
+            all_stipulations_adequate: boolean;
         };
         /** DocumentOut */
         DocumentOut: {
@@ -1000,6 +1065,14 @@ export interface components {
             url: string;
             /** Guidelines Url */
             guidelines_url?: string | null;
+        };
+        /** FinalizeIn */
+        FinalizeIn: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "approved" | "deferred" | "disapproved";
         };
         /** FindingDispositionIn */
         FindingDispositionIn: {
@@ -1366,6 +1439,20 @@ export interface components {
             stage_completed_at: string | null;
             completion: components["schemas"]["ReviewCompletionOut"];
         };
+        /** RevisionIn */
+        RevisionIn: {
+            /** Pi Response */
+            pi_response: string;
+        };
+        /** RevisionOut */
+        RevisionOut: {
+            /** Cycle */
+            cycle: number;
+            /** Pi Response */
+            pi_response: string;
+            /** Created At */
+            created_at: string | null;
+        };
         /** RolePatch */
         RolePatch: {
             role: components["schemas"]["UserRole"];
@@ -1394,12 +1481,16 @@ export interface components {
         };
         /** StipulationOut */
         StipulationOut: {
+            /** Id */
+            id: string;
             /** Seq */
             seq: number;
             /** Text */
             text: string;
             /** Citation Section Id */
             citation_section_id?: string | null;
+            /** Adequacy */
+            adequacy?: string | null;
         };
         /** StipulationsIn */
         StipulationsIn: {
@@ -2867,6 +2958,118 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeterminationState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_revision_api_submissions__submission_id__determination_revision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeterminationState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    judge_stipulation_api_submissions__submission_id__determination_stipulations__stipulation_id__adequacy_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                stipulation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdequacyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeterminationState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finalize_api_submissions__submission_id__determination_finalize_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinalizeIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -739,6 +739,8 @@ class Determination(Base):
         ForeignKey("users.id"), nullable=True
     )
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Bumps each time the PI resubmits in response to a Contingent determination.
+    revision_cycle: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     stipulations: Mapped[list["Stipulation"]] = relationship(
@@ -747,6 +749,14 @@ class Determination(Base):
     letters: Mapped[list["DeterminationLetter"]] = relationship(
         back_populates="determination", cascade="all, delete-orphan"
     )
+    revisions: Mapped[list["Revision"]] = relationship(
+        back_populates="determination", cascade="all, delete-orphan"
+    )
+
+
+class StipulationAdequacy(StrEnum):
+    ADEQUATE = "adequate"
+    INADEQUATE = "inadequate"
 
 
 class Stipulation(Base):
@@ -766,9 +776,36 @@ class Stipulation(Base):
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     citation_section_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Analyst's adequacy call on the PI's revision response (null until judged;
+    # reset to null when a new revision cycle opens).
+    adequacy: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    adequacy_decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Plain column (no DB-level FK: added via SQLite ALTER); holds users.id.
+    adequacy_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     determination: Mapped["Determination"] = relationship(back_populates="stipulations")
+
+
+class Revision(Base):
+    """One PI resubmission in response to a Contingent determination.
+
+    E3 (resolved): the PI submits a single response document; per-stipulation
+    mapping is institution-dependent, so the response is captured as one text
+    summary here. ``cycle`` increments per resubmission.
+    """
+
+    __tablename__ = "revisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    determination_id: Mapped[str] = mapped_column(
+        ForeignKey("determinations.id"), index=True, nullable=False
+    )
+    cycle: Mapped[int] = mapped_column(Integer, nullable=False)
+    pi_response: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    determination: Mapped["Determination"] = relationship(back_populates="revisions")
 
 
 class DeterminationLetter(Base):
