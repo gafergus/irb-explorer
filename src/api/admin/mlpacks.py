@@ -78,6 +78,11 @@ def install_url(
     spec = _require_spec(pack_id)
     if not spec.url:
         raise HTTPException(status_code=409, detail="this pack has no download URL")
+    if not spec.sha256:
+        raise HTTPException(
+            status_code=409,
+            detail="URL install requires a pinned checksum; use 'Install from file' instead",
+        )
     record_event(
         event_type="mlpack.install_started",
         user_id=user.email,

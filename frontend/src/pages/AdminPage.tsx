@@ -962,8 +962,15 @@ function ComponentsPanel() {
                   <>
                     <Button
                       size="sm"
+                      title={
+                        p.url_installable
+                          ? undefined
+                          : "Download requires a pinned checksum — use Install from file"
+                      }
                       disabled={
-                        p.status === "downloading" || install.isPending || !p.url
+                        p.status === "downloading" ||
+                        install.isPending ||
+                        !p.url_installable
                       }
                       onClick={() =>
                         install.mutate(p.id, {

@@ -107,4 +107,5 @@ export interface MlPackState {
   installed: boolean;
   status: MlPackStatus;
   error: string | null;
+  url_installable: boolean;
 }

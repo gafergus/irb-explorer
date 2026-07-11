@@ -37,3 +37,5 @@ class PackState(BaseModel):
     installed: bool
     status: str  # available | downloading | installed | error
     error: str | None = None
+    # URL install is only allowed when the catalog pins a checksum.
+    url_installable: bool = False

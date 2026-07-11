@@ -75,6 +75,14 @@ def install_from_url(spec: PackSpec) -> None:
     """Download from ``spec.url`` and install. Intended as a BackgroundTask."""
     if not spec.url:
         raise PackError(f"{spec.id} has no download URL")
+    # Supply-chain guard: never execute code fetched from a URL without a
+    # pinned checksum. The empty-sha256 allowance is local-file only (the admin
+    # hand-delivered that archive).
+    if not spec.sha256:
+        raise PackError(
+            f"{spec.id}: URL installs require a pinned sha256 in the catalog "
+            "(use 'Install from file' for an unpinned archive you trust)"
+        )
     _IN_PROGRESS.add(spec.id)
     _clear_error(spec)
     tmp_path: Path | None = None
@@ -136,6 +144,7 @@ def _to_state(spec: PackSpec) -> PackState:
         installed=(status == "installed"),
         status=status,
         error=error,
+        url_installable=bool(spec.url and spec.sha256),
     )
 
 
