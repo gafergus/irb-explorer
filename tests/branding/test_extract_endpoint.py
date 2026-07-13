@@ -49,6 +49,7 @@ def test_extract_endpoint_requires_admin_flag(monkeypatch):
 
 def test_extract_endpoint_runs_pipeline(monkeypatch):
     monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@dev.local")
     html = (FIXTURES / "sans_hospital.html").read_text()
     import base64
     png = base64.b64decode(b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=")

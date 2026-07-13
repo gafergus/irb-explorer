@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from typing import Literal
 
@@ -12,12 +13,18 @@ ProviderName = Literal[
     "azure_openai",
 ]
 
+AuthMode = Literal["oidc", "local", "disabled"]
+
 
 class Settings(BaseSettings):
     """Process-level settings, loaded from environment."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Frozen (PyInstaller) builds never read a bundled .env — the packaged
+        # app reads config from the per-user data dir only (desktop/config_store.py
+        # + the encrypted app_settings store), never from a file inside the
+        # signed bundle. See tests/test_pyinstaller_spec.py.
+        env_file=None if getattr(sys, "frozen", False) else ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -34,8 +41,15 @@ class Settings(BaseSettings):
 
     # Auth dependency bypass — when False, /api/* routes use a stub dev user
     # (BOOTSTRAP_ADMIN_EMAIL or "dev@local") with admin role. Production
-    # always sets True; only `make dev` flips it.
+    # always sets True; only `make dev` flips it. Superseded by auth_mode
+    # below; kept only as the fallback auth_mode resolves from when unset.
     auth_enabled: bool = Field(default=True)
+
+    # Explicit auth mode. "oidc" is the bearer-token flow (server deploys),
+    # "local" is username/password + session cookie (desktop app), "disabled"
+    # is the stub dev-user bypass (make dev / tests). When unset, resolves
+    # from auth_enabled for back-compat: True -> "oidc", False -> "disabled".
+    auth_mode: AuthMode | None = Field(default=None)
 
     # On first OIDC sign-in matching this email, the user is auto-promoted
     # to admin (if no admin exists yet). Once any admin exists in the users
@@ -79,7 +93,16 @@ class Settings(BaseSettings):
     # In dev the React app runs on Vite at :5173 and proxies /api to :8000.
     serve_frontend: bool = Field(default=False)
 
-    brand_admin_enabled: bool = False  # OPEN-B1 — gates /api/admin/brand/* until auth lands
+    # Feature flag for the /admin/brand wizard. All mutating brand routes
+    # also require the admin role (require_admin) regardless of this flag —
+    # this only controls whether the wizard is present at all.
+    brand_admin_enabled: bool = False
+
+    @property
+    def resolved_auth_mode(self) -> AuthMode:
+        if self.auth_mode is not None:
+            return self.auth_mode
+        return "oidc" if self.auth_enabled else "disabled"
 
 
 def get_settings() -> Settings:

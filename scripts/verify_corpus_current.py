@@ -51,6 +51,15 @@ def main() -> int:
         print("drift:  none")
     else:
         print(f"drift:  {pinned} -> {latest} (consider running `make refresh-corpus`)")
+
+    print("\n--- Federal Register (comparison only; informational) ---")
+    try:
+        from check_federal_register import main as _check_federal_register
+
+        _check_federal_register()
+    except Exception as exc:  # noqa: BLE001 — informational, never fails this check
+        print(f"Federal Register check skipped: {exc}", file=sys.stderr)
+
     return 0
 
 

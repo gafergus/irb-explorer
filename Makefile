@@ -1,4 +1,4 @@
-.PHONY: install dev test fixtures refresh-corpus verify-corpus-current verify-brand-current verify-mcp db-upgrade db-revision lint clean
+.PHONY: install dev test fixtures refresh-corpus verify-corpus-current check-fedreg verify-brand-current verify-mcp db-upgrade db-revision lint clean
 
 PYTHON ?= python3.12
 VENV ?= .venv
@@ -27,6 +27,12 @@ refresh-corpus:
 
 verify-corpus-current:
 	PYTHONPATH=src $(PY) scripts/verify_corpus_current.py
+
+# Comparison-only: has the Federal Register published anything citing 45 CFR
+# 46 / 21 CFR 50 / 21 CFR 56 since the corpus was pinned? Also runs as part
+# of verify-corpus-current. Always exits 0 — informational, never failing.
+check-fedreg:
+	PYTHONPATH=src $(PY) scripts/check_federal_register.py
 
 verify-brand-current:
 	PYTHONPATH=src $(PY) scripts/verify_brand_current.py

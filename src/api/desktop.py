@@ -1,11 +1,16 @@
-"""Desktop first-run setup: capture the SME's Anthropic key (or offline choice).
+"""Desktop first-run setup: create the local admin account, then capture the
+SME's Anthropic key (or offline choice).
 
-Two routers:
-- ``router`` (``/api/desktop``): JSON status + configure endpoints.
-- ``setup_router`` (root ``/setup``): a self-contained HTML setup screen shown
-  on first launch, before the React app, so a non-technical SME can paste their
-  key or choose offline. Registered ahead of the SPA static mount so ``/setup``
-  resolves.
+Two routers, both mounted only when ``AUTH_MODE=local`` (src/app.py):
+- ``router`` (``/api/desktop``): JSON status + setup-admin + configure
+  endpoints.
+- ``setup_router`` (root ``/setup``): a self-contained two-step HTML setup
+  screen shown on first launch, before the React app, so a non-technical SME
+  can create the admin account and paste their key or choose offline.
+  Registered ahead of the SPA static mount so ``/setup`` resolves.
+
+``POST /setup-admin`` is self-closing — it 409s once any user row exists.
+It is not a standing unauthenticated admin-creation endpoint.
 """
 
 from __future__ import annotations
@@ -13,6 +18,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Body
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from auth import local as local_auth
+from db.session import SessionLocal
 from desktop import config_store
 
 router = APIRouter(prefix="/api/desktop", tags=["desktop"])
@@ -23,9 +30,39 @@ setup_router = APIRouter(tags=["desktop"])
 def status() -> dict:
     return {
         "configured": config_store.is_configured(),
+        "admin_exists": config_store.admin_exists(),
         "offline": config_store.is_offline(),
         "has_key": config_store.load_api_key() is not None,
     }
+
+
+@router.post("/setup-admin")
+def setup_admin(payload: dict = Body(...)) -> JSONResponse:
+    username = (payload.get("username") or "").strip()
+    password = payload.get("password") or ""
+    with SessionLocal() as session:
+        try:
+            user = local_auth.create_local_admin(username, password, session)
+        except LookupError:
+            return JSONResponse(
+                {"ok": False, "error": "An admin account already exists."},
+                status_code=409,
+            )
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        token = local_auth.create_session(user.id, session)
+
+    response = JSONResponse({"ok": True})
+    response.set_cookie(
+        key=local_auth.SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=int(local_auth.SESSION_TTL.total_seconds()),
+        path="/",
+    )
+    return response
 
 
 @router.post("/configure")
@@ -58,6 +95,8 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
          background: #0d1117; color: #e6edf3; }
   .card { width: 560px; max-width: 92vw; background: #161b22; border: 1px solid #21262d;
           border-radius: 14px; padding: 34px 36px; box-shadow: 0 20px 60px #0007; }
+  .step { display: none; }
+  .step.active { display: block; }
   h1 { font-size: 22px; margin: 0 0 4px; }
   .sub { color: #9aa7b4; margin: 0 0 22px; font-size: 14px; }
   label { display:block; font-weight:600; font-size:13px; margin: 14px 0 6px; }
@@ -76,39 +115,89 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
 </style></head>
 <body>
   <div class="card">
-    <div class="badge">First-run setup</div>
-    <h1>Welcome to IRB Explorer</h1>
-    <p class="sub">To run the full review pipeline (jurisdictional gates, triage, and §46.111
-      review), paste your Anthropic API key. It's stored encrypted on this Mac and sent only over
-      HTTPS — documents are de-identified before any call.</p>
+    <div id="step-admin" class="step">
+      <div class="badge">First-run setup · step 1 of 2</div>
+      <h1>Create the admin account</h1>
+      <p class="sub">This is the only account on this Mac. It has full access to the admin panel
+        (users, retention, ML packs, and more). Choose your own username and password — nothing is
+        pre-filled, and nothing ships with a known default.</p>
 
-    <label for="key">Anthropic API key</label>
-    <input id="key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
-    <div class="err" id="err"></div>
-    <button class="btn" id="save">Save &amp; continue</button>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="username" spellcheck="false">
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="new-password">
+      <label for="password2">Confirm password</label>
+      <input id="password2" type="password" autocomplete="new-password">
+      <div class="err" id="err-admin"></div>
+      <button class="btn" id="save-admin">Create admin account</button>
 
-    <div class="alt"><a id="offline">Skip — run offline (de-identification only)</a></div>
+      <div class="note">Forgot it later? Quit the app and run it with <code>--reset-admin</code> to
+        start over — see the docs.</div>
+    </div>
 
-    <div class="note">You can change this later in <b>Admin → LLM</b>. Each analyst uses their own
-      key. No key is bundled in the app.</div>
+    <div id="step-key" class="step">
+      <div class="badge">First-run setup · step 2 of 2</div>
+      <h1>Connect an LLM</h1>
+      <p class="sub">To run the full review pipeline (jurisdictional gates, triage, and §46.111
+        review), paste your Anthropic API key. It's stored on this Mac and sent only over
+        HTTPS — documents are de-identified before any call.</p>
+
+      <label for="key">Anthropic API key</label>
+      <input id="key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+      <div class="err" id="err-key"></div>
+      <button class="btn" id="save-key">Save &amp; continue</button>
+
+      <div class="alt"><a id="offline">Skip — run offline (de-identification only)</a></div>
+
+      <div class="note">You can change this later in <b>Admin → Environment</b>. No key is bundled
+        in the app.</div>
+    </div>
   </div>
 <script>
-  const err = document.getElementById('err');
+  const stepAdmin = document.getElementById('step-admin');
+  const stepKey = document.getElementById('step-key');
+  function showStep(adminExists) {
+    stepAdmin.classList.toggle('active', !adminExists);
+    stepKey.classList.toggle('active', adminExists);
+  }
+
+  fetch('/api/desktop/status').then(r => r.json()).then(j => showStep(!!j.admin_exists))
+    .catch(() => showStep(false));
+
+  const errAdmin = document.getElementById('err-admin');
+  const saveAdmin = document.getElementById('save-admin');
+  saveAdmin.onclick = async () => {
+    errAdmin.textContent = '';
+    const username = document.getElementById('username').value.trim();
+    const password = document.getElementById('password').value;
+    const password2 = document.getElementById('password2').value;
+    if (!username || !password) { errAdmin.textContent = 'Choose a username and password.'; return; }
+    if (password !== password2) { errAdmin.textContent = 'Passwords do not match.'; return; }
+    saveAdmin.disabled = true;
+    const r = await fetch('/api/desktop/setup-admin', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({username, password})});
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok) { showStep(true); }
+    else { errAdmin.textContent = j.error || 'Something went wrong.'; saveAdmin.disabled = false; }
+  };
+
+  const errKey = document.getElementById('err-key');
   async function configure(body){
-    err.textContent = '';
+    errKey.textContent = '';
     const r = await fetch('/api/desktop/configure', {method:'POST',
       headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
     const j = await r.json().catch(()=>({}));
     if (r.ok && j.ok) { window.location.href = '/'; }
-    else { err.textContent = j.error || 'Something went wrong.'; save.disabled = false; }
+    else { errKey.textContent = j.error || 'Something went wrong.'; saveKey.disabled = false; }
   }
-  const save = document.getElementById('save');
-  save.onclick = () => {
+  const saveKey = document.getElementById('save-key');
+  saveKey.onclick = () => {
     const key = document.getElementById('key').value.trim();
-    if (!key) { err.textContent = 'Please paste your API key, or choose offline.'; return; }
-    save.disabled = true; configure({mode:'key', api_key:key});
+    if (!key) { errKey.textContent = 'Please paste your API key, or choose offline.'; return; }
+    saveKey.disabled = true; configure({mode:'key', api_key:key});
   };
-  document.getElementById('key').addEventListener('keydown', e => { if(e.key==='Enter') save.click(); });
+  document.getElementById('key').addEventListener('keydown', e => { if(e.key==='Enter') saveKey.click(); });
   document.getElementById('offline').onclick = () => configure({mode:'offline'});
 </script>
 </body></html>"""

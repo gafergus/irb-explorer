@@ -42,6 +42,7 @@ import {
 import {
   useAuthSettings,
   useCurrentUser,
+  useEnvironment,
   useInstallPack,
   useInstallPackFile,
   useLLMSettings,
@@ -49,8 +50,11 @@ import {
   useRemovePack,
   usePatchUserRole,
   usePostSignalConsent,
+  usePutAnthropicKey,
   usePutAuthSettings,
+  usePutEnvironmentFlags,
   usePutLLMSettings,
+  usePutOffline,
   usePutRetentionSettings,
   usePutStorageSettings,
   usePutTelemetryExportEnabled,
@@ -120,6 +124,7 @@ export default function AdminPage() {
           <TabsTrigger value="auth">Authentication</TabsTrigger>
           <TabsTrigger value="storage">Storage</TabsTrigger>
           <TabsTrigger value="llm">LLM Provider</TabsTrigger>
+          <TabsTrigger value="environment">Environment</TabsTrigger>
           <TabsTrigger value="retention">Retention</TabsTrigger>
           <TabsTrigger value="users">Users</TabsTrigger>
           <TabsTrigger value="signal">Signal</TabsTrigger>
@@ -134,6 +139,9 @@ export default function AdminPage() {
         </TabsContent>
         <TabsContent value="llm">
           <LLMPanel />
+        </TabsContent>
+        <TabsContent value="environment">
+          <EnvironmentPanel />
         </TabsContent>
         <TabsContent value="retention">
           <RetentionPanel />
@@ -442,6 +450,131 @@ function LLMPanel() {
         />
       </CardContent>
     </Card>
+  );
+}
+
+// --- Environment panel -------------------------------------------------------
+//
+// The in-app ".env" replacement: a typed allowlist, not a raw editor. The
+// Anthropic key section only renders in local (desktop) mode — a server
+// deploy's key comes from real process env / container secrets, and this
+// panel's backend 404s there on purpose (src/api/admin/environment.py).
+
+function EnvironmentPanel() {
+  const q = useEnvironment();
+  const putKey = usePutAnthropicKey();
+  const putOffline = usePutOffline();
+  const putFlags = usePutEnvironmentFlags();
+  const [keyInput, setKeyInput] = useState("");
+
+  if (q.isLoading || !q.data) return <PanelLoading error={q.error} />;
+  const env = q.data;
+
+  return (
+    <div className="space-y-4">
+      {env.local_mode ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Anthropic API key</CardTitle>
+            <CardDescription>
+              Changeable here after first run — the setup screen only asks
+              once. Stored on this Mac, never bundled in the app.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="text-sm">
+              Status:{" "}
+              {env.has_anthropic_key ? (
+                <span className="font-medium text-emerald-600">key set</span>
+              ) : env.offline ? (
+                <span className="font-medium text-muted-foreground">
+                  offline mode
+                </span>
+              ) : (
+                <span className="font-medium text-destructive">
+                  not configured
+                </span>
+              )}
+            </div>
+            <Field label="New Anthropic API key" help="Starts with sk-ant-…">
+              <Input
+                type="password"
+                placeholder="sk-ant-…"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+              />
+            </Field>
+            <div className="flex items-center justify-end gap-3">
+              <Button
+                variant="outline"
+                disabled={putOffline.isPending}
+                onClick={() =>
+                  putOffline.mutate(undefined, {
+                    onSuccess: () => toast.success("Switched to offline mode"),
+                    onError: (err) => toast.error(String(err)),
+                  })
+                }
+              >
+                Run offline instead
+              </Button>
+              <Button
+                disabled={!keyInput || putKey.isPending}
+                onClick={() =>
+                  putKey.mutate(keyInput, {
+                    onSuccess: () => {
+                      toast.success("Anthropic key saved");
+                      setKeyInput("");
+                    },
+                    onError: (err) => toast.error(String(err)),
+                  })
+                }
+              >
+                {putKey.isPending ? "Saving…" : "Save key"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Feature flags</CardTitle>
+          <CardDescription>
+            Previously env-only; now editable here and applied on next
+            launch.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <Label htmlFor="brand-admin-toggle">
+                Institution branding wizard
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                Enables /admin/brand. Takes effect on next launch.
+              </p>
+            </div>
+            <input
+              id="brand-admin-toggle"
+              type="checkbox"
+              className="h-4 w-4"
+              checked={env.brand_admin_enabled}
+              disabled={putFlags.isPending}
+              onChange={(e) =>
+                putFlags.mutate(
+                  { brand_admin_enabled: e.target.checked },
+                  {
+                    onSuccess: () =>
+                      toast.success("Saved — takes effect on next launch"),
+                    onError: (err) => toast.error(String(err)),
+                  },
+                )
+              }
+            />
+          </div>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

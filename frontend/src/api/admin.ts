@@ -69,6 +69,17 @@ export interface CurrentUser {
   role: UserRole;
 }
 
+export interface EnvironmentState {
+  brand_admin_enabled: boolean;
+  local_mode: boolean;
+  has_anthropic_key?: boolean;
+  offline?: boolean;
+}
+
+export interface EnvironmentFlags {
+  brand_admin_enabled: boolean;
+}
+
 export interface TelemetrySettings {
   export_enabled: boolean;
   data_rights_consent: boolean;

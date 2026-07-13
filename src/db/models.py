@@ -613,12 +613,13 @@ class AppSetting(Base):
 
 
 class User(Base):
-    """OIDC-backed user record.
+    """OIDC- or local-password-backed user record.
 
-    Created or updated on every successful sign-in. `subject_id` is the OIDC
-    `sub` claim — the stable identifier the IdP assigns. Email may change
-    across sign-ins (institutional address rewrites etc.); subject_id is the
-    join key.
+    OIDC users are created/updated on every successful sign-in, keyed by
+    `subject_id` (the OIDC `sub` claim). Local users (desktop `AUTH_MODE=local`)
+    are created once via the setup-admin flow, keyed by `username`; their
+    `subject_id` is synthesized as `local:<username>` so audit_events joins
+    stay uniform across both auth modes.
 
     The audit trail still uses the string `audit_events.user_id` field
     (User.id) for grep-friendly continuity with pre-auth rows; new code
@@ -639,6 +640,32 @@ class User(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Local-auth only (AUTH_MODE=local — the desktop app). Null for OIDC users.
+    username: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True, nullable=True
+    )
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class UserSession(Base):
+    """Server-side session for local-password auth (AUTH_MODE=local).
+
+    The cookie carries only the raw token; `token_hash` (sha256 of the raw
+    token) is what's stored, so a DB read alone can't be replayed as a
+    session. Real revocation (`revoked_at`) is why this is a table and not a
+    signed cookie — logout actually invalidates the session.
+    """
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=False, index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class InstitutionBrand(Base):

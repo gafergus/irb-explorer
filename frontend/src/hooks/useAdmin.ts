@@ -10,6 +10,8 @@ import type {
   ConsentRequest,
   ConsentState,
   CurrentUser,
+  EnvironmentFlags,
+  EnvironmentState,
   LLMSettings,
   MlPackState,
   RetentionSettings,
@@ -229,6 +231,60 @@ export function usePostSignalConsent() {
       ),
     onSuccess: () =>
       qc.invalidateQueries({ queryKey: ["admin", "settings", "telemetry"] }),
+  });
+}
+
+// --- Environment (in-app ".env" replacement) --------------------------------
+
+export function useEnvironment() {
+  return useQuery({
+    queryKey: ["admin", "environment"],
+    queryFn: async () =>
+      jsonOrThrow<EnvironmentState>(await fetch(`${ADMIN}/environment`)),
+  });
+}
+
+export function usePutAnthropicKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (api_key: string) =>
+      jsonOrThrow<EnvironmentState>(
+        await fetch(`${ADMIN}/environment/anthropic-key`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key }),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "environment"] }),
+  });
+}
+
+export function usePutOffline() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      jsonOrThrow<EnvironmentState>(
+        await fetch(`${ADMIN}/environment/offline`, { method: "POST" }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "environment"] }),
+  });
+}
+
+export function usePutEnvironmentFlags() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: EnvironmentFlags) =>
+      jsonOrThrow<EnvironmentFlags>(
+        await fetch(`${ADMIN}/environment/flags`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "environment"] }),
   });
 }
 

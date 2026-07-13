@@ -68,9 +68,26 @@ def is_offline() -> bool:
     return _offline_flag().exists()
 
 
-def is_configured() -> bool:
+def llm_configured() -> bool:
     """True once the SME has either supplied a key or chosen offline."""
     return load_api_key() is not None or is_offline()
+
+
+def admin_exists() -> bool:
+    """True once any user row exists (local-auth mode has exactly one:
+    the admin created via the first-run setup screen). DB-backed, so this
+    must only be called after migrations have run."""
+    from auth.local import users_exist
+    from db.session import SessionLocal
+
+    with SessionLocal() as session:
+        return users_exist(session)
+
+
+def is_configured() -> bool:
+    """True once first-run setup is fully complete: an admin account exists
+    *and* the SME has chosen a key or offline mode."""
+    return admin_exists() and llm_configured()
 
 
 def apply_to_env() -> None:
