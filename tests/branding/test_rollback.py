@@ -26,6 +26,7 @@ def _seed(applied_primary: str) -> int:
 
 def test_rollback_flips_pointer_to_prior_version(monkeypatch):
     monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@dev.local")
     old = _seed("#a51c30")
     new = _seed("#0066b2")
     with SessionLocal() as s:
@@ -44,6 +45,7 @@ def test_rollback_flips_pointer_to_prior_version(monkeypatch):
 
 def test_deactivate_reverts_to_default_no_active_brand(monkeypatch):
     monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@dev.local")
     v = _seed("#a51c30")
     with SessionLocal() as s:
         s.merge(InstitutionBrand(id=1, active_version_id=v)); s.commit()
@@ -62,6 +64,7 @@ def test_deactivate_reverts_to_default_no_active_brand(monkeypatch):
 
 def test_deactivate_is_idempotent_when_already_default(monkeypatch):
     monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@dev.local")
     client = TestClient(create_app())
     r = client.post("/api/admin/brand/deactivate")
     assert r.status_code == 200

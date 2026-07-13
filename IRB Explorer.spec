@@ -15,6 +15,13 @@ datas = [
     ("alembic.ini", "."),
     ("src/web/static", "src/web/static"),
     ("src/letters/templates", "src/letters/templates"),
+    # Usage docs served by the in-app /docs viewer.
+    ("README.md", "."),
+    ("DEMO.md", "."),
+    ("SME_REVIEW.md", "."),
+    ("SME_ROADMAP.md", "."),
+    ("SME_ASKS.md", "."),
+    ("design.md", "."),
 ]
 binaries = []
 hiddenimports = []
@@ -38,7 +45,8 @@ for pkg in [
 # are imported through routers but collect submodules to be safe.
 for pkg in ["uvicorn", "api", "db", "llm", "auth", "settings", "telemetry",
             "corpus", "deidentify", "parsing", "branding", "review",
-            "triage", "jurisdictional", "retention", "ingest", "audit", "web"]:
+            "triage", "jurisdictional", "retention", "ingest", "audit", "web",
+            "determination", "letters", "mlpacks", "desktop"]:
     hiddenimports += collect_submodules(pkg)
 hiddenimports += ["app", "config", "resources", "pipeline"]
 
@@ -46,6 +54,7 @@ excludes = [
     "torch", "torchvision", "docling", "docling_core", "docling_parse",
     "transformers", "cv2", "rapidocr", "rapidocr_onnxruntime", "onnxruntime",
     "sympy", "moto", "pytest", "mypy", "ruff", "black", "faker", "ecfr_mcp",
+    "federal_register_mcp",
     "matplotlib", "notebook", "IPython", "tkinter", "tk", "tcl",
     "sklearn", "scikit-learn",
 ]

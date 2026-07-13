@@ -47,8 +47,12 @@ def create_app() -> FastAPI:
     app.include_router(determination_router)
     app.include_router(studies_router)
     app.include_router(brand_router)
-    app.include_router(desktop_router)
-    app.include_router(setup_router)
+    # /api/desktop/* and /setup deal in local-auth cookies + the desktop
+    # config_store file; mounting them on a server/OIDC deploy would expose
+    # an unauthenticated first-run-setup surface that doesn't apply there.
+    if settings.resolved_auth_mode == "local":
+        app.include_router(desktop_router)
+        app.include_router(setup_router)
     app.include_router(docs_router)
 
     # When SERVE_FRONTEND is enabled and the production build exists, mount

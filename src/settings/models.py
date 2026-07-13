@@ -95,6 +95,19 @@ class RetentionSettings(BaseModel):
     sweep_cron: str = "0 3 * * *"
 
 
+class EnvironmentSettings(BaseModel):
+    """Admin-editable feature flags that were previously env-only.
+
+    Deliberately narrow — an allowlist, not a raw env editor (see CLAUDE.md
+    "Files Claude Code should not touch" for the analogous posture on other
+    SME-owned config). The Anthropic key and offline toggle are NOT stored
+    here: they keep using desktop/config_store.py's existing 0600 file, so
+    there's one source of truth for that secret, not two.
+    """
+
+    brand_admin_enabled: bool = True
+
+
 class TelemetrySettings(BaseModel):
     """Controls for the telemetry (signal) subsystem.
 

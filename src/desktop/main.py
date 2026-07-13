@@ -5,9 +5,13 @@ background thread, runs DB migrations against a per-user data directory, and
 displays the React SPA in a native WKWebView window (pywebview).
 
 This is the process the packaged ``.app`` launches. It runs in **local
-single-user mode** (``AUTH_ENABLED=false`` → one implicit local admin), serves
-the frontend from FastAPI, and keeps all state under
+single-user mode** (``AUTH_MODE=local`` → username/password sign-in, first
+user created is always admin — see src/auth/local.py), serves the frontend
+from FastAPI, and keeps all state under
 ``~/Library/Application Support/IRB Explorer/`` — outside any read-only bundle.
+
+Run with ``--reset-admin`` to clear the local admin account and all sessions
+(e.g. a forgotten password) so the first-run setup screen reappears.
 """
 
 from __future__ import annotations
@@ -87,16 +91,34 @@ def configure_environment() -> Path:
     os.environ.setdefault("DATABASE_URL", f"sqlite:///{db_path}")
     os.environ["STORAGE_DIR"] = str(storage)
     os.environ["SETTINGS_ENCRYPTION_KEY"] = _ensure_fernet_key(data_dir)
-    # Local single-user mode: one implicit local admin, no OIDC sign-in.
-    os.environ.setdefault("AUTH_ENABLED", "false")
+    # Local single-user mode: username/password sign-in, no OIDC. The first
+    # account created via /setup is always the admin (src/auth/local.py).
+    os.environ.setdefault("AUTH_MODE", "local")
     os.environ["SERVE_FRONTEND"] = "true"
     os.environ.setdefault("BRAND_ADMIN_ENABLED", "true")
+    # Writable caches under the per-user data dir (never inside the bundle):
+    # Docling downloads its layout models to HF_HOME on first parse; the
+    # branding wizard downloads its headless browser here on first use.
+    os.environ.setdefault("HF_HOME", str(data_dir / "hf-cache"))
+    os.environ.setdefault("MLPACKS_DIR", str(data_dir / "ml-packs"))
+    os.environ.setdefault(
+        "PLAYWRIGHT_BROWSERS_PATH", str(data_dir / "playwright-browsers")
+    )
 
     # Apply the SME's stored choice: a saved Anthropic key enables the LLM
     # stages; otherwise de-id runs Presidio-only until they set one up.
     from desktop import config_store
 
     config_store.apply_to_env()
+
+    # Activate any admin-installed ML packs (adds them to sys.path) before the
+    # app imports docling/spaCy lazily.
+    try:
+        from mlpacks.activate import activate_installed_packs
+
+        activate_installed_packs()
+    except Exception:  # noqa: BLE001 — never block launch on pack activation
+        pass
     return data_dir
 
 
@@ -163,9 +185,41 @@ def _start_server(port: int):
     return server
 
 
+def _reset_admin(data_dir: Path) -> int:
+    """Clear the local admin account + all sessions so /setup reappears.
+
+    Recovery path for a forgotten desktop password: quit the app, run
+    ``IRB Explorer.app/Contents/MacOS/irb-explorer --reset-admin``, relaunch.
+    """
+    from sqlalchemy import delete
+
+    from db.models import User, UserSession
+    from db.session import SessionLocal
+
+    with SessionLocal() as session:
+        session.execute(delete(UserSession))
+        session.execute(delete(User))
+        session.commit()
+    print(f"IRB Explorer: admin account reset (data dir: {data_dir})")
+    return 0
+
+
 def main() -> int:
     configure_environment()
     run_migrations()
+
+    if "--reset-admin" in sys.argv[1:]:
+        from desktop import config_store as _config_store
+
+        return _reset_admin(_config_store.data_dir())
+
+    # Apply any admin-edited environment flags (Admin -> Environment tab)
+    # stored in the encrypted app_settings table, now that migrations have
+    # created it. Runs after configure_environment()'s desktop defaults so
+    # an explicit admin choice wins on every subsequent launch.
+    from settings.environment import apply_environment_overrides_to_env
+
+    apply_environment_overrides_to_env()
 
     port = _free_port()
     server = _start_server(port)

@@ -48,6 +48,7 @@ dev = [
     "mypy>=1.10",
     "moto[s3]>=5",
     "ecfr-mcp",  # invoked via `uvx ecfr-mcp`; pinned in dev deps for refresh
+    "federal-register-mcp",  # invoked via `uvx federal-register-mcp`; comparison-only
 ]
 
 [tool.setuptools]

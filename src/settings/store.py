@@ -24,7 +24,14 @@ from config import get_settings
 from db.models import AppSetting
 from db.session import SessionLocal
 
-from .models import AuthSettings, LLMSettings, RetentionSettings, StorageSettings, TelemetrySettings
+from .models import (
+    AuthSettings,
+    EnvironmentSettings,
+    LLMSettings,
+    RetentionSettings,
+    StorageSettings,
+    TelemetrySettings,
+)
 
 if TYPE_CHECKING:
     pass
@@ -36,6 +43,7 @@ class SettingsGroup(StrEnum):
     LLM = "llm"
     RETENTION = "retention"
     TELEMETRY = "telemetry"
+    ENVIRONMENT = "environment"
 
 
 _GROUP_MODELS: dict[SettingsGroup, type[BaseModel]] = {
@@ -44,6 +52,7 @@ _GROUP_MODELS: dict[SettingsGroup, type[BaseModel]] = {
     SettingsGroup.LLM: LLMSettings,
     SettingsGroup.RETENTION: RetentionSettings,
     SettingsGroup.TELEMETRY: TelemetrySettings,
+    SettingsGroup.ENVIRONMENT: EnvironmentSettings,
 }
 
 # Fields the admin API must mask on read. Encryption is uniform regardless;

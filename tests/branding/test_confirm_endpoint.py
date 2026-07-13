@@ -29,6 +29,7 @@ def _seed_version() -> int:
 
 def test_confirm_flips_active_pointer(monkeypatch):
     monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@dev.local")
     version_id = _seed_version()
     client = TestClient(create_app())
     r = client.post(

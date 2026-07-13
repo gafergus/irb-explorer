@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, cast
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, Header, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -28,6 +28,7 @@ from config import get_settings
 from db.models import User, UserRole
 from db.session import SessionLocal
 
+from . import local as local_auth
 from .bootstrap import maybe_grant_bootstrap_admin
 from .oidc import AuthError, validate_token
 
@@ -48,7 +49,7 @@ class AuthUser(BaseModel):
         return self.role == UserRole.ADMIN
 
 
-def _to_auth_user(row: User) -> AuthUser:
+def to_auth_user(row: User) -> AuthUser:
     return AuthUser(
         id=row.id,
         subject_id=row.subject_id,
@@ -121,19 +122,39 @@ def _dev_user() -> AuthUser:
         "institution": "Local Dev",
     }
     row = _get_or_create_user(fake_claims)
-    return _to_auth_user(row)
+    return to_auth_user(row)
 
 
 def get_current_user(
     authorization: Annotated[str | None, Header()] = None,
+    irb_session: Annotated[str | None, Cookie()] = None,
 ) -> AuthUser:
     """FastAPI dependency: returns the authenticated user, or raises 401.
 
-    Tokens are sent as `Authorization: Bearer <jwt>`. Cookie-based session
-    support (server-side OIDC flow) lands in src/api/auth.py.
+    Dispatches on ``Settings.resolved_auth_mode``:
+    - "disabled" — stub dev user (make dev / tests).
+    - "local" — session cookie set by POST /api/auth/local/login (the
+      desktop app).
+    - "oidc" — `Authorization: Bearer <jwt>` (server deploys).
     """
-    if not get_settings().auth_enabled:
+    mode = get_settings().resolved_auth_mode
+    if mode == "disabled":
         return _dev_user()
+
+    if mode == "local":
+        if not irb_session:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not signed in",
+            )
+        with SessionLocal() as session:
+            row = local_auth.get_user_by_session_token(irb_session, session)
+            if row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Session expired or revoked",
+                )
+            return to_auth_user(row)
 
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(
@@ -153,7 +174,7 @@ def get_current_user(
         ) from exc
 
     row = _get_or_create_user(claims)
-    return _to_auth_user(row)
+    return to_auth_user(row)
 
 
 def require_admin(
