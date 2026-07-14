@@ -6,6 +6,8 @@ gets replaced by the lightweight parser in the slimming phase — while keeping
 Presidio + spaCy (de-identification) and the FastAPI app. Bundles the runtime
 data trees so `resource_root()` (== sys._MEIPASS when frozen) finds them.
 """
+import sys
+
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 datas = [
@@ -27,11 +29,18 @@ binaries = []
 hiddenimports = []
 
 # Packages with data files / compiled extensions / dynamic imports.
+#
+# `en_core_web_sm` is the de-identification NLP model and MUST be bundled: with no
+# model present, Presidio tries to *download* `en_core_web_lg` at runtime, which
+# shells out to pip and hangs de-id forever inside the frozen app. `sm` is the
+# floor (~12 MB); `lg` ships as the optional `spacy-en-lg` ML pack and is picked
+# up automatically when installed (see deidentify/presidio_pass.resolve_spacy_model).
 for pkg in [
     "presidio_analyzer", "presidio_anonymizer",
     "spacy", "thinc", "blis", "cymem", "preshed", "murmurhash", "srsly",
     "catalogue", "wasabi", "confection", "weasel", "spacy_legacy",
     "spacy_loggers", "langcodes", "phonenumbers", "webview",
+    "en_core_web_sm",
 ]:
     try:
         d, b, h = collect_all(pkg)
@@ -49,6 +58,24 @@ for pkg in ["uvicorn", "api", "db", "llm", "auth", "settings", "telemetry",
             "determination", "letters", "mlpacks", "desktop"]:
     hiddenimports += collect_submodules(pkg)
 hiddenimports += ["app", "config", "resources", "pipeline"]
+
+# Bundle the FULL standard library.
+#
+# PyInstaller only pulls the stdlib modules the app itself imports. Downloadable
+# ML packs (docling / torch / transformers, activated onto sys.path at runtime)
+# import stdlib modules the base app never touches — e.g. transformers needs
+# `filecmp`, which was missing and broke every parse in the shipped .app. A pack
+# cannot supply stdlib; it has to come from the frozen interpreter. Shipping the
+# whole stdlib (a few MB) kills this entire class of bug for any future pack.
+_STDLIB_SKIP = {
+    "antigravity", "this", "idlelib", "lib2to3", "test", "turtle", "turtledemo",
+    "tkinter", "msvcrt", "winreg", "winsound", "nt", "ossaudiodev", "spwd",
+    "crypt", "nis", "pydoc_data",
+}
+hiddenimports += [
+    m for m in sys.stdlib_module_names
+    if not m.startswith("_") and m not in _STDLIB_SKIP
+]
 
 excludes = [
     "torch", "torchvision", "docling", "docling_core", "docling_parse",

@@ -11,10 +11,19 @@ residue Presidio missed.
 
 from __future__ import annotations
 
+import importlib.util
+import logging
 from functools import lru_cache
 
 from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerResult
+from presidio_analyzer.nlp_engine import NlpEngineProvider
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+
+# Best model first. `lg` ships as the optional `spacy-en-lg` ML pack (and is in
+# the dev venv); `sm` is bundled in the .app so de-id always works out of the box.
+SPACY_MODEL_PREFERENCE: tuple[str, ...] = ("en_core_web_lg", "en_core_web_sm")
 
 
 class Span(BaseModel):
@@ -86,6 +95,26 @@ def _custom_recognizers() -> list[PatternRecognizer]:
     return [mrn, site]
 
 
+def resolve_spacy_model() -> str:
+    """Return the best spaCy model actually present in this process.
+
+    Presidio's default engine names ``en_core_web_lg`` and, when it is absent,
+    tries to *download* it. That shells out to pip — it cannot work inside the
+    frozen .app, where it hangs de-id forever instead of failing. So we only ever
+    hand Presidio a model we have already confirmed is importable.
+
+    ``lg`` arrives via the optional ``spacy-en-lg`` ML pack (activated onto
+    sys.path at startup); ``sm`` is bundled, so de-id works with no packs.
+    """
+    for model in SPACY_MODEL_PREFERENCE:
+        if importlib.util.find_spec(model) is not None:
+            return model
+    raise RuntimeError(
+        "No spaCy model available for de-identification. Expected one of: "
+        f"{', '.join(SPACY_MODEL_PREFERENCE)}."
+    )
+
+
 @lru_cache(maxsize=1)
 def get_analyzer() -> AnalyzerEngine:
     """Build a Presidio AnalyzerEngine with custom recognizers attached.
@@ -93,7 +122,21 @@ def get_analyzer() -> AnalyzerEngine:
     Cached — building the analyzer (and the spaCy NLP engine behind it) is
     expensive enough that we want exactly one per process.
     """
-    engine = AnalyzerEngine()
+    model = resolve_spacy_model()
+    if model != SPACY_MODEL_PREFERENCE[0]:
+        logger.warning(
+            "De-identifying with spaCy '%s'. Install the 'spacy-en-lg' ML pack "
+            "(Admin → Components) for higher PHI recall.",
+            model,
+        )
+    nlp_engine = NlpEngineProvider(
+        nlp_configuration={
+            "nlp_engine_name": "spacy",
+            "models": [{"lang_code": "en", "model_name": model}],
+        }
+    ).create_engine()
+
+    engine = AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=["en"])
     for recognizer in _custom_recognizers():
         engine.registry.add_recognizer(recognizer)
     return engine
