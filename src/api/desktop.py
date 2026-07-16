@@ -15,7 +15,7 @@ It is not a standing unauthenticated admin-creation endpoint.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from auth import local as local_auth
@@ -26,13 +26,29 @@ router = APIRouter(prefix="/api/desktop", tags=["desktop"])
 setup_router = APIRouter(tags=["desktop"])
 
 
+def _has_valid_session(request: Request) -> bool:
+    """True when the request carries a live local session cookie.
+
+    The setup gate uses this to tell an unauthenticated returning user (session
+    expired, cookie cleared, or admin created out-of-band) apart from a genuine
+    first run. Without it there is no way back in once an admin row exists — the
+    app 401s everywhere and setup-admin 409s. See the login step in the gate.
+    """
+    token = request.cookies.get(local_auth.SESSION_COOKIE_NAME)
+    if not token:
+        return False
+    with SessionLocal() as session:
+        return local_auth.get_user_by_session_token(token, session) is not None
+
+
 @router.get("/status")
-def status() -> dict:
+def status(request: Request) -> dict:
     return {
         "configured": config_store.is_configured(),
         "admin_exists": config_store.admin_exists(),
         "offline": config_store.is_offline(),
         "has_key": config_store.load_api_key() is not None,
+        "has_session": _has_valid_session(request),
     }
 
 
@@ -135,6 +151,22 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
         start over — see the docs.</div>
     </div>
 
+    <div id="step-login" class="step">
+      <div class="badge">Sign in</div>
+      <h1>Welcome back</h1>
+      <p class="sub">This Mac already has an admin account. Sign in to continue.</p>
+
+      <label for="login-username">Username</label>
+      <input id="login-username" type="text" autocomplete="username" spellcheck="false">
+      <label for="login-password">Password</label>
+      <input id="login-password" type="password" autocomplete="current-password">
+      <div class="err" id="err-login"></div>
+      <button class="btn" id="do-login">Sign in</button>
+
+      <div class="note">Forgot the password? Quit the app and run it once with
+        <code>--reset-admin</code> to start over — see the docs.</div>
+    </div>
+
     <div id="step-key" class="step">
       <div class="badge">First-run setup · step 2 of 2</div>
       <h1>Connect an LLM</h1>
@@ -154,15 +186,30 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
     </div>
   </div>
 <script>
-  const stepAdmin = document.getElementById('step-admin');
-  const stepKey = document.getElementById('step-key');
-  function showStep(adminExists) {
-    stepAdmin.classList.toggle('active', !adminExists);
-    stepKey.classList.toggle('active', adminExists);
+  const steps = {
+    admin: document.getElementById('step-admin'),
+    login: document.getElementById('step-login'),
+    key: document.getElementById('step-key'),
+  };
+  function show(name) {
+    for (const k in steps) steps[k].classList.toggle('active', k === name);
   }
 
-  fetch('/api/desktop/status').then(r => r.json()).then(j => showStep(!!j.admin_exists))
-    .catch(() => showStep(false));
+  // The single front door. Decide what the user needs based on server state:
+  //   no admin        → create it
+  //   admin, no session → sign in  (returning user; expired/cleared cookie)
+  //   authed, no key  → connect an LLM
+  //   authed + ready  → into the app
+  async function route() {
+    let j = {};
+    try { j = await (await fetch('/api/desktop/status')).json(); }
+    catch (e) { show('admin'); return; }
+    if (!j.admin_exists) { show('admin'); }
+    else if (!j.has_session) { show('login'); }
+    else if (!j.configured) { show('key'); }
+    else { window.location.href = '/'; }
+  }
+  route();
 
   const errAdmin = document.getElementById('err-admin');
   const saveAdmin = document.getElementById('save-admin');
@@ -178,9 +225,31 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({username, password})});
     const j = await r.json().catch(() => ({}));
-    if (r.ok && j.ok) { showStep(true); }
+    // setup-admin sets the session cookie on success, so route() lands on the key step.
+    if (r.ok && j.ok) { saveAdmin.disabled = false; route(); }
     else { errAdmin.textContent = j.error || 'Something went wrong.'; saveAdmin.disabled = false; }
   };
+
+  const errLogin = document.getElementById('err-login');
+  const doLogin = document.getElementById('do-login');
+  doLogin.onclick = async () => {
+    errLogin.textContent = '';
+    const username = document.getElementById('login-username').value.trim();
+    const password = document.getElementById('login-password').value;
+    if (!username || !password) { errLogin.textContent = 'Enter your username and password.'; return; }
+    doLogin.disabled = true;
+    const r = await fetch('/api/auth/local/login', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({username, password})});
+    if (r.ok) { doLogin.disabled = false; route(); }
+    else {
+      const j = await r.json().catch(() => ({}));
+      errLogin.textContent = j.detail || 'Sign-in failed.';
+      doLogin.disabled = false;
+    }
+  };
+  document.getElementById('login-password').addEventListener('keydown',
+    e => { if (e.key === 'Enter') doLogin.click(); });
 
   const errKey = document.getElementById('err-key');
   async function configure(body){

@@ -236,12 +236,16 @@ def main() -> int:
 
     import webview
 
-    from desktop import config_store
+    from desktop import config_store  # noqa: F401 — kept for side-effect parity
 
-    landing = "/" if config_store.is_configured() else "/setup"
+    # Always enter through /setup — it is the single auth gate. It routes to the
+    # create-admin, sign-in, or connect-LLM step as needed and redirects to the
+    # SPA ("/") only once an admin exists, a session is live, and an LLM (or
+    # offline) is configured. Landing straight on "/" when the session had lapsed
+    # left the user on a 401'd SPA with no way to sign back in.
     window = webview.create_window(
         APP_NAME,
-        f"http://127.0.0.1:{port}{landing}",
+        f"http://127.0.0.1:{port}/setup",
         width=1440,
         height=920,
         min_size=(1024, 720),
