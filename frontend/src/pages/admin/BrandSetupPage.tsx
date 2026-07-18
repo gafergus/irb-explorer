@@ -72,7 +72,16 @@ export function BrandSetupPage() {
             <div>… Calling vision LLM (audit-logged)</div>
           </div>
           {extractMutation.isError && (
-            <p className="text-destructive mt-3 text-sm">{String(extractMutation.error)}</p>
+            <div className="mt-3">
+              <p className="text-destructive text-sm">
+                {extractMutation.error instanceof Error
+                  ? extractMutation.error.message
+                  : "Extraction failed."}
+              </p>
+              <Button variant="outline" className="mt-3" onClick={() => setStep("url")}>
+                Back
+              </Button>
+            </div>
           )}
         </Card>
       )}

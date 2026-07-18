@@ -21,6 +21,7 @@ from auth.dependency import AuthUser, require_admin
 from branding.contrast import evaluate_kit_against_surface
 from branding.css import render_css_variables
 from branding.models import BrandKit
+from branding.extractor import BrandingBrowserUnavailable
 from branding.pipeline import extract_and_score
 from config import get_settings
 from db.models import BrandAsset, BrandKitVersion, InstitutionBrand
@@ -65,7 +66,14 @@ def post_extract(
 ) -> dict:
     # Sync invocation for now — easier to wire the wizard's status polling.
     # Move to background after R8 when Arq lands (mirrors pipeline.py pattern).
-    version_id = extract_and_score(str(req.url), guidelines_url=str(req.guidelines_url) if req.guidelines_url else None)
+    try:
+        version_id = extract_and_score(
+            str(req.url), guidelines_url=str(req.guidelines_url) if req.guidelines_url else None
+        )
+    except BrandingBrowserUnavailable as exc:
+        # e.g. the bundled Playwright driver can't start in the frozen desktop
+        # app — surface a clear message instead of hanging or a bare 500.
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"version_id": version_id}
 
 

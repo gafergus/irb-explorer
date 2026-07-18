@@ -46,7 +46,14 @@ export async function postBrandExtract(url: string, guidelines_url?: string): Pr
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url, guidelines_url: guidelines_url || null }),
   });
-  if (!r.ok) throw new Error(`extract failed: ${r.status}`);
+  if (!r.ok) {
+    // Surface the server's message (e.g. the 503 "browser unavailable" detail).
+    const detail = await r
+      .json()
+      .then((b) => (b && typeof b.detail === "string" ? b.detail : null))
+      .catch(() => null);
+    throw new Error(detail ?? `Extraction failed (${r.status}).`);
+  }
   return r.json();
 }
 
