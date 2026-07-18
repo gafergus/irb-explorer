@@ -90,7 +90,12 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.suggested_outcome, state?.outcome]);
 
-  const notRun = !state?.suggested_outcome && state?.stage_applicability !== "applicable";
+  // "Not run" means no determination draft exists yet — key this on the draft
+  // (suggested_outcome), NOT on stage applicability. Review completion flips the
+  // stage to "applicable" before any draft is run; keying on applicability hid
+  // the "Open determination" button while showing the form, so stipulations
+  // POSTed with no draft and 404'd. The Open button stays gated on reviewComplete.
+  const notRun = !state?.suggested_outcome;
 
   const addStip = () =>
     setStips((rows) => [...rows, { seq: rows.length + 1, text: "", citation_section_id: "" }]);

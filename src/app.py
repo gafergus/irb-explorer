@@ -2,6 +2,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.admin import router as admin_router
 from api.auth import router as auth_router
@@ -22,6 +23,32 @@ from web.routes import router as web_router
 REPO_ROOT = resource_root()
 WEB_DIR = REPO_ROOT / "src" / "web"
 FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
+
+
+class SPAStaticFiles(StaticFiles):
+    """Serve the built SPA, falling back to ``index.html`` for client-side routes.
+
+    Plain ``StaticFiles`` 404s any path that isn't a real file, so a browser
+    reload or bookmark on a React-Router route (``/admin``, ``/studies/:id``,
+    ``/admin/brand``) returned a JSON 404 instead of the app. This returns
+    ``index.html`` for such paths so the router can resolve them in the browser.
+
+    The fallback is deliberately narrow: it does NOT apply to ``/api/*`` (API
+    404s must stay JSON) or to asset-looking paths (a segment containing a dot),
+    so a genuinely missing ``*.js``/``*.png`` still 404s instead of silently
+    returning HTML.
+    """
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            last = path.rsplit("/", 1)[-1]
+            if path.startswith("api/") or path.startswith("static/") or "." in last:
+                raise
+            return await super().get_response("index.html", scope)
 
 
 def create_app() -> FastAPI:
@@ -61,7 +88,7 @@ def create_app() -> FastAPI:
     if settings.serve_frontend and FRONTEND_DIST.exists():
         app.mount(
             "/",
-            StaticFiles(directory=FRONTEND_DIST, html=True),
+            SPAStaticFiles(directory=FRONTEND_DIST, html=True),
             name="frontend",
         )
 
