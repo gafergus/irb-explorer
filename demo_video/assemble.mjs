@@ -10,8 +10,10 @@ import { dirname, join } from "node:path";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "out");
-const webm = join(OUT, "demo.webm");
-const timeline = JSON.parse(readFileSync(join(OUT, "timeline.json"), "utf8"));
+const webm = join(OUT, "flow.webm");
+// Lay each step's narration clip at the step's start offset (steps.json).
+const timeline = JSON.parse(readFileSync(join(OUT, "steps.json"), "utf8"))
+  .map((s) => ({ id: s.name, start: s.start }));
 
 const args = ["-y", "-i", webm];
 const labels = [];
