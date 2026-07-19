@@ -41,26 +41,61 @@ const log = (...a) => console.log(...a);
 const steps = [];
 const t0 = Date.now();
 
-// Per-step narration lengths (seconds) so each step is held long enough for its
-// voice-over. Written by tts.mjs; absent → no hold.
-const PAD = 0.8;
+// Per-step narration lengths (seconds), written by tts.mjs. Each content screen
+// is held for at least its narration length AND a shared minimum, so the tempo
+// is even and no screen flashes by. During the hold the page slowly auto-scrolls
+// top→bottom so anything below the fold is revealed at a readable pace.
+const PAD = 1.2;
+const MIN_SCREEN = 9; // seconds — floor for any content screen
 const NARR = existsSync(join(OUT, "durations.json"))
   ? JSON.parse(readFileSync(join(OUT, "durations.json"), "utf8"))
   : {};
 
-async function hold(name, sinceMs) {
-  const need = ((NARR[name] ?? 0) + PAD) * 1000;
-  const elapsed = Date.now() - sinceMs;
-  if (elapsed < need) await page.waitForTimeout(need - elapsed).catch(() => {});
+// Smoothly scroll the current page from top to bottom over `ms`, pausing at the
+// top and bottom, so long panels (gates, findings, letters, admin tabs) reveal
+// their full content instead of sitting static at the fold.
+async function dwell(ms) {
+  if (ms < 400) { if (ms > 0) await page.waitForTimeout(ms).catch(() => {}); return; }
+  await page
+    .evaluate(async (dur) => {
+      const sleep = (t) => new Promise((r) => setTimeout(r, t));
+      const scroller = document.scrollingElement || document.documentElement;
+      scroller.scrollTo({ top: 0 });
+      const max = Math.max(0, scroller.scrollHeight - window.innerHeight);
+      if (max < 40) { await sleep(dur); return; } // fits on screen — just linger
+      const topHold = dur * 0.16, scrollDur = dur * 0.62, botHold = dur * 0.22;
+      await sleep(topHold);
+      const t0 = performance.now();
+      await new Promise((resolve) => {
+        function frame(now) {
+          const t = Math.min(1, (now - t0) / scrollDur);
+          const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+          scroller.scrollTo({ top: eased * max });
+          if (t < 1) requestAnimationFrame(frame);
+          else resolve();
+        }
+        requestAnimationFrame(frame);
+      });
+      await sleep(botHold);
+    }, ms)
+    .catch(() => {});
 }
 
-async function step(name, fn) {
+async function hold(name, sinceMs, { scroll = true } = {}) {
+  const target = Math.max((NARR[name] ?? 0) + PAD, MIN_SCREEN) * 1000;
+  const remain = target - (Date.now() - sinceMs);
+  if (remain <= 300) return;
+  if (scroll) await dwell(remain);
+  else await page.waitForTimeout(remain).catch(() => {});
+}
+
+async function step(name, fn, opts = {}) {
   const start = (Date.now() - t0) / 1000;
   process.stdout.write(`▶ ${name} … `);
   const s = Date.now();
   try {
     await fn();
-    await hold(name, s);
+    await hold(name, s, opts);
     const dur = (Date.now() - s) / 1000;
     steps.push({ name, start, dur, ok: true });
     log(`ok (${dur.toFixed(1)}s)`);
@@ -89,7 +124,7 @@ async function titleCard(name, kicker, title, subtitle) {
     `<div class=w><div class=k>${kicker}</div><h1>${title}</h1><p>${subtitle}</p></div>`,
     { waitUntil: "load" }
   );
-  await hold(name, s);
+  await hold(name, s, { scroll: false });
   steps.push({ name, start, dur: (Date.now() - s) / 1000, ok: true });
   log("ok");
 }
@@ -219,16 +254,25 @@ try {
     await page.goto(`${APP}/setup`, { waitUntil: "networkidle" });
     const status = await (await fetch(`${APP}/api/desktop/status`)).json();
     if (!status.admin_exists) {
+      await page.waitForTimeout(2500); // linger on the empty create-admin screen
       await page.locator("#username").fill(ADMIN_USER);
+      await page.waitForTimeout(600);
       await page.locator("#password").fill(ADMIN_PASS);
+      await page.waitForTimeout(600);
       await page.locator("#password2").fill(ADMIN_PASS);
+      await page.waitForTimeout(1800); // show the filled form before submitting
       await page.locator("#save-admin").click();
       await page.locator("#step-key.active, #step-login.active").first().waitFor({ timeout: 10000 }).catch(() => {});
     }
     // If the key step shows, connect the key.
     if (await page.locator("#step-key.active").count()) {
+      await page.waitForTimeout(2500); // linger on the connect-LLM screen
       const key = process.env.ANTHROPIC_KEY || "";
-      if (key) { await page.locator("#key").fill(key); await page.locator("#save-key").click(); }
+      if (key) {
+        await page.locator("#key").fill(key);
+        await page.waitForTimeout(1500);
+        await page.locator("#save-key").click();
+      }
     }
     // If the login step shows (returning/configured), sign in.
     if (await page.locator("#step-login.active").count()) {
@@ -237,7 +281,7 @@ try {
       await page.locator("#do-login").click();
     }
     await page.waitForURL(`${APP}/`, { timeout: 15000 }).catch(() => {});
-  });
+  }, { scroll: false });
 
   // ============ DASHBOARD ============
   await step("dashboard", async () => {
@@ -342,6 +386,13 @@ try {
       await reopenStudy(sid);
       await page.getByRole("button", { name: "Accept finding" }).first().waitFor({ timeout: 30000 }).catch(() => {});
     }
+  });
+
+  // Dwell through the completed findings (the hold's slow scroll reveals all 8,
+  // each with its citation + evidence excerpt) before the analyst dispositions.
+  await step("review_findings", async () => {
+    await page.evaluate(() => (document.scrollingElement || document.documentElement).scrollTo({ top: 0 }));
+    await page.getByRole("button", { name: "Accept finding" }).first().waitFor({ timeout: 30000 }).catch(() => {});
   });
 
   await step("disposition_findings", async () => {
@@ -453,38 +504,47 @@ try {
     await page.waitForTimeout(1500);
   });
 
-  // ============ ADMIN TOUR ============
-  // NOTE: hard page.goto to /admin 404s (no SPA fallback in the packaged app),
-  // so navigate via client-side links — Dashboard → Admin.
-  await step("admin_tour", async () => {
+  // ============ ADMIN CONSOLE (one segment per tab, walked slowly) ============
+  // NOTE: hard page.goto to /admin 404s in older builds (SPA fallback added in
+  // this release); navigate via client-side links to be safe either way.
+  await step("admin_users", async () => {
     await page.getByRole("link", { name: "← Dashboard" }).first().click().catch(() => {});
     await page.waitForURL(`${APP}/`, { timeout: 10000 }).catch(() => {});
     await page.getByRole("link", { name: "Admin", exact: true }).click();
     await page.getByRole("heading", { name: "Admin Settings" }).waitFor({ timeout: 15000 });
-    for (const tab of ["Users", "LLM Provider", "Retention", "Signal", "Components"]) {
-      await page.getByRole("tab", { name: tab }).click();
-      await page.waitForTimeout(1200);
-    }
+    await page.getByRole("tab", { name: "Users" }).click();
+    await page.waitForTimeout(800);
   });
 
-  // ============ BRANDING ============
+  const adminTab = (name, label) =>
+    step(name, async () => {
+      await page.getByRole("tab", { name: label }).click();
+      await page.waitForTimeout(800);
+    });
+
+  await adminTab("admin_llm", "LLM Provider");
+  await adminTab("admin_retention", "Retention");
+  await adminTab("admin_signal", "Signal");
+  await adminTab("admin_components", "Components"); // the ML-pack tab
+  await adminTab("admin_environment", "Environment");
+
+  // ============ BRANDING (with a visible branded example) ============
   await step("branding", async () => {
-    // Enable the wizard flag on the Environment tab first.
-    await page.getByRole("tab", { name: "Environment" }).click();
+    // Make sure the wizard flag is on (Environment tab is active from the prev step).
     const flag = page.getByLabel("Institution branding wizard");
     if ((await flag.count()) && !(await flag.isChecked().catch(() => false))) {
       await flag.check().catch(() => {});
       await page.getByRole("button", { name: "Save" }).first().click().catch(() => {});
       await page.waitForTimeout(1000);
     }
-    // Navigate to the wizard via the client-side link (goto would 404).
+    // Show the brand wizard. The app is already themed to the injected demo brand
+    // kit, so the active-brand example is visible throughout; here we show where
+    // it's configured. (Live extraction is disabled — the bundled Playwright
+    // driver can't launch in the frozen app; it now fails gracefully.)
     await page.getByRole("link", { name: "Branding setup" }).click();
     await page.locator("#brand-url").waitFor({ timeout: 10000 });
-    await page.locator("#brand-url").fill("https://www.mit.edu");
-    // NOTE: live extraction (page.getByRole('button',{name:'Extract'})) crashes
-    // in the packaged app — the bundled Playwright driver node OOMs on launch.
-    // We show the wizard entry point for the tour but do NOT trigger extraction.
-    await page.waitForTimeout(2500);
+    await page.locator("#brand-url").fill("https://www.lakeside-health.example.edu");
+    await page.waitForTimeout(2000);
   });
 
   // ============ DOCS ============
