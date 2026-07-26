@@ -134,6 +134,82 @@ make verify-mcp
 # → OK — pin=2026-05-07, 46.111 heading '§ 46.111 Criteria…', 17 paragraphs.
 ```
 
+## Desktop app: building the signed `.dmg`s (macOS)
+
+The product also ships as a standalone macOS app (uvicorn + WKWebView,
+embedded SQLite, first-run key setup). Because PyInstaller freezes for the
+build host's CPU, **Apple Silicon and Intel need separate builds** — an
+arm64 `.app` will not launch on an Intel Mac. The two builds intentionally
+use **different tooling**, and arm64 is never held back to Intel's ceiling:
+
+| Build | Toolchain | Dependency stack |
+|-------|-----------|------------------|
+| **arm64** (Apple Silicon, primary) | native `.venv` + `pyinstaller` | newest wheels (numpy 2.x, current everything) |
+| **x86_64** (Intel) | Rosetta `.venv-x86` via [scripts/build_intel_app.sh](scripts/build_intel_app.sh) | x86-compatible locked stack (torch has no Intel-Mac wheel past 2.2.2, so it's pinned separately) |
+
+### One command → both `.dmg`s on your Desktop
+
+```bash
+bash scripts/build_release_dmgs.sh
+```
+
+This builds **both arches concurrently**, and for each one:
+**build → smoke-test the frozen app → codesign (inside-out) → notarize +
+staple the app → build the `.dmg` → codesign + notarize + staple the
+`.dmg`**, then copies the two finished images to `~/Desktop`:
+
+- `IRB Explorer (Apple Silicon).dmg`
+- `IRB Explorer (Intel).dmg`
+
+arm64 is the **priority build**: if the Intel build fails, arm64 still
+finishes and ships, and the script exits non-zero only if *arm64* failed.
+
+Useful env knobs:
+
+```bash
+DEST_DIR=~/Desktop        # where the finished .dmgs land
+ARCHES="arm64 x86_64"     # e.g. ARCHES=arm64 to build just Apple Silicon
+SKIP_SIGN=1               # unsigned .dmgs for quick local testing (implies SKIP_NOTARIZE)
+SKIP_NOTARIZE=1           # sign but skip the ~5–20 min Apple notary wait
+REUSE_BUILD=1             # reuse an already-built dist/.app instead of rebuilding
+SIGN_IDENTITY="Developer ID Application: … (TEAMID)"
+NOTARY_PROFILE=irb-notary
+```
+
+### How signing / notarization / stapling works
+
+The pipeline is driven by three committed artifacts, reused by the
+release script and runnable standalone (both honor `APP_PATH`):
+
+- [`entitlements.plist`](entitlements.plist) — hardened-runtime entitlements the bundled CPython needs.
+- [`scripts/sign_app.sh`](scripts/sign_app.sh) — codesigns **inside-out**
+  (every nested `.dylib`/`.so` and Mach-O first, then the main executable +
+  bundle with entitlements + hardened runtime). Not `codesign --deep`,
+  which Apple discourages and which mis-applies entitlements to nested code.
+- [`scripts/notarize_app.sh`](scripts/notarize_app.sh) — zips the app,
+  submits to Apple's notary service (`xcrun notarytool submit --wait`),
+  then **staples** the ticket so the app opens offline with no Gatekeeper
+  prompt. The submission zip is derived from `APP_PATH`, so arm64 + x86_64
+  notarize in parallel without clobbering each other.
+
+Run a single arch's app steps by hand:
+
+```bash
+APP_PATH="dist/IRB Explorer.app" bash scripts/sign_app.sh        # → Authority=Developer ID Application…, flags=0x10000(runtime)
+APP_PATH="dist/IRB Explorer.app" bash scripts/notarize_app.sh    # → status: Accepted; "The staple and validate action worked!"
+```
+
+**One-time setup** (paid Apple Developer account, Developer ID cert set to
+*Always Allow* in the login keychain, and a `notarytool` keychain profile
+named `irb-notary`) plus every gotcha we've hit lives in
+[docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md) — Part A (first-time), Part B
+(arm64), Part C (Intel).
+
+> **Forgot the app's admin password?** It's a local account created at
+> first-run setup (not the demo `melissa` credential). Reset it with:
+> `"/Applications/IRB Explorer.app/Contents/MacOS/IRB Explorer" --reset-admin`
+> then relaunch — first-run setup reappears.
+
 ## Layout
 
 ```
