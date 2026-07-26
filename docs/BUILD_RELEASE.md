@@ -242,6 +242,91 @@ Ship `dist/IRB Explorer.dmg` (~180 MB).
 
 ---
 
+## Part C — Intel (x86_64) build
+
+The Part B build produces an **arm64-only** app (PyInstaller freezes for the
+build machine's native arch). It **cannot run on an Intel Mac** — there is no
+reverse-Rosetta. Intel users need a separate x86_64 dmg.
+
+You can build it locally on Apple Silicon via Rosetta — no second machine or CI
+needed. The two builds are fully independent: arm64 lives in `dist/`, Intel in
+`dist-x86/`, and the final dmgs get distinct filenames.
+
+### C1. One-time prereqs
+
+```bash
+softwareupdate --install-rosetta --agree-to-license    # if not already installed
+/usr/local/bin/python3.12 --version                    # a universal2 python (Homebrew or python.org)
+```
+
+### C2. Build the x86_64 `.app`
+
+Reuses the already-built `frontend/dist/` (arch-independent — run B1 first if
+stale). Creates a dedicated `.venv-x86` with Intel wheels and freezes into
+`dist-x86/`:
+
+```bash
+bash scripts/build_intel_app.sh
+# → built: dist-x86/IRB Explorer.app
+#   x86_64
+#   BUILD_INTEL_DONE
+```
+
+First run is slow (downloads the full x86_64 wheel stack + PyInstaller under
+emulation). Overrides if your python lives elsewhere:
+`X86_PYTHON=/path/to/universal/python3.12 bash scripts/build_intel_app.sh`.
+
+### C3. Smoke-test the frozen Intel app (under Rosetta)
+
+```bash
+rm -rf /tmp/irb-frozen-x86
+IRB_DATA_DIR=/tmp/irb-frozen-x86 IRB_SELFTEST=1 \
+  arch -x86_64 "dist-x86/IRB Explorer.app/Contents/MacOS/IRB Explorer"
+# → SELFTEST OK: server healthy on :<port>
+```
+
+### C4. Sign + notarize (same scripts, `APP_PATH`)
+
+```bash
+APP_PATH="dist-x86/IRB Explorer.app" bash scripts/sign_app.sh
+APP_PATH="dist-x86/IRB Explorer.app" bash scripts/notarize_app.sh
+```
+
+### C5. Build, sign, notarize + staple the Intel `.dmg`
+
+Same as B7 but pointed at `dist-x86/` with a distinct dmg name so it never
+collides with the arm64 dmg:
+
+```bash
+ID="Developer ID Application: GLEN ALLEN FERGUSON (HP43XW323F)"
+
+rm -rf dist-x86/dmg_stage "dist-x86/IRB Explorer (Intel).dmg"
+mkdir -p dist-x86/dmg_stage
+cp -R "dist-x86/IRB Explorer.app" dist-x86/dmg_stage/      # the STAPLED app
+ln -s /Applications dist-x86/dmg_stage/Applications
+hdiutil create -volname "IRB Explorer (Intel)" -srcfolder dist-x86/dmg_stage \
+  -ov -format UDZO "dist-x86/IRB Explorer (Intel).dmg"
+
+codesign --force --timestamp -s "$ID" "dist-x86/IRB Explorer (Intel).dmg"
+xcrun notarytool submit "dist-x86/IRB Explorer (Intel).dmg" \
+  --keychain-profile "irb-notary" --wait --timeout 45m
+xcrun stapler staple "dist-x86/IRB Explorer (Intel).dmg"
+
+xcrun stapler validate "dist-x86/IRB Explorer (Intel).dmg"
+spctl -a -vvv -t open --context context:primary-signature "dist-x86/IRB Explorer (Intel).dmg"
+```
+
+Ship `dist-x86/IRB Explorer (Intel).dmg` to Intel users; ship
+`dist/IRB Explorer.dmg` (Part B) to Apple Silicon users. Both are notarized
+under the same identity.
+
+> **Which do I send?** Intel Macs: the `(Intel)` dmg. Apple Silicon (M-series):
+> the Part B dmg. An Apple Silicon Mac *can* also run the Intel dmg under Rosetta,
+> so if you ever need a single fallback, the Intel dmg runs everywhere — just
+> slower on M-series. It is **not** a substitute the other direction.
+
+---
+
 ## What the SME sees on first launch
 
 1. Open the `.dmg` → drag **IRB Explorer** to Applications → launch (no Gatekeeper

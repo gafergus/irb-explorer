@@ -6,9 +6,17 @@ gets replaced by the lightweight parser in the slimming phase — while keeping
 Presidio + spaCy (de-identification) and the FastAPI app. Bundles the runtime
 data trees so `resource_root()` (== sys._MEIPASS when frozen) finds them.
 """
+import os
 import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+# Which CPU architecture to freeze. Unset → PyInstaller uses the running
+# interpreter's native arch (arm64 on Apple Silicon). Set IRB_TARGET_ARCH=x86_64
+# (and run under an x86_64 interpreter — see scripts/build_intel_app.sh) to build
+# the Intel bundle. Passing an explicit target_arch also makes PyInstaller fail
+# loudly if a wrong-arch binary is collected, instead of shipping a broken app.
+_TARGET_ARCH = os.environ.get("IRB_TARGET_ARCH") or None
 
 datas = [
     ("corpus", "corpus"),
@@ -108,6 +116,7 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    target_arch=_TARGET_ARCH,
 )
 coll = COLLECT(
     exe,

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Build the Intel (x86_64) IRB Explorer .app on an Apple Silicon Mac via Rosetta.
+#
+# Why a second venv: the normal .venv holds arm64-only native extensions (blis,
+# cffi, pydantic-core, …). An x86_64 bundle needs x86_64 wheels, so we build a
+# dedicated .venv-x86 with pip running under `arch -x86_64` (which reports the
+# x86_64 platform tag and therefore pulls Intel wheels). The frozen output lands
+# in dist-x86/ / build-x86/ so it never clobbers the native arm64 dist/.
+#
+# Prereqs (see docs/BUILD_RELEASE.md):
+#   - Rosetta 2 installed        (softwareupdate --install-rosetta --agree-to-license)
+#   - a universal2 python3.12    (Homebrew /usr/local/bin or python.org framework)
+#   - frontend/dist already built (arch-independent; reused as-is)
+#
+# After this succeeds, sign + notarize + dmg the result — the sign/notarize
+# scripts take APP_PATH:
+#   APP_PATH="dist-x86/IRB Explorer.app" bash scripts/sign_app.sh
+#   APP_PATH="dist-x86/IRB Explorer.app" bash scripts/notarize_app.sh
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+VENV="${X86_VENV:-.venv-x86}"
+# A universal2 (or x86_64) python. Homebrew's /usr/local python3.12 is universal2;
+# run it under Rosetta and it builds an x86_64 environment.
+PY_UNIVERSAL="${X86_PYTHON:-/usr/local/bin/python3.12}"
+# The native arm64 venv whose exact resolved versions we mirror. Installing that
+# locked set with --no-deps (below) keeps both shipped apps on identical versions
+# and avoids the resolver: the heavy ML/parse stack (docling→torch→…) declares
+# conflicting ranges and torch has no x86_64 macOS wheel at all, but that stack is
+# EXCLUDED from the desktop bundle (spec `excludes`) and delivered as on-demand ML
+# packs — so the frozen app never needs it. The arm64 app already runs with it
+# excluded, proving those imports are lazy.
+ARM_VENV="${ARM_VENV:-.venv}"
+LOCK=".venv-x86-lock.txt"
+# Packages with no installable x86_64 macOS artifact (no wheel, or a C++/Rust
+# sdist that won't build here). All are in the bundle's `excludes` list.
+DENY_RE='^(torch|torchvision|docling-parse)=='
+
+echo "== 1/4  sanity =="
+if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+  echo "ERROR: Rosetta not usable. Run: softwareupdate --install-rosetta --agree-to-license" >&2
+  exit 1
+fi
+if [ ! -x "$PY_UNIVERSAL" ]; then
+  echo "ERROR: no python at $PY_UNIVERSAL. Set X86_PYTHON=/path/to/universal/python3.12" >&2
+  exit 1
+fi
+if [ ! -f "frontend/dist/index.html" ]; then
+  echo "ERROR: frontend/dist missing. Build it first (see BUILD_RELEASE.md B1)." >&2
+  exit 1
+fi
+
+echo "== 2/4  x86_64 venv ($VENV) =="
+if [ ! -d "$VENV" ]; then
+  arch -x86_64 "$PY_UNIVERSAL" -m venv "$VENV"
+fi
+# Confirm the venv actually runs as x86_64 before installing a stack into it.
+VENV_ARCH="$(arch -x86_64 "$VENV/bin/python" -c 'import platform;print(platform.machine())')"
+if [ "$VENV_ARCH" != "x86_64" ]; then
+  echo "ERROR: $VENV reports arch '$VENV_ARCH', expected x86_64." >&2
+  exit 1
+fi
+
+echo "== 3/4  install locked x86_64 deps (mirrored from $ARM_VENV) =="
+if [ ! -x "$ARM_VENV/bin/pip" ]; then
+  echo "ERROR: $ARM_VENV not found. Build the native arm64 venv first (make install)." >&2
+  exit 1
+fi
+# Lock = the arm64 closure, minus the editable project self and minus the
+# no-x86-artifact packages. --no-deps installs exactly this set (wheels only,
+# no re-resolution), so the docling/torch dependency conflict never arises.
+"$ARM_VENV/bin/pip" freeze 2>/dev/null \
+  | grep -E '^[A-Za-z0-9._-]+==' \
+  | grep -viE '^irb[-_]explorer==' \
+  | grep -viE "$DENY_RE" \
+  > "$LOCK"
+echo "locked $(wc -l < "$LOCK" | tr -d ' ') packages (dropped: torch/torchvision/docling-parse)"
+arch -x86_64 "$VENV/bin/pip" install --upgrade pip
+arch -x86_64 "$VENV/bin/pip" install --no-deps -r "$LOCK"
+# The de-id spaCy model is pinned by direct URL (not name==version), so it's not
+# in the lock — install it explicitly. It MUST be bundled or Presidio tries to
+# download a model at runtime and hangs de-id in the frozen app (see the spec).
+# The wheel is py3-none-any (arch-independent), so the arm64 pin works as-is.
+SM_REQ="$("$ARM_VENV/bin/pip" freeze 2>/dev/null | grep -iE '^en[_-]core[_-]web[_-]sm @ ' | head -1)"
+if [ -z "$SM_REQ" ]; then
+  SM_REQ="en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
+fi
+arch -x86_64 "$VENV/bin/pip" install --no-deps "$SM_REQ"
+# The project itself, no deps (its runtime deps are already in the lock above).
+arch -x86_64 "$VENV/bin/pip" install --no-deps -e .
+# Fail early if PyInstaller didn't come through the lock.
+arch -x86_64 "$VENV/bin/python" -c "import PyInstaller" 2>/dev/null \
+  || { echo "ERROR: PyInstaller missing from lock — is it in the arm64 [dev] venv?" >&2; exit 1; }
+
+echo "== 4/4  freeze x86_64 .app =="
+rm -rf build-x86 dist-x86
+IRB_TARGET_ARCH=x86_64 arch -x86_64 "$VENV/bin/pyinstaller" "IRB Explorer.spec" \
+  --clean --noconfirm \
+  --distpath dist-x86 --workpath build-x86
+
+APP="dist-x86/IRB Explorer.app"
+echo
+echo "built: $APP"
+lipo -archs "$APP/Contents/MacOS/IRB Explorer" 2>/dev/null \
+  || file "$APP/Contents/MacOS/IRB Explorer"
+echo "BUILD_INTEL_DONE"

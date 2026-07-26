@@ -19,6 +19,7 @@ htmlcov/
 
 # Virtualenvs
 .venv
+.venv-x86
 venv/
 env/
 .env
@@ -53,3 +54,7 @@ demo_video/node_modules/
 demo_video/out/
 build/
 dist/
+# Intel (x86_64) cross-build outputs + its generated lock
+build-x86/
+dist-x86/
+.venv-x86-lock.txt
