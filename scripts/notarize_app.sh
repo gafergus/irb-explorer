@@ -7,7 +7,9 @@ cd "$(dirname "$0")/.."
 
 APP="${APP_PATH:-dist/IRB Explorer.app}"
 PROFILE="${NOTARY_PROFILE:-irb-notary}"
-ZIP="dist/IRB Explorer-app.zip"
+# Derive the submission zip from the app path so parallel arm64 + x86_64 runs
+# don't clobber a shared file (dist/…zip vs dist-x86/…zip). Overridable.
+ZIP="${NOTARY_ZIP:-${APP%.app}-notarize.zip}"
 
 echo "zipping app for submission…"
 rm -f "$ZIP"
