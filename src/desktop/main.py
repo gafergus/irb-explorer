@@ -189,7 +189,7 @@ def _reset_admin(data_dir: Path) -> int:
     """Clear the local admin account + all sessions so /setup reappears.
 
     Recovery path for a forgotten desktop password: quit the app, run
-    ``IRB Explorer.app/Contents/MacOS/irb-explorer --reset-admin``, relaunch.
+    ``"IRB Explorer.app/Contents/MacOS/IRB Explorer" --reset-admin``, relaunch.
     """
     from sqlalchemy import delete
 
