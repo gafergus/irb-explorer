@@ -1022,6 +1022,18 @@ function fmtPackSize(bytes: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
 
+// Every archive form the installer accepts. See the note at the <input> below
+// for why the MIME entries are the load-bearing ones on macOS.
+export const PACK_FILE_ACCEPT = [
+  ".tar.gz",
+  ".tgz",
+  ".tar",
+  ".zip",
+  "application/gzip", // → org.gnu.gnu-zip-archive  (.tar.gz, .tgz, .gz)
+  "application/x-tar", // → public.tar-archive       (.tar)
+  "application/zip", // → public.zip-archive       (.zip)
+].join(",");
+
 const PACK_STATUS_TONE: Record<string, string> = {
   installed: "bg-emerald-500/10 text-emerald-700",
   downloading: "bg-amber-500/10 text-amber-700",
@@ -1075,6 +1087,15 @@ function ComponentsPanel() {
                 {p.error && (
                   <p className="mt-1 text-xs text-destructive">{p.error}</p>
                 )}
+                {!p.installed && !p.url_installable && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Not published for download yet — this pack has no pinned
+                    checksum in the catalog, so it can only be installed from a
+                    pack file you build or receive. Accepts .tar.gz, .tgz, .tar
+                    or .zip whose root holds{" "}
+                    <code className="font-mono">{p.import_check || "the pack contents"}</code>.
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {p.installed ? (
@@ -1112,14 +1133,27 @@ function ComponentsPanel() {
                         })
                       }
                     >
-                      {p.status === "downloading" ? "Downloading…" : "Download"}
+                      {p.status === "downloading"
+                        ? // A pack is hundreds of MB; a bare "Downloading…"
+                          // reads as hung, so show percent when we have it.
+                          p.progress === null
+                          ? "Downloading…"
+                          : `Downloading… ${p.progress}%`
+                        : "Download"}
                     </Button>
                     <input
                       ref={(el) => {
                         fileRefs.current[p.id] = el;
                       }}
                       type="file"
-                      accept=".tar.gz,.tgz,application/gzip"
+                      // macOS only honours the MIME entries here: the desktop
+                      // app's WKWebView open panel receives them via
+                      // _acceptedMIMETypes() and maps each to a UTI, silently
+                      // dropping the bare extensions. Without application/x-tar
+                      // and application/zip, a plain .tar or a Finder-compressed
+                      // .zip is greyed out and cannot be picked at all. The
+                      // extensions stay for non-Mac browsers.
+                      accept={PACK_FILE_ACCEPT}
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];

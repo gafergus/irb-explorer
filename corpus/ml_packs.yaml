@@ -2,11 +2,24 @@
 # id/version list — same class as suggestion_catalog.yaml).
 #
 # Heavy ML components ship as downloadable "packs" (pre-built, relocatable
-# site-packages trees or model dirs, .tar.gz) installed OUTSIDE the signed app
-# bundle and activated via sys.path. Each entry is validated by
-# mlpacks.models.PackSpec. An empty `sha256` means "not yet pinned" — integrity
-# verification is skipped until a real checksum is filled in (local-file
-# installs are then trusted; pin the checksum before publishing pack URLs).
+# site-packages trees or model dirs) installed OUTSIDE the signed app bundle
+# and activated via sys.path. Each entry is validated by
+# mlpacks.models.PackSpec.
+#
+#   Build:    make build-ml-pack PACK=docling-parser
+#   Publish:  make publish-ml-pack PACK=docling-parser TAG=ml-packs-v1
+#
+# The builder fills in `url`, `sha256` and `size_bytes` below for the platform
+# it ran on — see scripts/build_ml_pack.py. Do not hand-edit those three.
+#
+# An empty `sha256` means "not published yet": the Download button stays
+# disabled (URL installs ALWAYS require a pinned checksum) and the pack can
+# only be installed from a local archive the admin trusts.
+#
+# Packs carrying native wheels are platform-specific, so the same `id` appears
+# once per platform token ("<sys.platform>-<platform.machine()>").
+# mlpacks.catalog.get_spec resolves the entry matching the running machine, and
+# the admin UI only lists entries for that platform.
 packs:
   - id: docling-parser
     name: High-fidelity document parser (Docling, CPU)
@@ -14,22 +27,32 @@ packs:
       IBM Docling + CPU PyTorch for layout-aware PDF parsing. Enables the
       'docling' parser backend for higher-fidelity tables and scanned documents.
     kind: parser
-    version: "2.0.0"
-    size_bytes: 838860800
-    platform: any
-    url: "https://packs.irb-explorer.example.org/docling-parser-2.0.0.tar.gz"
+    version: "2.91.0"
+    size_bytes: 0
+    platform: darwin-arm64
+    url: ""
     sha256: ""
     import_check: docling
 
+  # NO darwin-x86_64 docling entry, deliberately. Upstream publishes no Intel
+  # macOS wheels for this stack: `docling-parse` (a C++ extension) has none at
+  # any version, and PyTorch's last macOS x86_64 build was 2.2.2. A source
+  # build of docling-parse under Rosetta fails. scripts/build_intel_app.sh
+  # already excludes the same ML stack from the Intel .app for this reason.
+  # Because the admin UI lists only entries matching the running platform,
+  # omitting the entry means Intel Macs simply don't see a pack they could
+  # never install. Re-add it if upstream ships Intel wheels.
+
+  # Pure-Python model data — one archive works everywhere.
   - id: spacy-en-lg
     name: Large de-identification model (en_core_web_lg)
     description: >-
       spaCy large English model for higher-recall PHI detection. Enables the
       'en_core_web_lg' de-identification model.
     kind: deid_model
-    version: "3.7.1"
-    size_bytes: 445644800
+    version: "3.8.0"
+    size_bytes: 0
     platform: any
-    url: "https://packs.irb-explorer.example.org/spacy-en-lg-3.7.1.tar.gz"
+    url: ""
     sha256: ""
     import_check: en_core_web_lg

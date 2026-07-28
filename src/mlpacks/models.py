@@ -39,3 +39,5 @@ class PackState(BaseModel):
     error: str | None = None
     # URL install is only allowed when the catalog pins a checksum.
     url_installable: bool = False
+    # Percent-complete while status == "downloading"; None otherwise.
+    progress: int | None = None

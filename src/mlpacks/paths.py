@@ -39,3 +39,8 @@ def complete_marker(spec: PackSpec) -> Path:
 
 def error_file(spec: PackSpec) -> Path:
     return pack_id_dir(spec) / "error.txt"
+
+
+def progress_file(spec: PackSpec) -> Path:
+    """Percent-complete of an in-flight download, for the admin UI to poll."""
+    return pack_id_dir(spec) / "progress.txt"
