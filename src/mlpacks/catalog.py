@@ -32,7 +32,13 @@ def load_catalog(*, include_all_platforms: bool = False) -> list[PackSpec]:
 
 
 def get_spec(pack_id: str) -> PackSpec | None:
-    for spec in load_catalog(include_all_platforms=True):
-        if spec.id == pack_id:
+    """The entry for ``pack_id`` that fits this machine.
+
+    Packs carrying native wheels ship one entry (and one URL + checksum) per
+    platform, so an id can appear more than once; prefer the one that matches.
+    """
+    matches = [s for s in load_catalog(include_all_platforms=True) if s.id == pack_id]
+    for spec in matches:
+        if platform_matches(spec):
             return spec
-    return None
+    return matches[0] if matches else None

@@ -40,6 +40,29 @@ verify-brand-current:
 verify-mcp:
 	PYTHONPATH=src $(PY) scripts/verify_mcp.py
 
+# --- Optional ML packs -----------------------------------------------------
+# Build a distributable pack archive for THIS machine's platform. Install the
+# result via Admin → Components → "Install from file…".
+#   make build-ml-pack PACK=docling-parser
+list-ml-packs:
+	PYTHONPATH=src $(PY) scripts/build_ml_pack.py --list
+
+build-ml-pack:
+	PYTHONPATH=src $(PY) scripts/build_ml_pack.py $(PACK)
+
+# Intel (x86_64) pack, cross-built under Rosetta from an Apple Silicon Mac —
+# same mechanism as scripts/build_intel_app.sh. Note PyTorch's last macOS
+# x86_64 wheel is 2.2.2, so the Intel docling pack pins an older torch.
+build-ml-pack-intel:
+	PYTHONPATH=src $(PY) scripts/build_ml_pack.py $(PACK) --arch x86_64
+
+# Build + pin url/sha256/size_bytes into corpus/ml_packs.yaml, then print the
+# `gh release upload` line. Pinning a checksum is what enables the in-app
+# Download button. Run once per platform (arm64 + x86_64).
+#   make publish-ml-pack PACK=docling-parser TAG=ml-packs-v1
+publish-ml-pack:
+	PYTHONPATH=src $(PY) scripts/build_ml_pack.py $(PACK) --release-tag $(TAG)
+
 db-upgrade:
 	$(ALEMBIC) -c alembic.ini upgrade head
 

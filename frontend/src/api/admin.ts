@@ -119,4 +119,6 @@ export interface MlPackState {
   status: MlPackStatus;
   error: string | null;
   url_installable: boolean;
+  /** Percent-complete while status === "downloading"; null otherwise. */
+  progress: number | null;
 }
