@@ -108,6 +108,22 @@ class EnvironmentSettings(BaseModel):
     brand_admin_enabled: bool = True
 
 
+class ParsingSettings(BaseModel):
+    """Parser backend selection and OCR policy.
+
+    ``backend="auto"`` prefers docling wherever it is importable (the optional
+    ML pack) and falls back to the bundled pure-Python parser otherwise — which
+    is the only option on Intel Macs, where the docling pack cannot exist
+    because docling-parse publishes no x86_64 macOS wheel.
+    """
+
+    backend: Literal["auto", "docling", "native"] = "auto"
+    ocr_enabled: bool = True
+    # OCR costs roughly 1-3s/page; without a cap a long scanned protocol would
+    # occupy a background task for many minutes.
+    ocr_max_pages: int = Field(default=50, gt=0)
+
+
 class TelemetrySettings(BaseModel):
     """Controls for the telemetry (signal) subsystem.
 

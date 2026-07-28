@@ -22,6 +22,14 @@ dependencies = [
     "jinja2>=3.1",
     "python-multipart>=0.0.9",
     "docling>=2.0",
+    # Native (no-docling) parser — BUNDLED in the app, unlike the docling stack
+    # above which is excluded and delivered as an optional ML pack. This is the
+    # only parser available on Intel Macs, where that pack cannot exist.
+    "pdfplumber>=0.11,<1",
+    "pypdfium2>=4,<6",
+    "python-docx>=1.1,<2",
+    # Apple Vision OCR for pages with no text layer; macOS-only by nature.
+    "ocrmac>=1.0,<2; sys_platform == 'darwin'",
     "pyyaml>=6.0",
     "requests>=2.32",
     "presidio-analyzer>=2.2",
@@ -47,6 +55,7 @@ dev = [
     "ruff>=0.5",
     "mypy>=1.10",
     "moto[s3]>=5",
+    "reportlab>=4,<5",  # synthesises text-layer PDFs for the native-parser tests
     "ecfr-mcp",  # invoked via `uvx ecfr-mcp`; pinned in dev deps for refresh
     "federal-register-mcp",  # invoked via `uvx federal-register-mcp`; comparison-only
 ]
