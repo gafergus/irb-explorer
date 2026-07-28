@@ -41,3 +41,18 @@ def test_mcp_client_packages_are_excluded():
     excludes = _literal_list("excludes")
     assert "ecfr_mcp" in excludes
     assert "federal_register_mcp" in excludes
+
+
+def test_native_parser_packages_are_bundled_not_excluded():
+    """The native parser must ship IN the app — it is the fallback for docling,
+    which is itself excluded and delivered as an ML pack that cannot exist for
+    Intel Macs (docling-parse publishes no x86_64 macOS wheel)."""
+    excludes = _literal_list("excludes")
+    for pkg in ("pdfplumber", "pypdfium2", "ocrmac", "docx", "pdfminer"):
+        assert pkg not in excludes, f"{pkg} must not be excluded from the bundle"
+
+
+def test_native_parser_packages_are_collected():
+    spec_text = SPEC_FILE.read_text()
+    for pkg in ("pdfplumber", "pypdfium2", "ocrmac", "docx"):
+        assert pkg in spec_text, f"{pkg} must be named in the spec's collect list"

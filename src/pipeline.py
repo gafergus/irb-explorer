@@ -28,7 +28,8 @@ from ingest.storage import (
     write_deidentified,
     write_parsed,
 )
-from parsing.docling_parser import ParsedDocument, parse_pdf
+from parsing.docling_parser import ParsedDocument
+from parsing.router import parse_document
 
 log = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ def parse_document_task(document_id: str) -> None:
 
         try:
             with open_local_copy(document.original_path) as local_pdf:
-                parsed = parse_pdf(local_pdf)
+                parsed = parse_document(local_pdf)
             locator = write_parsed(
                 document.submission_id,
                 document.id,
@@ -80,6 +81,7 @@ def parse_document_task(document_id: str) -> None:
                     "document_id": document.id,
                     "section_count": len(parsed.sections),
                     "table_count": len(parsed.tables),
+                    "backend": parsed.metadata.get("backend", "unknown"),
                 },
                 session=session,
             )

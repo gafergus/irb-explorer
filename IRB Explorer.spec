@@ -49,6 +49,12 @@ for pkg in [
     "catalogue", "wasabi", "confection", "weasel", "spacy_legacy",
     "spacy_loggers", "langcodes", "phonenumbers", "webview",
     "en_core_web_sm",
+    # Native (no-docling) parser. MUST be bundled, never excluded: on Intel
+    # Macs this is the only parser there is, because the docling ML pack
+    # cannot be built for x86_64. collect_all (not just hiddenimports) matters
+    # for pypdfium2, which ships a native .dylib, and for ocrmac, which needs
+    # its pyobjc Vision bindings.
+    "pdfplumber", "pdfminer", "pypdfium2", "docx", "ocrmac",
 ]:
     try:
         d, b, h = collect_all(pkg)
