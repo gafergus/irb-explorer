@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from urls import ensure_scheme
 
 
 class PackSpec(BaseModel):
@@ -20,6 +22,17 @@ class PackSpec(BaseModel):
     url: str = ""
     sha256: str = ""  # empty ⇒ integrity check skipped
     import_check: str = ""  # module that should resolve once the pack is active
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def _supply_missing_scheme(cls, value: object) -> object:
+        """`example.org/pack.tar` in the catalog should fetch over https.
+
+        Without this, urllib raises "unknown url type" deep in the background
+        install task, which surfaces to the admin only as a truncated error
+        string on the pack card. Empty stays empty — it means "no URL".
+        """
+        return ensure_scheme(value) if isinstance(value, str) else value
 
 
 class PackState(BaseModel):
