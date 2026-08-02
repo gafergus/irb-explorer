@@ -55,11 +55,21 @@ def test_get_prompt_unknown_raises():
         check_shared.get_prompt("not_a_real_check")
 
 
+# Expected PROMPT_VERSION per check. Pinned so a version bump is a deliberate
+# edit here, not an accident. The three v2 entries are the 2026-08-02
+# SME-reported .111 criteria corrections (see the regression tests below).
+EXPECTED_PROMPT_VERSIONS = {
+    "risks_minimized": "v2",
+    "risks_reasonable_to_benefits": "v2",
+    "exempt_eligibility": "v2",
+}
+
+
 @pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
 def test_module_has_required_attributes(check_id):
     mod = check_shared.get_prompt(check_id)
     assert mod.PROMPT_ID == f"check_{check_id}"
-    assert mod.PROMPT_VERSION == "v1"
+    assert mod.PROMPT_VERSION == EXPECTED_PROMPT_VERSIONS.get(check_id, "v1")
     assert mod.CHECK_ID == check_id
     assert isinstance(mod.CITATION_IDS, list) and mod.CITATION_IDS
     assert isinstance(mod.SYSTEM, str) and mod.SYSTEM
@@ -79,15 +89,48 @@ def test_citation_ids_match_check_mapping(check_id):
     assert mod.CITATION_IDS == mapping[check_id].citations
 
 
-def test_risks_minimized_has_two_citations():
-    """risks_minimized maps to BOTH (a)(1) and (a)(2) per check_to_section.yaml."""
+def test_risks_minimized_cites_only_a1():
+    """risks_minimized covers § 46.111(a)(1) ONLY.
+
+    Regression guard (2026-08-02, SME-reported): v1 also listed (a)(2), which
+    is the risk/benefit criterion owned by `risks_reasonable_to_benefits`.
+    Because subsection IDs resolve to the parent section file, the stray
+    citation also injected the full § 46.111 text twice into the prompt.
+    """
     mapping = load_check_mapping()
-    assert mapping["risks_minimized"].citations == [
-        "45_CFR_46.111(a)(1)",
-        "45_CFR_46.111(a)(2)",
-    ]
+    assert mapping["risks_minimized"].citations == ["45_CFR_46.111(a)(1)"]
     mod = check_shared.get_prompt("risks_minimized")
     assert mod.CITATION_IDS == mapping["risks_minimized"].citations
+    assert "45_CFR_46.111(a)(2)" not in mod.CITATION_IDS
+
+
+def test_risk_benefit_criterion_carries_both_limiting_clauses():
+    """§ 46.111(a)(2)'s two scoping rules must reach the model.
+
+    Regression guard (2026-08-02, SME-reported): v1 stated only the first
+    sentence of (a)(2). Without these clauses the check has no instruction to
+    exclude standard-of-care risks or long-range knowledge effects — the
+    dominant false-positive mode for this criterion.
+    """
+    criterion = check_shared.get_prompt("risks_reasonable_to_benefits").CRITERION
+    assert "only those risks and benefits that may result from the research" in criterion
+    assert "even if not participating in the research" in criterion
+    assert "should not consider possible long-range effects" in criterion
+
+
+def test_exempt_eligibility_cites_limited_irb_review_criteria():
+    """Limited IRB review (§ 46.111(a)(8)) must be cited, not just § 46.104.
+
+    Regression guard (2026-08-02): (a)(8) is the one criteria set that
+    REPLACES (a)(1)-(7) rather than supplementing them, so a submission under
+    § 46.104(d)(7) broad consent must not be judged against criteria the
+    regulation excuses.
+    """
+    mapping = load_check_mapping()
+    assert "45_CFR_46.111(a)(8)" in mapping["exempt_eligibility"].citations
+    mod = check_shared.get_prompt("exempt_eligibility")
+    assert mod.CITATION_IDS == mapping["exempt_eligibility"].citations
+    assert "46.111(a)(8)" in mod.CRITERION
 
 
 @pytest.mark.parametrize("check_id", ALL_CHECK_IDS)

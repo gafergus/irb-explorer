@@ -14,17 +14,25 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_risks_minimized"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 CHECK_ID = "risks_minimized"
-CITATION_IDS = ["45_CFR_46.111(a)(1)", "45_CFR_46.111(a)(2)"]
+# v2 (2026-08-02): dropped the stray "45_CFR_46.111(a)(2)". (a)(2) is the
+# risk/benefit criterion and belongs to `risks_reasonable_to_benefits`;
+# this check covers (a)(1) only. Every other check maps 1:1 to its own
+# subsection. Side effect of the fix: because subsection IDs resolve to
+# the parent section file, citing both injected the full § 46.111 text
+# TWICE into the user prompt. Now once.
+CITATION_IDS = ["45_CFR_46.111(a)(1)"]
 
 CHECK_LABEL = "Risks to subjects are minimized"
 
+# Verbatim § 46.111(a)(1), including the (i)/(ii) prongs.
 CRITERION = (
-    "Risks to subjects are minimized by using procedures consistent with "
-    "sound research design and that do not unnecessarily expose subjects "
-    "to risk, and by using procedures already being performed for "
-    "diagnostic or treatment purposes when appropriate."
+    "Risks to subjects are minimized: (i) By using procedures that are "
+    "consistent with sound research design and that do not unnecessarily "
+    "expose subjects to risk, and (ii) Whenever appropriate, by using "
+    "procedures already being performed on the subjects for diagnostic or "
+    "treatment purposes."
 )
 
 WHERE_TO_LOOK = (
