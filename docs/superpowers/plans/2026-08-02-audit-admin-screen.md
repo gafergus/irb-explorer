@@ -82,10 +82,18 @@ def test_journal_mode_is_wal():
     assert mode.lower() == "wal"
 
 
-def test_busy_timeout_is_set():
+def test_busy_timeout_is_the_value_WE_configured():
+    """Assert the exact configured value, not merely "big enough".
+
+    Python's sqlite3.connect() defaults to timeout=5.0, which SQLite reports
+    back as busy_timeout=5000 with no application code involved. An assertion
+    of ">= 5000" is therefore satisfied by the driver default alone and would
+    NOT catch someone deleting our PRAGMA. The hash-chain concurrency test
+    depends on this value actually being ours.
+    """
     with get_engine().connect() as conn:
         timeout = conn.execute(text("PRAGMA busy_timeout")).scalar()
-    assert timeout >= 5000
+    assert timeout == 10000
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
