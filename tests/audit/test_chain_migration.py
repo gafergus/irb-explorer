@@ -7,14 +7,29 @@ why chaining was added before a pilot accumulates a year of rows.
 
 from __future__ import annotations
 
-from db.models import AuditChainHead, AuditEvent
+import json
+import os
+import sqlite3
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+from sqlalchemy import text
+
+from audit.chain import GENESIS_HASH, compute_row_hash
+from db.models import AuditChainHead
 from db.session import SessionLocal
 
 
-def test_audit_event_has_chain_columns():
+def test_migrated_table_really_has_the_chain_columns():
+    """PRAGMA the LIVE table, not the SQLAlchemy declaration.
+
+    Inspecting AuditEvent.__table__ only proves models.py was edited — it
+    passes even if migration 0018 never ran.
+    """
     with SessionLocal() as s:
-        cols = {c.name for c in AuditEvent.__table__.columns}
-    assert {"prev_hash", "row_hash", "seq"} <= cols
+        cols = {row[1] for row in s.execute(text("PRAGMA table_info(audit_events)"))}
+    assert {"seq", "prev_hash", "row_hash"} <= cols
 
 
 def test_head_row_exists_after_migration():
@@ -25,6 +40,78 @@ def test_head_row_exists_after_migration():
     assert len(head.head_hash) == 64
 
 
-def test_seq_is_unique_and_indexed():
-    idx = {i.name for i in AuditEvent.__table__.indexes}
-    assert any("seq" in name for name in idx)
+def test_migrated_table_has_a_unique_seq_index():
+    with SessionLocal() as s:
+        rows = list(s.execute(text("PRAGMA index_list(audit_events)")))
+    unique_by_name = {r[1]: r[2] for r in rows}
+    assert "ix_audit_events_seq" in unique_by_name
+    assert unique_by_name["ix_audit_events_seq"] == 1  # 1 == unique
+
+
+def test_backfill_chains_preexisting_rows(tmp_path):
+    """Run migration 0018 against a POPULATED audit_events table.
+
+    The autouse fixture migrates an empty file, so the backfill loop's per-row
+    hashing never runs in the suite. A regression there would ship silently —
+    and a wrong backfill makes every later verification report tampering that
+    never happened.
+    """
+    db = tmp_path / "backfill.db"
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}", "PYTHONPATH": "src"}
+
+    def alembic(target: str) -> None:
+        result = subprocess.run(
+            [str(root / ".venv" / "bin" / "alembic"), "upgrade", target],
+            cwd=root, env=env, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
+
+    alembic("0017_local_auth")
+
+    seeded = [
+        ("evt-1", "2026-01-01 10:00:00.000000", "a@x.org", None, None,
+         "study.created", '{"n": 1}'),
+        ("evt-2", "2026-01-01 10:00:01.000000", None, None, None,
+         "llm.call", '{"model": "opus"}'),
+        ("evt-3", "2026-01-01 10:00:02.000000", "b@x.org", None, None,
+         "study.closed", "{}"),
+    ]
+    con = sqlite3.connect(db)
+    con.executemany(
+        "INSERT INTO audit_events (id, timestamp, user_id, user_id_fk, "
+        "submission_id, event_type, payload) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        seeded,
+    )
+    con.commit()
+    con.close()
+
+    alembic("head")
+
+    con = sqlite3.connect(db)
+    got = con.execute(
+        "SELECT id, seq, prev_hash, row_hash, timestamp, user_id, user_id_fk, "
+        "submission_id, event_type, payload FROM audit_events ORDER BY seq"
+    ).fetchall()
+    head = con.execute(
+        "SELECT head_hash, seq FROM audit_chain_head WHERE id = 1"
+    ).fetchone()
+    con.close()
+
+    assert [r[1] for r in got] == [1, 2, 3]
+    prev = GENESIS_HASH
+    for r in got:
+        assert r[2] == prev, f"prev_hash wrong at seq={r[1]}"
+        expected = compute_row_hash(
+            prev_hash=prev,
+            event_id=r[0],
+            timestamp=datetime.fromisoformat(r[4]),
+            user_id=r[5],
+            user_id_fk=r[6],
+            submission_id=r[7],
+            event_type=r[8],
+            payload=json.loads(r[9]),
+        )
+        assert r[3] == expected, f"backfill hash mismatch at seq={r[1]}"
+        prev = r[3]
+    assert head == (prev, 3)
