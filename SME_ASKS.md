@@ -531,11 +531,12 @@ For each of the following, provide a real (de-identified) submission the SME wou
 
 ### C2. Drug/device boundary policy
 
-**Status:** **RESOLVED 2026-06-08** — combination products by FDA
-primary-mechanism designation; IND-exempt per 21 CFR 312 + FDA
+**Status:** **RESOLVED 2026-06-08** for Q1–Q4 — combination products by
+FDA primary-mechanism designation; IND-exempt per 21 CFR 312 + FDA
 guidance; off-label cleared devices per 21 CFR 812/820; SaMD per FDA
 SaMD guidance (answers + reference URLs in the 06.08.26 packet).
-Encoded in the triage classifier prompt (v1).
+**Q5 (carve-outs) WAS NEVER ANSWERED — REOPENED 2026-08-02, see C2.4.**
+Encoded in the triage classifier prompt (v2).
 **Files:** SME_ROADMAP.md §R4 ask 3 (inlined below)
 
 #### C2.1 — Inlined: the roadmap's framing
@@ -549,6 +550,66 @@ Encoded in the triage classifier prompt (v1).
 3. Off-label use of FDA-cleared devices — Device or Other?
 4. Software-as-a-Medical-Device (SaMD) — Device or Other? Threshold by FDA class?
 5. Any institutional carve-out rules for specific product categories?
+
+#### C2.4 — Tool-vs-intervention exclusions (2026-08-02) — PENDING RATIFICATION
+
+**Status:** OPEN — engineering has drafted the exclusions; SME sign-off
+requested.
+**Trigger:** SME report — a test protocol using a **blood pressure cuff** as
+a measurement tool was classified `_device`. "Device used as a tool… wrong,
+not a device, as it is a normal device."
+
+**Root cause.** The C2 answer packet supplied four **inclusion** rules
+(combination products, IND-exempt, off-label, SaMD) and no exclusions —
+C2.2 Q5 above asked for carve-outs and was never answered. The v1 prompt
+therefore led with "the study **involves** a medical device" and buried the
+real qualifier ("under study or used off-label") in a parenthetical. Mere
+presence of a cleared device was enough to trigger the device pathway.
+
+**Why it matters more than a label.** `expedited_device` and
+`convened_device` require `ifu_user_manual: Y` **and**
+`fda_510k_pma_order: Y` in `corpus/document_requirements.yaml`. A
+misclassified blood-pressure-cuff study therefore produces two spurious
+missing-required-document findings — the analyst is asked to produce a
+510(k) clearance order for a blood pressure cuff. `missing_required` then
+feeds `suggest_outcome`, which suggests **contingent**. A single triage
+misclassification can push an approvable minimal-risk study toward
+contingent approval.
+
+**What engineering drafted (prompt v2).** The split now keys on "under
+study or used as an intervention" rather than presence, plus an explicit
+exclusions block:
+
+- Standard commercially-available equipment used as a **tool**, within its
+  cleared labeling, not itself under study → `_other`. Named examples:
+  blood pressure cuff, thermometer, pulse oximeter, scale, stethoscope;
+  commercial MRI/CT/ultrasound in ordinary clinical mode; standard lab
+  analyzers; commercial wearables used only to collect data.
+- Parallel drug carve-out: background medications recorded as covariates,
+  unaltered standard of care, routine adjuncts (saline flush, topical
+  anesthetic for a blood draw) → `_other`.
+- Stated test: could the item be swapped for any equivalent commercial
+  product without changing the research question? If yes, it is a tool.
+- The off-label **inclusion** rule is explicitly preserved, and genuine
+  ambiguity must lower confidence rather than default to `_device`.
+
+**Questions for the SME:**
+
+1. Ratify the exclusion list. Is "standard equipment, within its cleared
+   labeling, not itself under study" the right boundary as your office
+   draws it?
+2. Are the named examples right, and are any **missing** that misfire in
+   practice? This is the cheapest place to add them.
+3. Is the drug carve-out correct — specifically, does a study that records
+   subjects' existing medications as covariates ever belong in `_drug` at
+   your institution?
+4. The swap test ("any equivalent commercial product") is engineering's
+   phrasing, not yours. Does it match how you actually decide, or is there
+   a better rule of thumb?
+5. Boundary case we did not resolve: a **cleared device operated in a
+   research or non-clinical mode** (the MRI "research mode" example from
+   your own stipulation guidance). We route that to `_device` under the
+   off-label rule. Correct?
 
 ---
 

@@ -23,6 +23,7 @@ from db.models import (
     TriageClassification,
 )
 from db.session import SessionLocal
+from llm.prompts import triage_classifier
 from telemetry.catalog import load_catalog
 from triage.document_requirements import REVIEW_TYPES
 from triage.runner import (
@@ -143,7 +144,7 @@ def test_happy_path_writes_row_audit_signal_and_stage():
     assert row.evidence_excerpt == "Children aged 8-15 will receive the study drug."
     assert row.confidence == "high"
     assert row.llm_call_id is not None
-    assert row.prompt_version == "v1"
+    assert row.prompt_version == triage_classifier.PROMPT_VERSION
     assert row.analyst_action is None
     assert row.analyst_review_type is None
 
@@ -199,7 +200,7 @@ def test_sections_referenced_covers_all_five_checks():
             select(LLMCall).where(LLMCall.submission_id == submission_id)
         ).one()
         assert call.prompt_id == "triage_classifier"
-        assert call.prompt_version == "v1"
+        assert call.prompt_version == triage_classifier.PROMPT_VERSION
         # Set equality — the runner guarantees insertion-order dedup but
         # the order is an implementation detail of check_to_section.yaml.
         assert set(call.sections_referenced) == set(expected)
