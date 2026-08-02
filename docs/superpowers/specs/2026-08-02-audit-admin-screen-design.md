@@ -2,8 +2,14 @@
 
 **Date:** 2026-08-02 · **Status:** approved for planning · **Scope:** a 9th
 admin tab that makes the existing `audit_events` table readable, filterable,
-chartable, and downloadable. **No migration** — this adds read surface over a
-table that has been written since day one.
+chartable, and downloadable — plus **hash chaining** so the record is
+tamper-evident (§6). **Migration 0018** adds the chain columns and backfills
+the existing rows.
+
+> **Revision 2 (2026-08-02):** hash chaining was originally deferred to a
+> follow-on. Pulled into scope on the reasoning that retrofitting a chain over
+> a populated production table is materially worse than starting with one —
+> the genesis point can never be earlier than the day you add it.
 
 The audit trail is currently write-only: `src/audit/log.py` appends, and
 nothing in the product reads it back. 56 event types across 15 namespaces
@@ -106,8 +112,10 @@ Admin-only (`require_admin`), mounted under `/api/admin`.
   dropdowns. Cheap `DISTINCT` queries.
 - `GET  /audit/export?format=csv|jsonl|pdf&redaction=full|redacted` — takes
   the same filter params, streams the result.
+- `GET  /audit/verify` — walks the hash chain and reports integrity (§6.4).
+  Takes no filter: the chain is only meaningful whole.
 
-All four take the filter as query params bound to `AuditFilter`.
+The first four take the filter as query params bound to `AuditFilter`.
 
 ## 4. Export — `src/audit/export.py`
 
@@ -129,11 +137,17 @@ CSV and JSONL stream via `StreamingResponse` over a server-side cursor
 it, rather than appearing to work and then hanging. A 50k-event PDF serves
 nobody; the cap is a real limit, honestly surfaced, not a silent truncation.
 
+Every export also carries the chain manifest described in §6.5 — head hash,
+seq, verification result — which is what makes each download a witness rather
+than just a dump.
+
 ### Every export logs itself
 
-Each export writes `audit.exported` with `{format, redaction, filter, row_count}`.
-The audit trail documents its own egress — which is the property an auditor
-actually wants when asked "who took a copy of this, and when?"
+Each export writes `audit.exported` with `{format, redaction, filter,
+row_count, head_hash}`. The audit trail documents its own egress — which is the
+property an auditor actually wants when asked "who took a copy of this, and
+when?" Recording the head hash alongside means the log itself says which
+version of history each copy witnessed.
 
 ## 5. Redaction — `src/audit/redact.py`
 
@@ -160,7 +174,108 @@ therefore has a Full/Redacted toggle plus scope-follows-filter, with a
 prominent line stating what is about to leave the instance. Approved
 2026-08-02.
 
-## 6. Frontend
+## 6. Hash chaining — `src/audit/chain.py` + migration 0018
+
+Each row hashes its predecessor, so modifying or deleting any row breaks every
+hash after it.
+
+### 6.1 Schema (migration 0018)
+
+Two columns on `audit_events`:
+
+- `prev_hash` — `String(64)`, the predecessor's `row_hash`. The genesis row
+  uses 64 zeros.
+- `row_hash` — `String(64)`, indexed. SHA-256 over the canonical serialization.
+
+Plus a singleton table `audit_chain_head` (`id=1`, `head_hash`, `seq`,
+`updated_at`). It exists to serialize writers (§6.3), not merely to cache the
+tail.
+
+**Backfill:** the migration walks existing rows in `(timestamp, id)` order and
+chains them. Be honest about what that means — chaining proves nothing about
+what happened *before* the chain existed. The genesis hash certifies the state
+of the table on migration day and nothing earlier. This is exactly why it is
+being added now rather than after a pilot accumulates a year of rows.
+
+### 6.2 What gets hashed
+
+```
+row_hash = sha256(
+    prev_hash + "\n" +
+    id + "\n" +
+    timestamp.isoformat(timespec="microseconds") + "\n" +
+    (user_id or "") + "\n" +
+    (user_id_fk or "") + "\n" +
+    (submission_id or "") + "\n" +
+    event_type + "\n" +
+    json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+)
+```
+
+Canonical serialization is the whole game: sorted keys and fixed separators,
+because Python dict ordering is not a stability guarantee across processes, and
+a fixed timestamp precision because SQLite and Postgres round differently. A
+chain that fails to verify for formatting reasons is worse than no chain — it
+trains the operator to ignore the banner.
+
+### 6.3 Serialization — the hard part
+
+A chain needs a total order, and `record_event` is genuinely called
+concurrently: `db/session.py` sets `check_same_thread=False`, and stage runners
+write from FastAPI `BackgroundTasks`. Two concurrent callers that both read the
+same tail would fork the chain.
+
+Every write therefore locks the `audit_chain_head` row, reads the tail, inserts,
+and updates the head — all in one transaction. Contending on a single row is
+what forces the total order.
+
+**This surfaces a latent problem.** `_build_engine()` sets no `busy_timeout`
+and no WAL mode, so concurrent writes can already raise "database is locked"
+today; the chain makes that contention explicit and frequent rather than rare.
+Migration 0018 work therefore includes setting `journal_mode=WAL` and
+`busy_timeout` on SQLite connections. Postgres uses `SELECT … FOR UPDATE` on
+the head row.
+
+**Known cost, accepted:** when a caller passes its own `session`, the head lock
+is held until *that* caller commits, serializing all audit writes for the
+duration. Acceptable at IRB traffic levels, and callers should record events
+late in their transaction rather than early. Flagged so it is a known
+trade-off rather than a surprise under load.
+
+Rollback semantics are unchanged: with a caller-supplied session, the head
+update and the event insert are in the caller's transaction and revert together.
+
+### 6.4 Verification
+
+`verify_chain(session, *, since=None) -> ChainReport` walks in `seq` order and
+recomputes. Returns `{ok, rows_checked, first_divergent_id, first_divergent_at,
+head_hash}`. Linear and cheap — seconds for 50k rows.
+
+Exposed as `GET /api/admin/audit/verify`, run on Audit-tab load.
+
+**On failure: surface prominently, never block.** A red banner names the first
+divergent row and its timestamp. The system keeps working and export keeps
+working. A broken chain is evidence to investigate, not a reason to halt an IRB
+office — and refusing to export would deny an investigator the very record they
+need to investigate the break.
+
+### 6.5 Anchoring — every export is a witness
+
+Chaining alone is defeatable: anyone with database write access can rewrite
+rows *and* recompute the chain, and it verifies clean. The chain raises the bar;
+it does not make tampering impossible. Saying otherwise would misrepresent what
+this buys.
+
+So every export embeds a manifest — `head_hash`, `seq`, row count, filter,
+export timestamp, and the verification result at export time. An auditor who
+retained last quarter's export holds a **witness**: if the record is later
+rewritten, the old head will not match the new one. Each export becomes an
+anchor point, at no infrastructure cost.
+
+In CSV the manifest is a comment header; in JSONL a first metadata line; in the
+PDF a cover block.
+
+## 7. Frontend
 
 `AdminPage.tsx` gains a 6th tab. New `frontend/src/components/audit/`:
 `AuditFilterBar`, `AuditPulse`, `AuditTimeline`, `AuditExport`. Hooks in
@@ -176,7 +291,10 @@ brand CSS variables so charts inherit the institution's kit.
 Native `<select>` elements need both `aria-label` and `title` (CLAUDE.md
 frontend conventions).
 
-## 7. Testing
+The chain-verification banner (§6.4) renders above all three regions when
+`ok` is false, naming the first divergent row and timestamp.
+
+## 8. Testing
 
 - **Query builder** — each filter dimension in isolation; combinations;
   namespace globs; empty filter returns everything.
@@ -194,16 +312,37 @@ frontend conventions).
 - **PDF cap** — over-cap filter returns the documented message, not a partial
   file presented as complete.
 - **Self-logging** — every export writes exactly one `audit.exported`.
-- **Authorization** — non-admin gets 403 on all four endpoints; unauthenticated
+- **Authorization** — non-admin gets 403 on all five endpoints; unauthenticated
   gets 401.
 
-## 8. Explicitly out of scope
+### Chain tests (§6)
 
-- **Hash chaining / tamper-evidence.** A compliance-grade trail often wants
-  each row to hash its predecessor so alteration is detectable. We do not have
-  that. It is a schema change, a migration, and a backfill — a bigger idea than
-  a viewing screen, and it should be decided on its own merits rather than
-  smuggled in here. Flagged as a follow-on.
+- **Detection** — mutate a payload mid-table, verify reports `ok=False` and
+  identifies *that* row as first-divergent. Same for a deleted row.
+- **Canonical stability** — a payload built with keys inserted in a different
+  order hashes identically. Guards the failure mode where the chain breaks for
+  formatting reasons and trains operators to ignore the banner.
+- **Timestamp precision** — round-tripping a row through the DB does not change
+  its hash.
+- **Concurrency** — N threads calling `record_event` simultaneously produce a
+  chain that verifies, with N rows and no fork. This is the test that earns
+  §6.3; run it against SQLite with WAL enabled.
+- **Rollback** — an event recorded in a caller transaction that then rolls back
+  leaves the head unchanged and the chain intact.
+- **Backfill** — migration 0018 against a table with pre-existing rows produces
+  a chain that verifies from genesis.
+- **Manifest** — every export format carries the head hash; two exports of the
+  same filter with no writes between them carry the same head.
+- **Never blocks** — with a deliberately broken chain, `/audit/events` and
+  every export format still return successfully.
+
+## 9. Explicitly out of scope
+
+- **Periodic external anchoring.** Writing the head hash on a schedule to
+  somewhere the app cannot rewrite (an append-only file, syslog, an emailed
+  digest) is stronger than export-embedded witnesses, but needs operator setup
+  and a decision about where. The export manifest (§6.5) covers the realistic
+  audit case; revisit if a pilot site's security review asks for more.
 - **Retention interaction.** The sweeper tombstones `documents` and
   `llm_calls` blobs but never `audit_events` — the trail outlives what it
   describes, by design. Rows referencing purged blobs stay readable; the screen
