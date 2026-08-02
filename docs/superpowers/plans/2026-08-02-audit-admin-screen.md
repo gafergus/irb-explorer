@@ -430,6 +430,9 @@ Create Date: 2026-08-02
 """
 from __future__ import annotations
 
+import json
+from datetime import datetime
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -469,14 +472,15 @@ def upgrade() -> None:
     seq = 0
     for row in rows:
         seq += 1
+        # SQLite hands back JSON columns as strings and DATETIME as strings;
+        # Postgres returns parsed values. Normalise both so the backfill hash
+        # matches what compute_row_hash will produce at read time.
         payload = row.payload
         if isinstance(payload, str):
-            import json
-
             payload = json.loads(payload) if payload else {}
         timestamp = row.timestamp
         if isinstance(timestamp, str):
-            timestamp = sa.DateTime().python_type.fromisoformat(timestamp)
+            timestamp = datetime.fromisoformat(timestamp)
         digest = compute_row_hash(
             prev_hash=prev,
             event_id=row.id,
@@ -1529,8 +1533,8 @@ def build_manifest(
     }
 
 
-def _prepare(session: Session, filt: AuditFilter, redaction: str):
-    """Yield export-ready dicts, redacting when asked."""
+def _prepare(session: Session, filt: AuditFilter, redaction: str) -> Iterator[dict]:
+    """Yield export-ready dicts lazily, redacting when asked."""
     salt = get_or_create_salt() if redaction == "redacted" else ""
     for event in iter_events(session, filt):
         row = event_to_dict(event)
@@ -1538,24 +1542,31 @@ def _prepare(session: Session, filt: AuditFilter, redaction: str):
 
 
 def stream_jsonl(
-    session: Session, filt: AuditFilter, *, redaction: str
+    session: Session, filt: AuditFilter, *, redaction: str, manifest: dict | None = None
 ) -> Iterator[str]:
-    """Lossless: one event per line, payload nested and intact."""
-    rows = list(_prepare(session, filt, redaction))
-    manifest = build_manifest(
-        session, filt, redaction=redaction, row_count=len(rows)
-    )
+    """Lossless: one event per line, payload nested and intact.
+
+    ``manifest`` is passed in by the route so the header and the
+    ``audit.exported`` event agree on one head hash. Built here only when the
+    function is used directly (tests).
+    """
+    if manifest is None:
+        manifest = build_manifest(
+            session, filt, redaction=redaction, row_count=count_events(session, filt)
+        )
     yield json.dumps({"_manifest": manifest}, default=str) + "\n"
-    for row in rows:
+    for row in _prepare(session, filt, redaction):
         yield json.dumps(row, default=str) + "\n"
 
 
-def stream_csv(session: Session, filt: AuditFilter, *, redaction: str) -> Iterator[str]:
+def stream_csv(
+    session: Session, filt: AuditFilter, *, redaction: str, manifest: dict | None = None
+) -> Iterator[str]:
     """Flat columns for Excel; payload as a JSON string in the last column."""
-    rows = list(_prepare(session, filt, redaction))
-    manifest = build_manifest(
-        session, filt, redaction=redaction, row_count=len(rows)
-    )
+    if manifest is None:
+        manifest = build_manifest(
+            session, filt, redaction=redaction, row_count=count_events(session, filt)
+        )
     for key, value in manifest.items():
         yield f"# {key}: {json.dumps(value, default=str)}\n"
 
@@ -1566,7 +1577,7 @@ def stream_csv(session: Session, filt: AuditFilter, *, redaction: str) -> Iterat
     writer.writeheader()
     yield buffer.getvalue()
 
-    for row in rows:
+    for row in _prepare(session, filt, redaction):
         buffer.seek(0)
         buffer.truncate(0)
         flat = dict(row)
@@ -1575,11 +1586,16 @@ def stream_csv(session: Session, filt: AuditFilter, *, redaction: str) -> Iterat
         yield buffer.getvalue()
 ```
 
-> **Note on `list(...)`:** JSONL and CSV materialise the rows because the
-> manifest's `row_count` must be known before the first line is written. This is
-> a deliberate trade — the witness is worth more than constant memory at IRB
-> volumes. If a site ever exceeds a few hundred thousand rows, move `row_count`
-> into a trailer line instead of the header.
+Add `count_events` to the `audit.query` import at the top of the module:
+
+```python
+from audit.query import AuditFilter, count_events, iter_events
+```
+
+> **Why `count_events` and not `len(list(rows))`:** the manifest needs
+> `row_count` before the first line is written, but materialising every row to
+> get it would defeat the streaming the spec requires (§4). A `COUNT(*)` is one
+> cheap query and keeps the row iteration lazy.
 
 - [ ] **Step 4: Run tests**
 
@@ -1681,19 +1697,31 @@ class PdfTooLarge(Exception):
     """The filter selects more events than the PDF renderer will format."""
 
 
-def render_pdf(session: Session, filt: AuditFilter, *, redaction: str) -> bytes:
-    """Formatted chronology with the manifest as a cover block."""
-    rows = list(_prepare(session, filt, redaction))
-    if len(rows) > PDF_MAX_EVENTS:
+def render_pdf(
+    session: Session,
+    filt: AuditFilter,
+    *,
+    redaction: str,
+    manifest: dict | None = None,
+) -> bytes:
+    """Formatted chronology with the manifest as a cover block.
+
+    Unlike CSV/JSONL this legitimately materialises — reportlab needs the whole
+    table in memory to paginate it. That is exactly why the cap exists.
+    """
+    total = count_events(session, filt)
+    if total > PDF_MAX_EVENTS:
         raise PdfTooLarge(
-            f"This filter selects {len(rows):,} events; the PDF report is "
+            f"This filter selects {total:,} events; the PDF report is "
             f"limited to {PDF_MAX_EVENTS:,}. Narrow the date range, or export "
             "as CSV or JSONL — both are unlimited."
         )
 
-    manifest = build_manifest(
-        session, filt, redaction=redaction, row_count=len(rows)
-    )
+    rows = list(_prepare(session, filt, redaction))
+    if manifest is None:
+        manifest = build_manifest(
+            session, filt, redaction=redaction, row_count=total
+        )
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=letter, title="IRB Explorer — Audit Trail"
@@ -1923,7 +1951,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import distinct, func, select
+from sqlalchemy import String as SAString
+from sqlalchemy import cast, distinct, func, select
 
 from audit.chain import ChainReport, verify_chain
 from audit.export import PdfTooLarge, event_to_dict, render_pdf, stream_csv, stream_jsonl
@@ -1999,7 +2028,9 @@ def summary(filt: _Filter) -> Summary:
                 .order_by(func.count().desc())
             )
         ]
-        day = func.substr(func.cast(base.c.timestamp, __import__("sqlalchemy").String), 1, 10)
+        # Date bucket as a string prefix — portable across SQLite and Postgres
+        # without either backend's date-truncation dialect.
+        day = func.substr(cast(base.c.timestamp, SAString), 1, 10)
         by_day = [
             {"day": row[0], "count": row.n}
             for row in s.execute(
@@ -2054,11 +2085,16 @@ def export(
     """Stream the filtered record. Scope always follows the current filter."""
     with SessionLocal() as s:
         total = count_events(s, filt)
-        head = verify_chain(s).head_hash
+        # Build the manifest ONCE, here. The streaming body runs later in its
+        # own session, by which point the audit.exported event below has landed
+        # and moved the head — so a manifest built inside the stream would
+        # disagree with the head recorded in the export's own audit event.
+        manifest = build_manifest(s, filt, redaction=redaction, row_count=total)
+        head = manifest["head_hash"]
 
         if format == "pdf":
             try:
-                body = render_pdf(s, filt, redaction=redaction)
+                body = render_pdf(s, filt, redaction=redaction, manifest=manifest)
             except PdfTooLarge as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -2086,7 +2122,9 @@ def export(
     def _generate():
         with SessionLocal() as session:
             streamer = stream_csv if format == "csv" else stream_jsonl
-            yield from streamer(session, filt, redaction=redaction)
+            yield from streamer(
+                session, filt, redaction=redaction, manifest=manifest
+            )
 
     media = "text/csv" if format == "csv" else "application/x-ndjson"
     return StreamingResponse(_generate(), media_type=media, headers=disposition)
@@ -2667,6 +2705,22 @@ git commit -m "docs(audit): record the audit screen + hash chain in CLAUDE.md an
 
 **Type consistency:** `AuditFilter` fields match between `src/audit/query.py` (Task 6), the `_filter` dependency (Task 10) and `AuditFilterState` (Task 11). `redaction` is `"full" | "redacted"` everywhere. `ChainReport` is defined in Task 5 and used as a response model in Task 10. `event_to_dict` is defined in Task 8 and consumed in Task 10.
 
+**Pre-flight fixes applied before execution (2026-08-02):**
+- `stream_csv`/`stream_jsonl` originally materialised every row via `list()` to
+  learn `row_count` for the manifest — directly contradicting spec §4's
+  streaming requirement. Now `count_events` supplies the count and row
+  iteration stays lazy. `render_pdf` still materialises, which is legitimate:
+  reportlab needs the whole table to paginate, and that is what the cap is for.
+- The export route built the manifest inside the streaming body, which runs
+  *after* the `audit.exported` event lands and moves the head — so the manifest
+  and the export's own audit event disagreed on the head hash. The route now
+  builds the manifest once and passes it to the streamer.
+- Task 10's `by_day` used an inline `__import__("sqlalchemy").String`; replaced
+  with a proper module import.
+- Task 3's migration used `sa.DateTime().python_type.fromisoformat`; replaced
+  with a plain `datetime.fromisoformat` and a comment on why SQLite needs it.
+
 **Known follow-ups (not defects):**
-- `stream_csv`/`stream_jsonl` materialise rows so the manifest can carry `row_count` up front — noted inline in Task 8 with the fix if volume ever demands it.
-- The `by_day` grouping in Task 10 uses `substr(cast(timestamp))`, which works on SQLite and Postgres but is not the prettiest SQL. Revisit if a third backend appears.
+- The `by_day` grouping uses `substr(cast(timestamp))`, portable across SQLite
+  and Postgres without either backend's date-truncation dialect. Revisit if a
+  third backend appears.
