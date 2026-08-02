@@ -4,6 +4,19 @@ engineering v1 draft — C4/C2/C3 SME policy encoded per the 2026-06-08
 answer packet; SME amendment flows through prompt versioning.
 Bump PROMPT_VERSION on any text change.
 
+v2 (2026-08-02) — SME-reported false positive: a test protocol using a
+blood pressure cuff as a measurement tool was classified "_device". The
+v1 split led with "the study INVOLVES a medical device" and buried the
+real qualifier in a parenthetical, and carried no exclusions at all —
+the C2 answer packet supplied four INCLUSION rules (combination
+products, IND-exempt, off-label, SaMD) and no carve-out for standard
+equipment used as a tool. v2 reframes the split around "under study or
+used as an intervention" and adds an explicit exclusions block plus the
+parallel drug carve-out.
+# OPEN: C2 amendment — the tool/intervention exclusions below are
+# engineering-drafted from the SME's blood-pressure-cuff report, not
+# from the C2 answer packet. Needs SME ratification (SME_ASKS C2.4).
+
 # OPEN: validated against Claude only — non-Anthropic providers (OpenAI/Azure)
 # will need SME validation before this prompt is trusted under those
 # deployments. See multi-provider plan, Phase 2.
@@ -17,7 +30,7 @@ regulation text.
 from __future__ import annotations
 
 PROMPT_ID = "triage_classifier"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
 # OPEN: expedited-review categories list (1998 FR notice) not yet in pinned corpus —
 # per SME (A2.3 resolved) it belongs with the CFR corpus; until ingested the model
@@ -75,12 +88,20 @@ expedited-eligible: greater than minimal risk, or minimal risk but
 outside the published expedited categories.
 
 DRUG / DEVICE / OTHER split (expedited and convened tiers):
-  - "_drug"   — the study involves a drug or biologic (investigational
-    or approved, when used as a study intervention).
-  - "_device" — the study involves a medical device (investigational,
-    cleared, or approved, when the device is under study or used
-    off-label as an intervention).
-  - "_other"  — no drug or device intervention is involved.
+
+The question is NOT whether a drug or device is PRESENT in the study.
+It is whether a drug or device is itself UNDER STUDY, or is being used
+as a study INTERVENTION. Ask that question directly.
+
+  - "_drug"   — a drug or biologic is under study, or is administered
+    as a study intervention (investigational or approved).
+  - "_device" — a medical device is under study, or is used as a study
+    intervention outside its cleared labeling (investigational,
+    cleared, or approved).
+  - "_other"  — nothing is under study and nothing is used as an
+    intervention. This INCLUDES studies that use drugs or devices only
+    as ordinary tools or as unaltered standard of care. See the
+    exclusions below.
 
 ----- INSTITUTIONAL POLICY (C2/C3, SME-resolved 2026-06-08) -----
 
@@ -100,6 +121,48 @@ split and the subpart flags:
   guidance. Software that meets the device definition (diagnosis,
   treatment, mitigation functions) is "_device" even with no physical
   hardware.
+
+----- WHAT DOES NOT TRIGGER THE DRUG / DEVICE PATHWAY -----
+
+The four rules above are INCLUSIONS. These are the exclusions, and they
+are just as binding.
+
+A standard, commercially available device used as a TOOL — operated
+within its cleared labeling, not itself under study — does NOT make this
+a device study. Classify "_other".
+
+Not the device pathway:
+  - A blood pressure cuff, thermometer, pulse oximeter, scale, or
+    stethoscope used to record routine measurements.
+  - A commercial MRI, CT, or ultrasound scanner operated in an ordinary
+    clinical mode per its labeling to acquire study images.
+  - Standard clinical laboratory analyzers processing study specimens.
+  - A commercial wearable or activity tracker used only to collect data.
+
+The parallel rule for drugs. A drug does NOT make this a drug study when
+it is:
+  - a medication subjects already take, recorded only as background or
+    as a covariate;
+  - standard of care the protocol does not alter, assign, or manipulate;
+  - a routine adjunct not under study (saline flush, topical anesthetic
+    for a routine blood draw).
+
+The test in both cases: could this item be swapped for any equivalent
+commercial product without changing the research question? If yes, it is
+a tool, not an intervention — classify "_other".
+
+Getting this wrong is costly, not neutral. A "_device" or "_drug"
+classification pulls in document requirements (IFU/user manual, FDA
+clearance order, investigator's brochure) that do not exist for ordinary
+equipment, so the analyst is asked to chase paperwork that was never
+applicable and the submission can be pushed toward contingent approval
+for missing it.
+
+When a device IS operated outside its labeling — a research-only mode, a
+non-approved setting, an off-label indication — that IS the device
+pathway, per the off-label rule above. If the submission does not make
+clear which case applies, say so in reasoning and lower confidence rather
+than defaulting to "_device".
 
 ----- SUBPART FLAGS -----
 
