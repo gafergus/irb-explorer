@@ -26,6 +26,7 @@ from branding.pipeline import extract_and_score
 from config import get_settings
 from db.models import BrandAsset, BrandKitVersion, InstitutionBrand
 from db.session import SessionLocal
+from urls import ensure_scheme
 
 router = APIRouter()
 
@@ -66,16 +67,13 @@ def _supply_missing_scheme(value: object) -> object:
     "Extraction failed (422)." with nothing to act on.
 
     Only a *missing* scheme is supplied; an explicit `http://` is left alone
-    rather than silently upgraded.
+    rather than silently upgraded (see :mod:`urls`).
     """
     if not isinstance(value, str):
         return value
-    text = value.strip()
-    if not text:
-        return None
-    if "://" not in text:
-        return f"https://{text}"
-    return text
+    # Blank means "absent" here — guidelines_url is optional, and an empty
+    # string would otherwise fail HttpUrl validation instead of being skipped.
+    return ensure_scheme(value) or None
 
 
 class ExtractRequest(BaseModel):
