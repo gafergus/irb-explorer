@@ -8,10 +8,13 @@ happened and when.
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from audit.chain import append_to_chain
 from db.models import AuditEvent
 from db.session import SessionLocal
 
@@ -34,6 +37,14 @@ def record_event(
             user_id=user_id,
             payload=payload or {},
         )
+        # The hash covers id and timestamp, so both must be settled BEFORE
+        # chaining — SQLAlchemy would otherwise assign them at flush time and
+        # the stored hash would not match the stored row.
+        if event.id is None:
+            event.id = str(uuid.uuid4())
+        if event.timestamp is None:
+            event.timestamp = datetime.utcnow()
+        append_to_chain(s, event)
         s.add(event)
         if own_session:
             s.commit()
