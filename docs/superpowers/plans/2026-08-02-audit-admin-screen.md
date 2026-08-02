@@ -761,17 +761,87 @@ Replace the body of the `try:` block in `record_event`:
 
 Add `import uuid` and `from datetime import datetime` to the imports.
 
-- [ ] **Step 5: Run tests**
+- [ ] **Step 5: Close the six unchained write paths in `src/api/studies.py`**
+
+**Added 2026-08-02 after a Task 3 review finding.** The plan assumed
+`record_event` was the only writer to `audit_events`. It is not:
+`src/api/studies.py` constructs `AuditEvent` directly in **six** places
+(lines ~70, ~186, ~237, ~326, ~346, ~359), including `study.created`, which
+fires on the most common operation in the app. Left alone, those rows land
+with NULL `seq`/`prev_hash`/`row_hash`, and `verify_chain` reports a broken
+chain on any database where a study was ever created — a false tamper alarm
+on day one.
+
+All six pass only `event_type`, `payload`, and sometimes `submission_id`,
+which `record_event` already accepts. Convert each:
+
+```python
+# before
+session.add(
+    AuditEvent(
+        event_type="study.created",
+        payload={"study_id": study.id, "initial_submission_id": initial.id},
+    )
+)
+
+# after
+record_event(
+    event_type="study.created",
+    payload={"study_id": study.id, "initial_submission_id": initial.id},
+    session=session,
+)
+```
+
+Sites that pass `submission_id=submission.id` keep it as a `record_event`
+keyword. Add `from audit.log import record_event` to the imports and remove
+the now-unused `AuditEvent` import if nothing else in the file uses it.
+
+`record_event(session=...)` flushes without committing, so the existing
+`session.commit()` calls still own the transaction — behaviour is unchanged
+apart from the rows now being chained.
+
+- [ ] **Step 6: Add the structural guard**
+
+Append to `tests/audit/test_chain_writes.py`:
+
+```python
+def test_record_event_is_the_only_writer_in_src():
+    """No production code may construct AuditEvent directly.
+
+    A direct construction bypasses chaining and lands a row with NULL
+    seq/prev_hash/row_hash, which makes verify_chain report tampering that
+    never happened. src/api/studies.py had six such sites before the chain
+    landed; this test is why they cannot come back.
+
+    Tests are exempt: fixtures legitimately insert synthetic audit rows.
+    """
+    src = Path(__file__).resolve().parents[2] / "src"
+    offenders: list[str] = []
+    for path in src.rglob("*.py"):
+        if path.name == "log.py" and path.parent.name == "audit":
+            continue  # the one sanctioned writer
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            if "AuditEvent(" in line and "class AuditEvent" not in line:
+                offenders.append(f"{path.relative_to(src)}:{lineno}")
+    assert not offenders, (
+        "AuditEvent constructed outside audit/log.py — these rows would be "
+        f"unchained: {offenders}"
+    )
+```
+
+Add `from pathlib import Path` to that file's imports.
+
+- [ ] **Step 7: Run tests**
 
 Run: `make test`
 Expected: PASS, including `test_concurrent_writers_do_not_fork_the_chain`.
 
 If that test is flaky, the pragmas from Task 1 are not applying — verify with `PRAGMA journal_mode` before changing anything here.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add src/audit/chain.py src/audit/log.py tests/audit/test_chain_writes.py
+git add src/audit/chain.py src/audit/log.py src/api/studies.py tests/audit/test_chain_writes.py
 git commit -m "feat(audit): chain every event under a serialized head lock"
 ```
 
