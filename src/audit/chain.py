@@ -125,3 +125,68 @@ def append_to_chain(session: Session, event: AuditEvent) -> None:
     head.head_hash = event.row_hash
     head.seq = event.seq
     head.updated_at = datetime.utcnow()
+
+
+from pydantic import BaseModel
+
+
+class ChainReport(BaseModel):
+    """Result of walking the chain. ``ok`` false means investigate, not halt."""
+
+    ok: bool
+    rows_checked: int
+    first_divergent_id: str | None = None
+    first_divergent_at: datetime | None = None
+    head_hash: str
+    seq: int
+
+
+def verify_chain(session: Session) -> ChainReport:
+    """Recompute every row hash in ``seq`` order and report the first break.
+
+    Linear and cheap — seconds for 50k rows. Stops reporting at the FIRST
+    divergence because everything after it is necessarily broken too; naming
+    one row is actionable, naming 40,000 is not.
+    """
+    rows = session.execute(
+        select(AuditEvent).order_by(AuditEvent.seq)
+    ).scalars()
+
+    prev = GENESIS_HASH
+    checked = 0
+    for row in rows:
+        checked += 1
+        expected = compute_row_hash(
+            prev_hash=prev,
+            event_id=row.id,
+            timestamp=row.timestamp,
+            user_id=row.user_id,
+            user_id_fk=row.user_id_fk,
+            submission_id=row.submission_id,
+            event_type=row.event_type,
+            payload=row.payload,
+        )
+        if expected != row.row_hash or row.prev_hash != prev:
+            head = session.get(AuditChainHead, 1)
+            return ChainReport(
+                ok=False,
+                rows_checked=checked,
+                first_divergent_id=row.id,
+                first_divergent_at=row.timestamp,
+                head_hash=head.head_hash if head else GENESIS_HASH,
+                seq=head.seq if head else 0,
+            )
+        prev = row.row_hash
+
+    head = session.get(AuditChainHead, 1)
+    stored_head = head.head_hash if head else GENESIS_HASH
+    # A deleted TAIL row leaves every surviving row self-consistent, so the
+    # only evidence is the head pointing somewhere the table no longer reaches.
+    ok = stored_head == prev
+    return ChainReport(
+        ok=ok,
+        rows_checked=checked,
+        first_divergent_id=None if ok else "tail",
+        head_hash=stored_head,
+        seq=head.seq if head else 0,
+    )
