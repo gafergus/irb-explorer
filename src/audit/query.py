@@ -26,6 +26,9 @@ class AuditFilter(BaseModel):
     submission_id: str | None = None
     user: str | None = None
     payload_contains: str | None = None
+    # Note: payload_contains searches the entire serialized JSON payload,
+    # including both keys and values. A search for "model" matches both
+    # {"model": "opus"} and {"response_model": "claude"}.
 
 
 def build_query(filt: AuditFilter) -> Select:

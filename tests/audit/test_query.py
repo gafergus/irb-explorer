@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from audit.log import record_event
-from audit.query import AuditFilter, count_events, fetch_page
+from audit.query import AuditFilter, build_query, count_events, fetch_page, iter_events
 from db.session import SessionLocal
 
 
@@ -76,3 +76,54 @@ def test_pagination_walks_every_row_exactly_once():
                 break
     assert len(seen) == 4
     assert len(set(seen)) == 4
+
+
+def test_namespace_glob_is_a_prefix_match_not_a_substring_match():
+    """A mid-string occurrence must NOT match.
+
+    Without this counterexample, startswith("juris.") and contains("juris.")
+    are indistinguishable and the glob test passes either way.
+    """
+    _seed()
+    record_event(event_type="sub.juris.impostor", payload={})
+    assert _count(event_types=["juris.*"]) == 2  # not 3
+
+
+def test_pagination_when_total_is_an_exact_multiple_of_page_size():
+    """The limit+1 probe must not yield a phantom empty final page."""
+    _seed()  # 4 events
+    with SessionLocal() as s:
+        rows, cursor = fetch_page(s, AuditFilter(), cursor=None, limit=4)
+    assert len(rows) == 4
+    assert cursor is None
+
+
+def test_iter_events_streams_chronologically_and_respects_the_filter():
+    """iter_events is the export half of "what you see is what you download".
+
+    It orders ASCENDING (an exported record reads as a chronology) while
+    build_query orders DESCENDING (the screen reads newest-first). The
+    .order_by(None) reset is what stops those stacking — without a test, a
+    refactor that drops it ships exports in the wrong order silently.
+    """
+    _seed()
+    with SessionLocal() as s:
+        seqs = [e.seq for e in iter_events(s, AuditFilter())]
+    assert seqs == sorted(seqs), "export order must be chronological (ascending)"
+
+    with SessionLocal() as s:
+        types = [
+            e.event_type
+            for e in iter_events(s, AuditFilter(event_types=["juris.*"]))
+        ]
+    assert types == ["juris.gate_ran", "juris.gate_decided"]
+
+
+def test_iter_events_and_build_query_select_the_same_rows():
+    """The invariant at module level: one filter, one set of events."""
+    _seed()
+    filt = AuditFilter(submission_id="sub-1")
+    with SessionLocal() as s:
+        browsed = {e.id for e in s.execute(build_query(filt)).scalars()}
+        exported = {e.id for e in iter_events(s, filt)}
+    assert browsed == exported
