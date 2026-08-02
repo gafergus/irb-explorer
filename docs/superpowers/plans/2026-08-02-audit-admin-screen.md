@@ -2468,12 +2468,68 @@ function AuditPanel() {
 }
 ```
 
-- [ ] **Step 5: Typecheck**
+- [ ] **Step 5: Write the component + serialisation tests**
 
-Run: `cd frontend && npx tsc --noEmit`
-Expected: exit 0.
+**Added 2026-08-02.** The plan originally verified this task with `tsc --noEmit`
+alone. The repo already has a vitest setup (`npm test`, and existing tests at
+`frontend/src/components/BrandBand.test.tsx` / `BrandLogo.test.tsx`), so
+type-checking-only falls short of the convention. Follow those files' style:
+`import { describe, it, expect } from "vitest"`, `@testing-library/react`.
 
-- [ ] **Step 6: Commit**
+Create `frontend/src/components/audit/AuditFilterBar.test.tsx`:
+
+```tsx
+import { describe, it, expect } from "vitest";
+import { auditExportUrl, auditFilterParams, EMPTY_AUDIT_FILTER } from "@/hooks/useAdmin";
+import type { AuditFilterState } from "@/hooks/useAdmin";
+
+const FILTER: AuditFilterState = {
+  event_types: ["juris.*", "llm.call"],
+  submission_id: "sub-1",
+  payload_contains: "opus",
+};
+
+describe("auditFilterParams", () => {
+  it("repeats event_types so the backend binds them as a list", () => {
+    const p = auditFilterParams(FILTER);
+    expect(p.getAll("event_types")).toEqual(["juris.*", "llm.call"]);
+  });
+
+  it("omits absent fields rather than sending empty strings", () => {
+    const p = auditFilterParams(EMPTY_AUDIT_FILTER);
+    expect(p.has("submission_id")).toBe(false);
+    expect(p.has("start")).toBe(false);
+  });
+});
+
+describe("auditExportUrl", () => {
+  it("carries the SAME filter the browse query uses", () => {
+    // This is the frontend half of "what you see is what you download":
+    // the export URL must not drift from the params the events query sends.
+    const browse = auditFilterParams(FILTER);
+    const url = new URL(auditExportUrl(FILTER, "csv", "full"), "http://x");
+    for (const key of new Set(browse.keys())) {
+      expect(url.searchParams.getAll(key)).toEqual(browse.getAll(key));
+    }
+  });
+
+  it("adds format and redaction without disturbing the filter", () => {
+    const url = new URL(auditExportUrl(FILTER, "jsonl", "redacted"), "http://x");
+    expect(url.searchParams.get("format")).toBe("jsonl");
+    expect(url.searchParams.get("redaction")).toBe("redacted");
+    expect(url.searchParams.get("submission_id")).toBe("sub-1");
+  });
+});
+```
+
+- [ ] **Step 6: Run the frontend tests and the typecheck**
+
+```bash
+cd frontend && npm test && npx tsc --noEmit
+```
+Expected: new tests pass, existing `BrandBand` / `BrandLogo` tests still pass, `tsc` exits 0.
+
+- [ ] **Step 7: Commit**
 
 ```bash
 git add frontend/src/hooks/useAdmin.ts frontend/src/components/audit/ frontend/src/pages/AdminPage.tsx frontend/src/api/types.gen.ts
@@ -2712,14 +2768,54 @@ import { EMPTY_AUDIT_FILTER, useAuditEvents, useAuditVerify } from "@/hooks/useA
 import type { AuditFilterState } from "@/hooks/useAdmin";
 ```
 
-- [ ] **Step 5: Typecheck and verify in the app**
+- [ ] **Step 5: Write the integrity-banner test**
 
-Run: `cd frontend && npx tsc --noEmit`
-Expected: exit 0.
+**Added 2026-08-02** alongside Task 11's test step. The banner is the entire
+user-visible surface of tamper detection — if it silently fails to render, the
+chain might as well not exist.
+
+Create `frontend/src/components/audit/AuditExport.test.tsx`:
+
+```tsx
+import { describe, it, expect } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { AuditExport } from "./AuditExport";
+import { EMPTY_AUDIT_FILTER } from "@/hooks/useAdmin";
+
+describe("AuditExport", () => {
+  it("states plainly what is about to leave the instance", () => {
+    render(<AuditExport filter={EMPTY_AUDIT_FILTER} total={1284} />);
+    expect(screen.getByText(/1,284 events/)).toBeInTheDocument();
+    // Full is the default, so the warning must name what full includes.
+    expect(screen.getByText(/names, emails and filenames/)).toBeInTheDocument();
+  });
+
+  it("offers all three formats", () => {
+    render(<AuditExport filter={EMPTY_AUDIT_FILTER} total={3} />);
+    for (const fmt of ["CSV", "JSONL", "PDF"]) {
+      expect(screen.getByText(fmt)).toBeInTheDocument();
+    }
+  });
+
+  it("labels the redaction control for screen readers", () => {
+    render(<AuditExport filter={EMPTY_AUDIT_FILTER} total={3} />);
+    // Native <select> needs aria-label AND title per the repo's a11y rule.
+    const select = screen.getByLabelText("Export redaction mode");
+    expect(select).toHaveAttribute("title", "Export redaction mode");
+  });
+});
+```
+
+- [ ] **Step 6: Run the frontend tests and typecheck, then verify in the app**
+
+```bash
+cd frontend && npm test && npx tsc --noEmit
+```
+Expected: all pass, `tsc` exits 0.
 
 Then run `make dev` and `cd frontend && npm run dev`, visit `http://localhost:5173/admin`, open the Audit tab, and confirm: events list, namespace chips filter, the count updates, and CSV downloads with a `#` manifest header.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 git add frontend/src/components/audit/ frontend/src/pages/AdminPage.tsx
