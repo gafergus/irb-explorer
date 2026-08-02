@@ -141,3 +141,10 @@ class TelemetrySettings(BaseModel):
     consent_recorded_at: datetime | None = None
     consent_clause_version: str | None = None
     instance_id: str | None = None
+
+
+class AuditSettings(BaseModel):
+    """Audit-export settings. The salt makes redacted hashes stable per
+    instance and meaningless across instances."""
+
+    hmac_salt: str = ""
