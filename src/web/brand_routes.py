@@ -13,7 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, HttpUrl, field_validator
 from sqlalchemy import select
 
 from audit.log import record_event
@@ -55,9 +55,36 @@ _EnabledAndAdmin = Annotated[None, Depends(_require_admin_enabled)]
 _Admin = Annotated[AuthUser, Depends(require_admin)]
 
 
+def _supply_missing_scheme(value: object) -> object:
+    """Accept a bare domain (`nyspi.org`) where a URL is expected.
+
+    The wizard asks for "the institution's website URL" and operators type what
+    they'd type into a browser bar. Without this, `HttpUrl` rejects it at
+    REQUEST-VALIDATION time — before the route body runs — so the response is a
+    422 whose `detail` is Pydantic's list of errors rather than a string. The
+    frontend only rendered string details, so the operator saw a contentless
+    "Extraction failed (422)." with nothing to act on.
+
+    Only a *missing* scheme is supplied; an explicit `http://` is left alone
+    rather than silently upgraded.
+    """
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text:
+        return None
+    if "://" not in text:
+        return f"https://{text}"
+    return text
+
+
 class ExtractRequest(BaseModel):
     url: HttpUrl
     guidelines_url: HttpUrl | None = None
+
+    _normalize_urls = field_validator("url", "guidelines_url", mode="before")(
+        _supply_missing_scheme
+    )
 
 
 @router.post("/api/admin/brand/extract")

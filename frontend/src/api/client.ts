@@ -2,6 +2,34 @@ import type { components } from "./types.gen";
 
 export type DocumentOut = components["schemas"]["DocumentOut"];
 
+/**
+ * Read a human-readable message out of a FastAPI error body.
+ *
+ * `detail` has two shapes and both must be handled. Routes that raise
+ * `HTTPException` give a plain string ("The headless browser could not be
+ * started."). Pydantic REQUEST-VALIDATION failures give a list of error
+ * objects instead — and those 422s never reach the route body, so a
+ * string-only reader silently discarded the one message that said what was
+ * actually wrong (e.g. typing `nyspi.org` without a scheme).
+ */
+export function readErrorDetail(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const detail = (body as { detail?: unknown }).detail;
+  if (typeof detail === "string") return detail;
+  if (!Array.isArray(detail)) return null;
+  const messages = detail
+    .map((e) => {
+      if (!e || typeof e !== "object") return null;
+      const { msg, loc } = e as { msg?: unknown; loc?: unknown };
+      if (typeof msg !== "string") return null;
+      // loc is like ["body", "url"] — name the offending field when we can.
+      const field = Array.isArray(loc) ? loc.filter((p) => p !== "body").join(".") : "";
+      return field ? `${field}: ${msg}` : msg;
+    })
+    .filter((m): m is string => Boolean(m));
+  return messages.length ? messages.join("; ") : null;
+}
+
 export type BrandKit = {
   primary: string; secondary: string; accent: string;
   surface: string; surface_alt: string; text: string; text_muted: string;
@@ -47,11 +75,7 @@ export async function postBrandExtract(url: string, guidelines_url?: string): Pr
     body: JSON.stringify({ url, guidelines_url: guidelines_url || null }),
   });
   if (!r.ok) {
-    // Surface the server's message (e.g. the 503 "browser unavailable" detail).
-    const detail = await r
-      .json()
-      .then((b) => (b && typeof b.detail === "string" ? b.detail : null))
-      .catch(() => null);
+    const detail = await r.json().then(readErrorDetail).catch(() => null);
     throw new Error(detail ?? `Extraction failed (${r.status}).`);
   }
   return r.json();
