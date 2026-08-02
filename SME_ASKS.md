@@ -20,7 +20,7 @@ Items marked 🔴 are **rate-limiters** — engineering cannot reasonably ship t
 
 ### A1. Validate the 16 review checks and their citations
 
-**Status:** **RESOLVED 2026-06-08** — all 16 check citations confirmed per SME answer packet (Rossano/Scotti 06.08.26); no check split, merged, or renamed (A1.2 Q7: "No"). Kept for traceability.
+**Status:** **RESOLVED 2026-06-08** — all 16 check citations confirmed per SME answer packet (Rossano/Scotti 06.08.26); no check split, merged, or renamed (A1.2 Q7: "No"). **REOPENED IN PART 2026-08-02 — see A1.4.**
 **Blocks:** R3 (jurisdictional gates), R5 (review runner)
 **Files:** `corpus/check_to_section.yaml`, source-of-truth in SME_REVIEW.md §2.1–§2.6
 
@@ -32,8 +32,8 @@ This is the verbatim content of `corpus/check_to_section.yaml`. Engineering modi
 
 | Check ID | Citations | What the system asks |
 |---|---|---|
-| `risks_minimized` | 45 CFR 46.111(a)(1), (a)(2) | Risks to subjects are minimized by using procedures consistent with sound research design and that do not unnecessarily expose subjects to risk, and by using procedures already being performed for diagnostic or treatment purposes when appropriate. |
-| `risks_reasonable_to_benefits` | 45 CFR 46.111(a)(2) | Risks to subjects are reasonable in relation to anticipated benefits to subjects, if any, and the importance of the knowledge that may reasonably be expected to result. |
+| `risks_minimized` | 45 CFR 46.111(a)(1) | Risks to subjects are minimized: (i) by using procedures consistent with sound research design that do not unnecessarily expose subjects to risk, and (ii) whenever appropriate, by using procedures already being performed on the subjects for diagnostic or treatment purposes. **(corrected 2026-08-02 — was (a)(1) + (a)(2); see A1.4)** |
+| `risks_reasonable_to_benefits` | 45 CFR 46.111(a)(2) | Risks to subjects are reasonable in relation to anticipated benefits, if any, to subjects, and the importance of the knowledge that may reasonably be expected to result. The IRB considers only risks and benefits resulting from the research, as distinguished from therapies subjects would receive anyway; long-range effects of applying the knowledge gained are outside its purview. **(criterion text completed 2026-08-02; see A1.4)** |
 | `equitable_selection` | 45 CFR 46.111(a)(3) | Selection of subjects is equitable, taking into account the purposes of the research and the setting in which it will be conducted. |
 | `informed_consent` | 45 CFR 46.111(a)(4), 46.116 | Informed consent will be sought from each prospective subject or the subject's legally authorized representative, in accordance with and to the extent required by § 46.116. |
 | `documentation_of_consent` | 45 CFR 46.111(a)(5), 46.117 | Informed consent will be appropriately documented or appropriately waived in accordance with § 46.117. |
@@ -97,6 +97,65 @@ The third gate's citation lands in `corpus/ohrp_guidance/` once the SMEs choose 
 5. For each determination outcome (7 outcomes): is the citation anchor right for the letter?
 6. For each post-approval trigger (3 triggers): is the citation right?
 7. Should any check be split, merged, renamed, or have additional citations added?
+
+#### A1.4 — § 46.111 risk-criteria corrections (2026-08-02) — PENDING RATIFICATION
+
+**Status:** OPEN — engineering has applied three corrections; SME sign-off
+requested. `corpus/check_to_section.yaml` is SME-owned for citation content,
+so these ship marked pending until confirmed.
+**Trigger:** SME report — ".111 criteria — Risk (approval criteria) was left
+out or incorrect."
+
+Engineering audited § 46.111 against the shipped checks and found three
+distinct defects. All three are fixed on `main`; each is described below with
+what changed and why, for ratification or reversal.
+
+**1. `risks_reasonable_to_benefits` — criterion was materially incomplete.**
+The prompt stated only the first sentence of (a)(2). The regulation's two
+limiting clauses were absent from the text the model was told to apply:
+
+> …the IRB should consider **only those risks and benefits that may result
+> from the research** (as distinguished from risks and benefits of therapies
+> subjects would receive even if not participating in the research). The IRB
+> **should not consider possible long-range effects** of applying knowledge
+> gained in the research…
+
+Both are now restored verbatim. `PROMPT_VERSION` → `v2`. This is the most
+consequential of the three: without those clauses the check had no instruction
+to exclude standard-of-care risk, which is the dominant false-positive mode for
+this criterion (and directly relevant to the still-open D1 Q4 ask).
+
+**2. `risks_minimized` — cited a criterion belonging to another check.**
+Listed both (a)(1) and (a)(2); (a)(2) is the risk/benefit criterion owned by
+`risks_reasonable_to_benefits`. Every other check maps 1:1 to its own
+subsection. Now cites (a)(1) only, with the (i)/(ii) prongs stated verbatim.
+`PROMPT_VERSION` → `v2`.
+
+Secondary effect worth noting: because subsection IDs resolve to the parent
+section file, citing both caused the **full § 46.111 text to be injected twice**
+into that check's prompt. Now injected once.
+
+**3. `exempt_eligibility` — § 46.111(a)(8) was cited nowhere in the system.**
+The check's description claimed to cover "any required limited IRB review
+elements," but cited only § 46.104. (a)(8) is the one criteria set that
+*replaces* the (a)(1)–(7) determinations rather than supplementing them — for
+§ 46.104(d)(7) broad consent the IRB instead makes three specific
+determinations about broad consent, its documentation, and storage changes.
+Now cited and stated. `PROMPT_VERSION` → `v2`.
+
+**Questions for the SME:**
+
+1. Confirm the three corrections above, particularly #1 — is restoring the two
+   limiting clauses the right read of what was "left out"?
+2. Was there a *fourth* risk-criteria problem we did not find? The original
+   report was brief and we would rather ask than assume.
+3. #3 raises a scope question: should limited IRB review be its **own** check
+   with its own routing, rather than a clause inside `exempt_eligibility`? It
+   is the only place in .111 where the criteria set is substituted wholesale,
+   so it may deserve its own prompt. That is a build decision we have not made.
+4. Note for the severity rubric (A5): major/minor is currently described as
+   failing "a .111(a)(1)–(7) or (b) criterion," which omits (a)(8). Should an
+   (a)(8) failure under limited IRB review carry the same severity semantics?
 
 ---
 

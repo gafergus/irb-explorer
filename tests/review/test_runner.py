@@ -26,6 +26,7 @@ from db.models import (
     SubmissionStage,
 )
 from db.session import SessionLocal
+from llm.prompts import check_shared
 from review.runner import (
     REQUIRED_DOCS_CHECK_ID,
     ReviewRunnerError,
@@ -194,7 +195,9 @@ def test_happy_convened_writes_checks_findings_signals_and_audits():
     fc = checks[failing_check_id]
     assert fc.outcome == "fail_major"
     assert fc.llm_call_id is not None
-    assert fc.prompt_version == "v1"
+    # Assert the row records the check's OWN prompt version rather than a
+    # literal — per-check versions diverge as prompts are revised.
+    assert fc.prompt_version == check_shared.get_prompt(failing_check_id).PROMPT_VERSION
     assert fc.citation_section_id is not None
 
     # one Finding for the failing check; passing checks produce none.
