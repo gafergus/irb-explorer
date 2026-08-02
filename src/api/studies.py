@@ -26,7 +26,6 @@ from api.stages import derive_current_stage, get_stages, initialize_stages
 from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user
 from db.models import (
-    AuditEvent,
     DocumentKind,
     StageApplicability,
     StageName,
@@ -66,11 +65,10 @@ def create_study(
 
     initialize_stages(session, initial.id)
 
-    session.add(
-        AuditEvent(
-            event_type="study.created",
-            payload={"study_id": study.id, "initial_submission_id": initial.id},
-        )
+    record_event(
+        event_type="study.created",
+        payload={"study_id": study.id, "initial_submission_id": initial.id},
+        session=session,
     )
     session.commit()
     session.refresh(study)
@@ -182,11 +180,10 @@ def patch_study(
         changed.append("description")
 
     if changed:
-        session.add(
-            AuditEvent(
-                event_type="study.details_updated",
-                payload={"study_id": study.id, "fields_changed": changed},
-            )
+        record_event(
+            event_type="study.details_updated",
+            payload={"study_id": study.id, "fields_changed": changed},
+            session=session,
         )
     session.commit()
     session.refresh(study)
@@ -233,16 +230,15 @@ async def attach_document_to_study(
     document = attach_document(
         session, submission, kind=kind_enum, filename=file.filename, data=data
     )
-    session.add(
-        AuditEvent(
-            event_type="study.document_attached",
-            payload={
-                "study_id": study.id,
-                "submission_id": submission.id,
-                "document_id": document.id,
-                "kind": kind,
-            },
-        )
+    record_event(
+        event_type="study.document_attached",
+        payload={
+            "study_id": study.id,
+            "submission_id": submission.id,
+            "document_id": document.id,
+            "kind": kind,
+        },
+        session=session,
     )
     session.commit()
     session.refresh(document)
@@ -322,17 +318,16 @@ def submit_for_review(
     )
     intake.applicability = StageApplicability.APPLICABLE
     intake.completed_at = now
-    session.add(
-        AuditEvent(
-            submission_id=submission.id,
-            event_type="stage.intake_completed",
-            payload={
-                "study_id": study.id,
-                "submission_id": submission.id,
-                "previous_applicability": "applicable",
-                "completed_at": now.isoformat(),
-            },
-        )
+    record_event(
+        submission_id=submission.id,
+        event_type="stage.intake_completed",
+        payload={
+            "study_id": study.id,
+            "submission_id": submission.id,
+            "previous_applicability": "applicable",
+            "completed_at": now.isoformat(),
+        },
+        session=session,
     )
 
     juris = (
@@ -342,24 +337,22 @@ def submit_for_review(
     )
     juris.applicability = StageApplicability.APPLICABLE
     juris.entered_at = now
-    session.add(
-        AuditEvent(
-            submission_id=submission.id,
-            event_type="stage.juris_entered",
-            payload={
-                "study_id": study.id,
-                "submission_id": submission.id,
-                "applicability": "applicable",
-                "entered_at": now.isoformat(),
-            },
-        )
+    record_event(
+        submission_id=submission.id,
+        event_type="stage.juris_entered",
+        payload={
+            "study_id": study.id,
+            "submission_id": submission.id,
+            "applicability": "applicable",
+            "entered_at": now.isoformat(),
+        },
+        session=session,
     )
 
-    session.add(
-        AuditEvent(
-            event_type="study.submitted_for_review",
-            payload={"study_id": study.id, "submission_id": submission.id},
-        )
+    record_event(
+        event_type="study.submitted_for_review",
+        payload={"study_id": study.id, "submission_id": submission.id},
+        session=session,
     )
     session.commit()
     return get_study(study.id, session)
