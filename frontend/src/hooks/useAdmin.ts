@@ -1,4 +1,5 @@
 import {
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -7,15 +8,20 @@ import {
 import type {
   AdminUser,
   AuthSettings,
+  ChainReport,
   ConsentRequest,
   ConsentState,
   CurrentUser,
   EnvironmentFlags,
   EnvironmentState,
+  EventsPage,
+  ExportCapability,
+  Facets,
   LLMSettings,
   MlPackState,
   RetentionSettings,
   StorageSettings,
+  Summary,
   TelemetrySettings,
   UserRole,
 } from "@/api/admin";
@@ -338,5 +344,136 @@ export function useRemovePack() {
         await fetch(`${ADMIN}/mlpacks/${packId}`, { method: "DELETE" }),
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "mlpacks"] }),
+  });
+}
+
+// --- Audit trail -------------------------------------------------------------
+
+const AUDIT = `${ADMIN}/audit`;
+
+export type AuditFilterState = {
+  start?: string;
+  end?: string;
+  event_types: string[];
+  submission_id?: string;
+  user?: string;
+  payload_contains?: string;
+};
+
+export const EMPTY_AUDIT_FILTER: AuditFilterState = { event_types: [] };
+
+/** The filter fields that round-trip through the browser URL. Anything not
+ *  listed here (the admin tab, say) is left untouched by the URL sync. */
+export const AUDIT_FILTER_URL_KEYS = [
+  "start",
+  "end",
+  "submission_id",
+  "user",
+  "payload_contains",
+  "event_types",
+] as const;
+
+/** Serialise the filter once, so every consumer — and the export URL — agree. */
+export function auditFilterParams(f: AuditFilterState): URLSearchParams {
+  const p = new URLSearchParams();
+  if (f.start) p.set("start", f.start);
+  if (f.end) p.set("end", f.end);
+  if (f.submission_id) p.set("submission_id", f.submission_id);
+  if (f.user) p.set("user", f.user);
+  if (f.payload_contains) p.set("payload_contains", f.payload_contains);
+  f.event_types.forEach((t) => p.append("event_types", t));
+  return p;
+}
+
+/** Read a filter back out of a URL — the inverse of `auditFilterParams`.
+ *
+ *  Deliberately the inverse of the *same* function the API calls use, so a
+ *  bookmarked URL and the request it produces cannot describe different
+ *  filters. Unknown params are ignored rather than rejected: a URL is
+ *  hand-editable input, and a pasted link with junk on the end should still
+ *  restore the filter it does carry. */
+export function auditFilterFromParams(p: URLSearchParams): AuditFilterState {
+  const one = (k: string) => p.get(k) || undefined;
+  return {
+    start: one("start"),
+    end: one("end"),
+    submission_id: one("submission_id"),
+    user: one("user"),
+    payload_contains: one("payload_contains"),
+    event_types: p.getAll("event_types"),
+  };
+}
+
+export function auditExportUrl(
+  f: AuditFilterState,
+  format: "csv" | "jsonl" | "pdf",
+  redaction: "full" | "redacted",
+): string {
+  const p = auditFilterParams(f);
+  p.set("format", format);
+  p.set("redaction", redaction);
+  return `${AUDIT}/export?${p.toString()}`;
+}
+
+/** Cursor-paginated browse. Infinite, not single-page: the endpoint returns
+ *  `next_cursor` precisely because a filter matching 1,284 events shows 100,
+ *  and a screen that renders the first page beside a "1,284 events" count with
+ *  no way to reach the rest reads as "that is the record". */
+export function useAuditEvents(f: AuditFilterState, limit = 100) {
+  const p = auditFilterParams(f);
+  p.set("limit", String(limit));
+  return useInfiniteQuery({
+    queryKey: ["audit-events", p.toString()],
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam }) => {
+      const q = new URLSearchParams(p);
+      if (pageParam) q.set("cursor", pageParam);
+      const r = await fetch(`${AUDIT}/events?${q.toString()}`);
+      if (!r.ok) throw new Error(`Audit events failed (${r.status}).`);
+      return r.json() as Promise<EventsPage>;
+    },
+    getNextPageParam: (last) => last.next_cursor,
+  });
+}
+
+export function useAuditSummary(f: AuditFilterState) {
+  const p = auditFilterParams(f);
+  return useQuery({
+    queryKey: ["audit-summary", p.toString()],
+    queryFn: async () => {
+      const r = await fetch(`${AUDIT}/summary?${p.toString()}`);
+      if (!r.ok) throw new Error(`Audit summary failed (${r.status}).`);
+      return r.json() as Promise<Summary>;
+    },
+  });
+}
+
+export function useAuditFacets() {
+  return useQuery({
+    queryKey: ["audit-facets"],
+    queryFn: async () =>
+      jsonOrThrow<Facets>(await fetch(`${AUDIT}/facets`)),
+  });
+}
+
+/** Pre-flight for the export controls.
+ *
+ *  They are navigation links (`<a download>`), so a 413 (over the PDF cap) or
+ *  a 503 (redacted mode with no SETTINGS_ENCRYPTION_KEY) cannot be caught in
+ *  JS — the browser just navigates. Whatever would fail has to be knowable
+ *  before the click. */
+export function useAuditExportCapability() {
+  return useQuery({
+    queryKey: ["audit-export-capability"],
+    queryFn: async () =>
+      jsonOrThrow<ExportCapability>(await fetch(`${AUDIT}/export-capability`)),
+  });
+}
+
+export function useAuditVerify() {
+  return useQuery({
+    queryKey: ["audit-verify"],
+    queryFn: async () =>
+      jsonOrThrow<ChainReport>(await fetch(`${AUDIT}/verify`)),
   });
 }

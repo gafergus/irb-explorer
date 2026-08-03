@@ -29,6 +29,9 @@ data/
 *.db
 *.sqlite
 *.sqlite3
+# WAL sidecars (db/session.py puts SQLite in WAL) — *.db does not match these
+*.db-wal
+*.db-shm
 
 # IDE / OS
 .DS_Store

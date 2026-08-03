@@ -492,7 +492,7 @@ admin panel (encrypted settings table).
 | `PHI_VERIFICATION_MODEL` | `claude-sonnet-4-6` | Default model for the de-id verification pass. |
 | `BRAND_ADMIN_ENABLED` | `False` | Temporary gate on the `/admin/brand` wizard until admin-role check supplants it (OPEN-B1). |
 | `SERVE_FRONTEND` | `False` | If `True`, FastAPI serves `frontend/dist/` at `/`. |
-| `SETTINGS_ENCRYPTION_KEY` | _(required when settings store is used)_ | Base64 Fernet key for the encrypted settings table. |
+| `SETTINGS_ENCRYPTION_KEY` | _(required when settings store is used)_ | Base64 Fernet key for the encrypted settings table. `make dev` does **not** set this — leaving it unset is fine until you need a feature that reads/writes settings, e.g. **redacted** audit export (Admin → Audit), which persists its HMAC salt there and returns 503 without it. Full-mode export needs no key. |
 
 > **Note:** if a stale `ANTHROPIC_API_KEY` is exported in your shell rc
 > (e.g. `~/.bashrc`), pydantic-settings prefers the env var over

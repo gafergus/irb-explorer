@@ -22,6 +22,7 @@ import type {
   RetentionSettings,
   StorageSettings,
 } from "@/api/admin";
+import { AuditPanel } from "@/components/audit/AuditPanel";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -129,6 +130,7 @@ export default function AdminPage() {
           <TabsTrigger value="users">Users</TabsTrigger>
           <TabsTrigger value="signal">Signal</TabsTrigger>
           <TabsTrigger value="components">Components</TabsTrigger>
+          <TabsTrigger value="audit">Audit</TabsTrigger>
         </TabsList>
 
         <TabsContent value="auth">
@@ -154,6 +156,9 @@ export default function AdminPage() {
         </TabsContent>
         <TabsContent value="components">
           <ComponentsPanel />
+        </TabsContent>
+        <TabsContent value="audit">
+          <AuditPanel />
         </TabsContent>
       </Tabs>
     </div>

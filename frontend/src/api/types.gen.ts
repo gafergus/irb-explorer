@@ -25,6 +25,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/local/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Local Login
+         * @description Username/password sign-in for AUTH_MODE=local (the desktop app).
+         */
+        post: operations["local_login_api_auth_local_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/local/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Local Logout */
+        post: operations["local_logout_api_auth_local_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings/auth": {
         parameters: {
             query?: never;
@@ -211,6 +248,233 @@ export interface paths {
          *     are True in the TelemetrySettings group.
          */
         get: operations["get_export_api_admin_signal_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mlpacks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Packs */
+        get: operations["list_packs_api_admin_mlpacks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mlpacks/{pack_id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install Url */
+        post: operations["install_url_api_admin_mlpacks__pack_id__install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mlpacks/{pack_id}/install-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install File */
+        post: operations["install_file_api_admin_mlpacks__pack_id__install_file_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mlpacks/{pack_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Pack */
+        delete: operations["delete_pack_api_admin_mlpacks__pack_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/environment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Environment */
+        get: operations["get_environment_api_admin_environment_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/environment/anthropic-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Anthropic Key */
+        put: operations["put_anthropic_key_api_admin_environment_anthropic_key_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/environment/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Offline */
+        post: operations["post_offline_api_admin_environment_offline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/environment/flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Flags */
+        put: operations["put_flags_api_admin_environment_flags_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Events */
+        get: operations["list_events_api_admin_audit_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Summary
+         * @description Region A aggregates. GROUP BY in SQL — never fetch-all-then-count.
+         */
+        get: operations["summary_api_admin_audit_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Facets */
+        get: operations["facets_api_admin_audit_facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verify */
+        get: operations["verify_api_admin_audit_verify_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export
+         * @description Stream the filtered record. Scope always follows the current filter.
+         */
+        get: operations["export_api_admin_audit_export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -855,6 +1119,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/desktop/setup-admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Setup Admin */
+        post: operations["setup_admin_api_desktop_setup_admin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/desktop/configure": {
         parameters: {
             query?: never;
@@ -872,6 +1153,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/docs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Docs */
+        get: operations["list_docs_api_docs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/docs/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Doc */
+        get: operations["get_doc_api_docs__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -883,6 +1198,46 @@ export interface components {
              * @enum {string}
              */
             adequacy: "adequate" | "inadequate";
+        };
+        /** AnthropicKeyRequest */
+        AnthropicKeyRequest: {
+            /** Api Key */
+            api_key: string;
+        };
+        /**
+         * AuditEventOut
+         * @description One audit row as the API returns it — mirrors ``event_to_dict``.
+         *
+         *     Typed rather than a bare dict so `openapi-typescript` emits a real
+         *     interface for the timeline to build on; a `Record<string, unknown>[]`
+         *     would put the one screen that reads the audit trail outside the
+         *     compiler's reach (CLAUDE.md: vocabulary is enforced at the component
+         *     layer). ``payload`` stays a dict because it genuinely is free-form —
+         *     56 event types, each with its own shape.
+         */
+        AuditEventOut: {
+            /** Id */
+            id: string;
+            /** Timestamp */
+            timestamp: string | null;
+            /** Event Type */
+            event_type: string;
+            /** Submission Id */
+            submission_id: string | null;
+            /** User Id */
+            user_id: string | null;
+            /** User Id Fk */
+            user_id_fk: string | null;
+            /** Seq */
+            seq: number | null;
+            /** Prev Hash */
+            prev_hash: string | null;
+            /** Row Hash */
+            row_hash: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
         };
         /**
          * AuthSettings
@@ -932,6 +1287,29 @@ export interface components {
             /** Kind */
             kind: string;
         };
+        /** Body_install_file_api_admin_mlpacks__pack_id__install_file_post */
+        Body_install_file_api_admin_mlpacks__pack_id__install_file_post: {
+            /** File */
+            file: string;
+        };
+        /**
+         * ChainReport
+         * @description Result of walking the chain. ``ok`` false means investigate, not halt.
+         */
+        ChainReport: {
+            /** Ok */
+            ok: boolean;
+            /** Rows Checked */
+            rows_checked: number;
+            /** First Divergent Id */
+            first_divergent_id?: string | null;
+            /** First Divergent At */
+            first_divergent_at?: string | null;
+            /** Head Hash */
+            head_hash: string;
+            /** Seq */
+            seq: number;
+        };
         /** ConfirmRequest */
         ConfirmRequest: {
             /** Applied Kit */
@@ -966,6 +1344,16 @@ export interface components {
             consent_recorded_at: string | null;
             /** Consent Clause Version */
             consent_clause_version: string | null;
+        };
+        /**
+         * DayCount
+         * @description One bar of the volume-over-time chart. ``day`` is an ISO date prefix.
+         */
+        DayCount: {
+            /** Day */
+            day: string;
+            /** Count */
+            count: number;
         };
         /** DecisionIn */
         DecisionIn: {
@@ -1003,6 +1391,22 @@ export interface components {
             /** All Stipulations Adequate */
             all_stipulations_adequate: boolean;
         };
+        /** DocContent */
+        DocContent: {
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /** Markdown */
+            markdown: string;
+        };
+        /** DocSummary */
+        DocSummary: {
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+        };
         /** DocumentOut */
         DocumentOut: {
             /** Id */
@@ -1028,6 +1432,32 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * EnvironmentSettings
+         * @description Admin-editable feature flags that were previously env-only.
+         *
+         *     Deliberately narrow — an allowlist, not a raw env editor (see CLAUDE.md
+         *     "Files Claude Code should not touch" for the analogous posture on other
+         *     SME-owned config). The Anthropic key and offline toggle are NOT stored
+         *     here: they keep using desktop/config_store.py's existing 0600 file, so
+         *     there's one source of truth for that secret, not two.
+         */
+        EnvironmentSettings: {
+            /**
+             * Brand Admin Enabled
+             * @default true
+             */
+            brand_admin_enabled: boolean;
+        };
+        /** EventsPage */
+        EventsPage: {
+            /** Events */
+            events: components["schemas"]["AuditEventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Total */
+            total: number;
         };
         /**
          * ExportBundle
@@ -1065,6 +1495,13 @@ export interface components {
             url: string;
             /** Guidelines Url */
             guidelines_url?: string | null;
+        };
+        /** Facets */
+        Facets: {
+            /** Event Types */
+            event_types: string[];
+            /** Users */
+            users: string[];
         };
         /** FinalizeIn */
         FinalizeIn: {
@@ -1284,6 +1721,50 @@ export interface components {
             confirmed_at: string | null;
             /** Created At */
             created_at: string | null;
+        };
+        /** LocalLoginRequest */
+        LocalLoginRequest: {
+            /** Username */
+            username: string;
+            /** Password */
+            password: string;
+        };
+        /**
+         * PackState
+         * @description Catalog entry + install status for the admin UI.
+         */
+        PackState: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Kind */
+            kind: string;
+            /** Version */
+            version: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Platform */
+            platform: string;
+            /** Url */
+            url: string;
+            /** Import Check */
+            import_check: string;
+            /** Installed */
+            installed: boolean;
+            /** Status */
+            status: string;
+            /** Error */
+            error?: string | null;
+            /**
+             * Url Installable
+             * @default false
+             */
+            url_installable: boolean;
+            /** Progress */
+            progress?: number | null;
         };
         /**
          * RequiredDocsOut
@@ -1708,6 +2189,19 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** Summary */
+        Summary: {
+            /** Total */
+            total: number;
+            /** Failures */
+            failures: number;
+            /** By Type */
+            by_type: components["schemas"]["TypeCount"][];
+            /** By Day */
+            by_day: components["schemas"]["DayCount"][];
+            /** Distinct Submissions */
+            distinct_submissions: number;
+        };
         /** SweepResult */
         SweepResult: {
             /** Documents Purged */
@@ -1841,6 +2335,16 @@ export interface components {
             /** Confirmed */
             confirmed: boolean;
         };
+        /**
+         * TypeCount
+         * @description One bar of the top-event-types chart.
+         */
+        TypeCount: {
+            /** Event Type */
+            event_type: string;
+            /** Count */
+            count: number;
+        };
         /** UserOut */
         UserOut: {
             /** Id */
@@ -1896,7 +2400,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -1920,6 +2426,72 @@ export interface operations {
             };
         };
     };
+    local_login_api_auth_local_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthUser"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    local_logout_api_auth_local_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_auth_settings_api_admin_settings_auth_get: {
         parameters: {
             query?: never;
@@ -1927,7 +2499,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -1960,7 +2534,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -1997,7 +2573,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2030,7 +2608,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2067,7 +2647,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2098,7 +2680,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2133,7 +2717,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2164,7 +2750,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2199,7 +2787,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2230,7 +2820,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2265,7 +2857,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2298,7 +2892,9 @@ export interface operations {
             path: {
                 user_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2333,7 +2929,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2364,7 +2962,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2399,7 +2999,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2423,6 +3025,486 @@ export interface operations {
             };
         };
     };
+    list_packs_api_admin_mlpacks_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackState"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_url_api_admin_mlpacks__pack_id__install_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pack_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_file_api_admin_mlpacks__pack_id__install_file_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pack_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_install_file_api_admin_mlpacks__pack_id__install_file_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_pack_api_admin_mlpacks__pack_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pack_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_environment_api_admin_environment_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_anthropic_key_api_admin_environment_anthropic_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnthropicKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_offline_api_admin_environment_offline_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_flags_api_admin_environment_flags_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvironmentSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_events_api_admin_audit_events_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+                start?: string | null;
+                end?: string | null;
+                event_types?: string[] | null;
+                submission_id?: string | null;
+                user?: string | null;
+                payload_contains?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventsPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    summary_api_admin_audit_summary_get: {
+        parameters: {
+            query?: {
+                start?: string | null;
+                end?: string | null;
+                event_types?: string[] | null;
+                submission_id?: string | null;
+                user?: string | null;
+                payload_contains?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Summary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facets_api_admin_audit_facets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Facets"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_api_admin_audit_verify_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChainReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_api_admin_audit_export_get: {
+        parameters: {
+            query?: {
+                format?: "csv" | "jsonl" | "pdf";
+                redaction?: "full" | "redacted";
+                start?: string | null;
+                end?: string | null;
+                event_types?: string[] | null;
+                submission_id?: string | null;
+                user?: string | null;
+                payload_contains?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_submission_api_submissions__submission_id__get: {
         parameters: {
             query?: never;
@@ -2432,7 +3514,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2465,7 +3549,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2500,7 +3586,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2534,7 +3622,9 @@ export interface operations {
                 submission_id: string;
                 gate: components["schemas"]["GateName"];
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2571,7 +3661,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2606,7 +3698,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2639,7 +3733,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2676,7 +3772,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2711,7 +3809,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2745,7 +3845,9 @@ export interface operations {
                 submission_id: string;
                 finding_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2782,7 +3884,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2815,7 +3919,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2848,7 +3954,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2885,7 +3993,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -2922,7 +4032,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2955,7 +4067,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -2988,7 +4102,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -3026,7 +4142,9 @@ export interface operations {
                 submission_id: string;
                 stipulation_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -3063,7 +4181,9 @@ export interface operations {
             path: {
                 submission_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -3098,7 +4218,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -3129,7 +4251,9 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -3166,7 +4290,9 @@ export interface operations {
             path: {
                 study_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -3199,7 +4325,9 @@ export interface operations {
             path: {
                 study_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -3236,7 +4364,9 @@ export interface operations {
             path: {
                 study_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -3273,7 +4403,9 @@ export interface operations {
             path: {
                 study_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -3306,7 +4438,9 @@ export interface operations {
             path: {
                 study_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -3333,9 +4467,13 @@ export interface operations {
     post_extract_api_admin_brand_extract_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -3368,11 +4506,15 @@ export interface operations {
     get_extract_status_api_admin_brand_extract__version_id__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 version_id: number;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -3401,11 +4543,15 @@ export interface operations {
     post_confirm_api_admin_brand_version__version_id__confirm_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 version_id: number;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -3469,9 +4615,13 @@ export interface operations {
     list_versions_api_admin_brand_versions_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -3486,16 +4636,29 @@ export interface operations {
                     }[];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     post_rollback_api_admin_brand_rollback__version_id__post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 version_id: number;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -3524,9 +4687,13 @@ export interface operations {
     post_deactivate_api_admin_brand_deactivate_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -3539,6 +4706,15 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3587,6 +4763,41 @@ export interface operations {
             };
         };
     };
+    setup_admin_api_desktop_setup_admin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     configure_api_desktop_configure_post: {
         parameters: {
             query?: never;
@@ -3609,6 +4820,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_docs_api_docs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocSummary"][];
+                };
+            };
+        };
+    };
+    get_doc_api_docs__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocContent"];
                 };
             };
             /** @description Validation Error */

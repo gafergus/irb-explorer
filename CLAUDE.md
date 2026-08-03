@@ -5,10 +5,26 @@ Orientation for Claude Code working in this repo. The full design lives in
 [SME_REVIEW.md](SME_REVIEW.md); the forward-looking phase plan is
 [SME_ROADMAP.md](SME_ROADMAP.md). This file is the operational quick-ref.
 
-## Status snapshot (R6 determination + revision loop; desktop app; ML packs)
+## Status snapshot (R6 determination + revision loop; desktop app; ML packs; audit admin screen)
 
 **Newest work (on `main`):**
 
+- **Audit trail admin screen + hash chaining** (this branch,
+  `feat/audit-admin-screen`) — `audit_events` gains
+  `seq`/`prev_hash`/`row_hash` + a singleton `audit_chain_head`
+  (migration 0018); `record_event` chains under a serialized head lock
+  (SQLite now runs WAL + busy_timeout). New `src/audit/{chain,query,
+  redact,export}.py` and `src/api/admin/audit.py`: browse, aggregate,
+  verify, and export (CSV/JSONL/PDF, full or redacted). One shared
+  query builder backs both browse and export, so what you see is what
+  you download. Every export embeds the chain head as a witness and
+  writes an `audit.exported` event. Because the export controls are
+  navigation links (a non-200 is not catchable in JS), both failure
+  modes are pre-flighted by `GET /audit/export-capability` (missing
+  `SETTINGS_ENCRYPTION_KEY` → redacted disabled; `pdf_max_events` →
+  PDF disabled over the cap), and the desktop app sets
+  `webview.settings['ALLOW_DOWNLOADS']` — without it WKWebView silently
+  cancels the download while the trail still claims the egress.
 - **R6 Stage 5 — Determination + letters** — `determinations` /
   `stipulations` / `determination_letters` tables (migration 0015);
   deterministic suggested outcome from confirmed Stage-4 findings
@@ -97,10 +113,12 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**661 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
+**941 tests passing** (+ 1 pre-existing skip; frontend: 41 vitest tests).
+Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
-→ 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop`
+→ 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop
+→ 0017_local_auth → 0018_audit_chain`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -186,6 +204,27 @@ Cross-cutting subsystems land alongside the 6-stage spine:
   [`src/corpus/loader.py`](src/corpus/loader.py). Never hardcode regulation
   text in prompts or code. Citations resolve against the **pinned local
   corpus**, not the eCFR MCP — see "MCP" section below.
+- **Audit gateway.** Every `audit_events` row goes through
+  [`src/audit/log.py`](src/audit/log.py)'s `record_event` — no exceptions.
+  It is the only sanctioned writer: a structural test
+  (`test_record_event_is_the_only_writer_in_src`) forbids constructing
+  `AuditEvent` directly anywhere else in `src/`. (`src/api/studies.py`
+  used to construct it directly in six places; unfixed, every database
+  where a study was created would have reported a broken hash chain on
+  day one.) Every writer contends on the single `audit_chain_head` row
+  (`src/audit/chain.py::lock_head`) — that contention is what gives the
+  hash chain a total order across concurrent `BackgroundTask` writers;
+  SQLite now runs WAL + `busy_timeout` for it, and `populate_existing()`
+  in `lock_head` is load-bearing (`expire_on_commit=False` session
+  caching would otherwise hand back a stale head and silently defeat the
+  lock). **Chaining detects modification and deletion; it does not
+  prevent tampering** — anyone with database write access can rewrite
+  rows and recompute hashes, and the chain verifies clean. The chain
+  head embedded in every export (`audit.exported`) is the witness that
+  makes an export evidence: an auditor holding an older export can show
+  a later head no longer matches. Migration 0018's backfill certifies
+  the table's state on migration day and nothing earlier. See
+  design.md §22.
 - **Prompt versioning.** Prompts are versioned strings under
   [`src/llm/prompts/`](src/llm/prompts/). Bump `PROMPT_VERSION` on any text
   change.
@@ -367,7 +406,12 @@ Branding events follow the same pattern: `brand.extract_started`,
 `brand.drift_detected`. Signal events likewise:
 `signal.suggestion_surfaced`, `signal.suggestion_dispositioned`,
 `signal.consent_recorded` — emitted only via `src/telemetry/emit.py`
-(the consent event via `src/api/admin/signal.py`).
+(the consent event via `src/api/admin/signal.py`). The audit trail also
+logs its own egress: `audit.exported`, recorded by
+[`src/api/admin/audit.py`](src/api/admin/audit.py) on every export
+(CSV/JSONL/PDF, full or redacted), payload carrying `format`,
+`redaction`, `row_count`, and the chain `head_hash` the export was
+pinned to.
 
 ## When to leave a marker
 
@@ -384,6 +428,16 @@ When you encounter behavior that depends on an open dependency
 - `OPEN-B3` in `src/branding/extractor.py` — non-Latin / RTL
   institutional sites may need self-hosted typography this extractor
   does not yet vet.
+- `OPEN-PG` in `src/audit/chain.py` — the Postgres branch of
+  `lock_head()` (`SELECT ... FOR UPDATE`) and its unsynchronised
+  genesis-row insert are written and reviewed but have **never
+  executed**: `tests/conftest.py`'s `isolated_database` fixture stands
+  up SQLite only, so nothing in CI reaches them, and the concurrency
+  test that earns the whole function (`test_concurrent_writers_do_not_
+  fork_the_chain`) runs against the sibling SQLite branch. Treat the
+  Postgres path as ready, not proven. Minimum credible coverage before
+  a Postgres deploy: a postgres service in CI running `tests/audit/`
+  plus that concurrency test against it.
 - `src/parsing/vision_fallback.py` — `NotImplementedError` until LLM
   client exercise.
 
@@ -398,7 +452,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (613 tests)
+make test                        # full Python suite (941 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

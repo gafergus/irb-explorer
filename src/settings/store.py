@@ -74,6 +74,19 @@ SECRET_FIELDS: frozenset[str] = frozenset(
 _fernet: Fernet | None = None
 
 
+class SettingsEncryptionKeyMissing(RuntimeError):
+    """SETTINGS_ENCRYPTION_KEY is unset when the store needed to encrypt or
+    decrypt a row.
+
+    A dedicated subclass (rather than a bare RuntimeError) so callers that
+    want to degrade gracefully on *this specific* condition — e.g. the audit
+    export route returning 503 instead of a bare 500 for redacted exports,
+    see src/api/admin/audit.py — can catch it narrowly without also
+    swallowing an unrelated RuntimeError such as a wrong-key decryption
+    failure (still raised as plain RuntimeError below).
+    """
+
+
 def _get_fernet() -> Fernet:
     """Lazy, cached Fernet from SETTINGS_ENCRYPTION_KEY.
 
@@ -86,7 +99,7 @@ def _get_fernet() -> Fernet:
         return _fernet
     key = get_settings().settings_encryption_key
     if not key:
-        raise RuntimeError(
+        raise SettingsEncryptionKeyMissing(
             "SETTINGS_ENCRYPTION_KEY is not set. Generate one with:\n"
             "  python -c \"from cryptography.fernet import Fernet; "
             "print(Fernet.generate_key().decode())\""
@@ -99,6 +112,27 @@ def reset_fernet_cache() -> None:
     """Test-only: drop the cached Fernet so a new key in env is picked up."""
     global _fernet
     _fernet = None
+
+
+def encryption_key_available() -> bool:
+    """Whether the store can encrypt/decrypt right now — asked, not risked.
+
+    Exactly the condition ``_get_fernet()`` raises
+    ``SettingsEncryptionKeyMissing`` on, exposed so a caller can *pre-flight*
+    a feature that needs the key instead of discovering it by taking the
+    exception. The audit export uses it for both halves of the same question
+    (``GET /audit/export-capability`` disables the redacted option; the
+    export route itself returns 503), so the button the UI greys out and the
+    error the server would raise cannot drift apart.
+
+    Read-only by construction: it builds the Fernet, which never touches the
+    database and never writes a settings row.
+    """
+    try:
+        _get_fernet()
+    except SettingsEncryptionKeyMissing:
+        return False
+    return True
 
 
 def get_group(group: SettingsGroup) -> BaseModel:

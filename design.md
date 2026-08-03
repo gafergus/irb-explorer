@@ -5,6 +5,28 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.6.0 — Audit trail admin screen + hash chaining built
+(2026-08-02, branch `feat/audit-admin-screen`).** New §22: a 9th admin
+tab makes the previously write-only `audit_events` table readable,
+filterable, chartable, and downloadable (`src/audit/{query,export,
+redact}.py` + `src/api/admin/audit.py`), and Alembic 0018 adds hash
+chaining (`prev_hash`/`row_hash` columns + singleton
+`audit_chain_head`) so the record is tamper-*evident* —
+`src/audit/chain.py`. One shared query builder backs both browse and
+export so what an analyst sees is exactly what they can download.
+Every export (CSV/JSONL/PDF, full or redacted) embeds the chain head
+as a witness and self-logs via `audit.exported`. `record_event` is now
+enforced as the only sanctioned `AuditEvent` writer (structural test;
+`src/api/studies.py`'s six direct-construction call sites converted).
+SQLite gained `journal_mode=WAL` + `busy_timeout` to support the
+chain's single-row write-lock serialization. Operational fix found by
+live smoke test (not the suite): redacted export 500'd with no
+explanation when `SETTINGS_ENCRYPTION_KEY` was unset (the developer
+default under `make dev`); now a 503 naming the missing variable —
+full-mode export is unaffected. Postgres's `lock_head()` branch is
+written and reviewed but unexercised (`OPEN-PG`). 900 → 933 tests (+ 1
+pre-existing skip).
+
 **v0.5.3 — Stage 4 review-check runner built (2026-06-14).** Phase R5
 implemented: Alembic 0014 adds `review_checks` (one row per
 submission × check, unique-constrained; dual-vocabulary `outcome`
@@ -1774,6 +1796,256 @@ emitter proves the path. The call sites are:
 - Consent-clause wording — SME/counsel ask, SME_ASKS.md G7.
 - RNI subtype taxonomy (SME_ASKS.md F1) blocks `postapproval.*`
   catalog entries.
+
+---
+
+# v0.6 subsystems
+
+## 22. Audit Trail Admin Screen + Hash Chaining
+
+The audit trail (§5.12) has been write-only since v0.1: `src/audit/log.py`
+appends, and nothing in the product reads it back. This adds a 9th admin
+tab that makes `audit_events` readable, filterable, chartable, and
+downloadable, plus **hash chaining** (migration 0018) so the record is
+tamper-*evident*. Full spec:
+[`docs/superpowers/specs/2026-08-02-audit-admin-screen-design.md`](docs/superpowers/specs/2026-08-02-audit-admin-screen-design.md).
+
+### 22.1 The constraint that shapes it
+
+Audit payloads are **not** content-free — they carry user emails,
+`subject_id`s, and document filenames, unlike the structurally content-free
+signal export (§21). A download is therefore genuine data egress: the
+export is admin-only, self-logging (every export writes `audit.exported`,
+naming format/redaction/row_count/head_hash), and offers a redacted variant
+(HMAC-pseudonymised identity, filenames dropped) for records that leave the
+IRB office. Full mode is unredacted and is the compliance record.
+
+### 22.2 Query builder — `src/audit/query.py`
+
+One `AuditFilter` (Pydantic) → one `build_query()`. Both the browse endpoint
+(`GET /audit/events`) and the export endpoint call the *same* builder, so
+"what you see is what you download" holds by construction, not by two paths
+happening to agree. A test asserts the invariant directly.
+
+Browse is cursor-paginated on **`seq`** — the chain sequence number — not on
+`(timestamp DESC, id)` as originally specified. Cursor rather than offset
+for the reason the spec gives (the table is append-only, so OFFSET skips
+rows as new events land mid-scroll), but `seq` rather than the timestamp
+pair because it is strictly better on every axis that matters here:
+
+- **It is a total order by construction.** Every writer takes the
+  `audit_chain_head` lock and takes the next `seq` (§22.5.2), so no two rows
+  can share one and there is no tie to break. `(timestamp DESC, id)` needs a
+  composite cursor precisely because timestamps collide — two events in the
+  same microsecond are ordinary under `BackgroundTask` writers — and the
+  tiebreak on a random `id` orders rows in a way no reader can predict.
+- **One integer, not an encoded pair.** The cursor is a bare `seq`, which is
+  what lets `GET /audit/events` validate it as `^\d{0,18}$` at the route and
+  answer 422 on junk. Filter state is URL-synced (§22.6), so a stale or
+  hand-edited cursor is ordinary traffic, not an internal error.
+- **It is the order the chain itself is in.** Verification walks `seq`
+  (§22.5.4), so browse, export, and verification all traverse the record the
+  same way; a divergence report's row is the row at that position on screen.
+
+`AuditEvent.seq` is non-NULL for every row because `record_event` is the only
+writer and always chains — enforced structurally by
+`test_record_event_is_the_only_writer_in_src`.
+
+### 22.3 Export — `src/audit/export.py`
+
+CSV (flat columns + JSON `payload` column), JSONL (lossless, one event per
+line), and PDF (`reportlab`, already a dependency — no new package) all
+stream over the shared query with `yield_per`, so a 50k-row export never
+materializes in memory. PDF is capped at 5,000 events and says so plainly
+rather than silently truncating. Every export embeds a manifest (§22.5.5)
+and is bound to the chain head it names (`AuditFilter.max_seq`), so the
+streamed body, the manifest's `row_count`, and the export's own
+`audit.exported` event all describe exactly the same row set — even under a
+write racing in mid-export.
+
+### 22.4 Redaction — `src/audit/redact.py`
+
+Full keeps everything. Redacted pseudonymises identity columns
+(email/username/`subject_id`) via a per-instance HMAC salt (stable within
+an instance, meaningless across instances — stored via `settings/store.py`,
+which is why it needs `SETTINGS_ENCRYPTION_KEY`, see §22.7) and drops
+document filenames outright. The manifest's own `filter` block is likewise
+redacted in redacted mode via an **allowlist** (`MANIFEST_SAFE_FILTER_
+FIELDS`): an analyst-typed `user` or `payload_contains` value would
+otherwise leak into the header of a file whose entire premise is that it
+hides identity — an unclassified new `AuditFilter` field is dropped, not
+passed through, so the cost of forgetting to classify it is a missing
+header line, not a leak.
+
+### 22.5 Hash chaining — `src/audit/chain.py` + migration 0018
+
+Each row hashes its predecessor (SHA-256 over a canonical serialization —
+sorted JSON keys, fixed separators, microsecond-precision naive timestamp),
+so altering or deleting any row breaks every hash after it.
+
+#### 22.5.1 Schema
+
+Two columns on `audit_events` (`prev_hash`, `row_hash`, both indexed
+`String(64)`; genesis is 64 zeros) plus a singleton `audit_chain_head`
+table (`id=1`, `head_hash`, `seq`). The head table exists to **serialize
+writers** (§22.5.2), not merely to cache the tail.
+
+#### 22.5.2 Serialization — the total order
+
+`record_event` is genuinely called concurrently (stage runners write from
+FastAPI `BackgroundTask`s, `db/session.py` sets `check_same_thread=False`),
+so a chain needs a total order or two concurrent writers reading the same
+tail fork it. Every write therefore locks the single `audit_chain_head` row
+(`chain.py::lock_head`), reads the tail, inserts, and advances the head, all
+in one transaction — **every writer contending on that one row is what
+gives the chain a total order.** This is why SQLite now runs
+`journal_mode=WAL` + `busy_timeout` (`db/session.py`): the lock makes
+concurrent writes contend explicitly and often rather than occasionally
+raising "database is locked". Postgres uses `SELECT ... FOR UPDATE` on the
+head row — written and reviewed, but **never executed** in CI (SQLite-only
+fixture); see the `OPEN-PG` markers and CLAUDE.md's active-markers list.
+
+`populate_existing()` on `lock_head`'s `select()` is load-bearing, not a
+style choice: sessions are built with `expire_on_commit=False`, so a
+session that already loaded the head keeps an *unexpired* instance across
+its own commits, and without `populate_existing()` the ORM hands that
+cached instance straight back rather than reading the row the lock was
+just taken on — the lock is acquired and then ignored, and the next event
+chains off a stale head. That fails loudly (a `UNIQUE` violation on
+`audit_events.seq`) rather than forking the chain silently, but the unique
+index is a backstop, not the defence; `populate_existing()` is the defence.
+
+`record_event` (`src/audit/log.py`) is the **only** sanctioned writer —
+enforced structurally, not by convention: `AuditEvent` may not be
+constructed directly anywhere else in `src/`. `src/api/studies.py` used to
+build six `AuditEvent` rows by hand; unfixed, every database where a study
+was created would have reported a broken chain on day one, because those
+rows would carry no `seq`/`prev_hash`/`row_hash` at all. See CLAUDE.md's
+Conventions §"Audit gateway".
+
+#### 22.5.3 Verification
+
+`verify_chain(session, *, chunk=1000) -> ChainReport` walks in `seq` order,
+streamed (`yield_per`, matching `query.iter_events` — `build_manifest` calls
+this before *every* export, so an unstreamed walk would materialize the
+whole table ahead of a CSV/JSONL body whose entire point is that it never
+does). Exposed as `GET /api/admin/audit/verify`, run on Audit-tab load.
+
+**On failure: surface prominently, never block.** A broken chain is
+evidence to investigate, not a reason to halt an IRB office, and refusing
+to export would deny an investigator the record they need to investigate
+the break.
+
+#### 22.5.4 Backfill certifies migration day, and nothing earlier
+
+Migration 0018 walks pre-existing rows in `(timestamp, id)` order and
+chains them from genesis. Be honest about what that proves: a passing
+`verify_chain()` certifies the state of the table **on migration day**. It
+says nothing about whether a row was altered *before* migration 0018 ran —
+there is no chain to have broken yet at that point. This is exactly why
+chaining was pulled into this feature's scope rather than deferred: the
+genesis point can never be earlier than the day the chain is added, so
+retrofitting it over a year of unchained history buys materially less than
+starting on day one.
+
+The migration also carries a **frozen, private copy** of the hashing logic
+(`_frozen_row_hash` etc.) rather than importing `audit/chain.py` — a
+migration must reproduce the exact same backfill forever, independent of
+how product code's hashing evolves; a divergence between them deserves a
+deliberate data migration, not a silent reinterpretation of already-
+certified history.
+
+#### 22.5.5 Anchoring — every export is a witness, and the honest limit
+
+**Chaining detects modification and deletion. It does not prevent
+tampering.** Anyone with database write access can rewrite rows *and*
+recompute the chain, and `verify_chain()` reports it clean — the chain
+raises the bar, it does not make tampering impossible, and claiming
+otherwise would misrepresent what this buys.
+
+What makes an export *evidence* rather than just a dump is that it embeds a
+manifest — `head_hash`, `seq`, row count, the (redaction-appropriate)
+filter, export timestamp, and the verification result at export time — in
+every format (a comment header in CSV, a first metadata line in JSONL, a
+cover block in the PDF). An auditor who retained an earlier export holds a
+**witness**: if the record is later rewritten, the old head will not match
+the new one. Each export becomes an anchor point, at no infrastructure
+cost — this is the property that turns "chaining detects tampering" into
+something an auditor outside the database can actually use.
+
+### 22.6 Frontend
+
+`AdminPage.tsx` gains a 9th tab (`AuditPanel` over `AuditFilterBar`,
+`AuditPulse`, `AuditTimeline`, `AuditExport` under
+`frontend/src/components/audit/`). Three regions over one filter bar that
+drives browse, aggregate, *and* export scope: Pulse (stat tiles,
+volume-over-time, top event types), Timeline (reverse-chronological,
+expandable payload JSON), Export (format × redaction, live count of exactly
+what will be written). Charts are hand-rolled SVG, no new dependency — a
+PyInstaller-bundled desktop app prices every dependency as bundle weight. A
+chain-verification banner renders above all three regions when `GET
+/audit/verify` reports `ok: false`, naming the first divergent row and
+timestamp; it never blocks the screen, export included.
+
+Filter state lives in the URL (`useSearchParams`), serialised by the same
+`auditFilterParams` the API calls use, so a filtered view is bookmarkable
+and pasteable and the URL cannot drift from the requests it produces.
+
+Two properties of the screen exist because **the export controls are
+navigation links** — the response is a streamed file, so a non-200 cannot
+be intercepted in JS:
+
+- Both failure modes are pre-flighted by `GET /audit/export-capability`,
+  which reports per-mode availability plus `pdf_max_events`. The panel
+  disables the redacted option (with the reason) when the settings key is
+  missing, and disables PDF when the filter exceeds the cap, pointing at
+  the uncapped CSV/JSONL instead. The 503 and the pre-flight read the same
+  detection (`_redaction_unavailable_reason`), and the cap is served rather
+  than hardcoded in the frontend, so the button the UI greys out and the
+  error the server would raise cannot disagree.
+- The packaged desktop app sets `webview.settings['ALLOW_DOWNLOADS'] =
+  True` before `webview.start()` (`src/desktop/main.py`). pywebview
+  defaults it off, and WKWebView then *silently cancels* any response it
+  cannot display (JSONL: no file, no error) and navigates the window away
+  from the SPA for anything it can (CSV, PDF) — in both cases writing no
+  file while the server had already recorded `audit.exported`, making the
+  trail assert an egress that never happened.
+
+Date bounds: `<input type="date">` emits a bare date, so the **To** field
+is widened to `T23:59:59.999` client-side. Unwidened, From = To returned
+zero events and a month range dropped its final day while the manifest
+claimed the full range. Fixed in the UI rather than the API because the
+API's contract (a datetime, `timestamp <= end`) is the unambiguous side.
+Timestamps are naive UTC in the database and labelled as such on both the
+filter and the timeline, since the date input is a local wall clock.
+
+### 22.7 Operational note — the settings-store dependency
+
+Redacted export's HMAC salt lives in the Fernet-encrypted settings store
+(`src/settings/store.py`), which needs `SETTINGS_ENCRYPTION_KEY`. `make
+dev` does not set it, so a redacted export in the default developer setup
+used to fail as a bare 500 with no client-visible explanation. The export
+route now catches that specific condition
+(`settings.store.SettingsEncryptionKeyMissing`, a `RuntimeError` subclass —
+narrow on purpose, so an unrelated failure such as a wrong-key decryption
+error still surfaces as an uncaught error rather than being reported as
+"just configure the key") and returns **503** naming the missing variable
+and how to generate one. Full-mode export needs no salt and is unaffected.
+`GET /audit/export-capability` reports the same condition ahead of the
+click via the same helper (§22.6), since a link-triggered 503 is not
+catchable in the browser. See README.md's Configuration table and
+`.env.example`.
+
+### 22.8 Open dependencies
+
+- `OPEN-PG` (`src/audit/chain.py`) — the Postgres branch of `lock_head()`
+  and its genesis-row insert are written and reviewed but have never run
+  against a real Postgres instance; treat as ready, not proven, until a
+  `postgres` CI service exercises `tests/audit/` against it (Postgres
+  migration itself remains R8 scope, §19.4 / §20.3).
+- Chart library: hand-rolled SVG is the v1 choice (§22.6); Recharts is the
+  named fallback if interaction requirements grow beyond stat tiles and bar
+  charts.
 
 ---
 
