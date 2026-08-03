@@ -17,6 +17,7 @@ from sqlalchemy import cast, distinct, func, select
 
 from audit.chain import ChainReport, verify_chain
 from audit.export import (
+    PDF_MAX_EVENTS,
     PdfTooLarge,
     build_manifest,
     event_to_dict,
@@ -30,8 +31,39 @@ from audit.redact import get_or_create_salt
 from auth.dependency import AuthUser, require_admin
 from db.models import AuditEvent
 from db.session import SessionLocal
+from settings.store import encryption_key_available
 
 router = APIRouter(prefix="/audit")
+
+# One copy of the operator-facing explanation, quoted by both the pre-flight
+# capability endpoint and the export route's 503.
+_REDACTION_KEY_REASON = (
+    "Redacted export requires SETTINGS_ENCRYPTION_KEY to be set (it stores "
+    "the per-instance HMAC pseudonymisation salt in the encrypted settings "
+    "table). Generate one with: python -c \"from cryptography.fernet import "
+    'Fernet; print(Fernet.generate_key().decode())" and set it in the '
+    "environment before retrying. Full-mode export does not need this key "
+    "and is unaffected."
+)
+
+
+def _redaction_unavailable_reason() -> str | None:
+    """``None`` when a redacted export can be served; the reason when not.
+
+    THE one place the missing-key condition is evaluated. The export route
+    and ``/export-capability`` both call it, so the pre-flight the UI trusts
+    and the error the server raises are the same test on the same state —
+    a second, independently-written condition would eventually disagree and
+    the UI would offer a button that 503s (or hide one that works).
+
+    Narrow on purpose: only the missing-key case is reported as a
+    configuration problem. A wrong-key decryption failure is a plain
+    RuntimeError and must still surface as an uncaught 500 rather than being
+    mislabelled "just configure the key".
+    """
+    if not encryption_key_available():
+        return _REDACTION_KEY_REASON
+    return None
 
 
 def _filter(
@@ -42,7 +74,7 @@ def _filter(
     user: str | None = None,
     payload_contains: str | None = None,
 ) -> AuditFilter:
-    """One dependency so all five routes bind the filter identically."""
+    """One dependency so every filtered route binds the filter identically."""
     return AuditFilter(
         start=start,
         end=end,
@@ -203,6 +235,43 @@ def facets() -> Facets:
     return Facets(event_types=types, users=users)
 
 
+class ModeCapability(BaseModel):
+    """Whether one redaction mode can be served, and why not if it cannot."""
+
+    available: bool
+    reason: str | None = None
+
+
+class ExportCapability(BaseModel):
+    """Pre-flight for the export controls.
+
+    The export controls are plain navigation links (`<a download>`) because
+    the response is a streamed file, so a non-200 cannot be caught in JS —
+    the browser simply navigates and the operator sees a raw error page, or
+    on the packaged desktop app, nothing at all. Everything that could make
+    an export fail must therefore be knowable *before* the click.
+
+    ``pdf_max_events`` is served rather than duplicated in the frontend so
+    the cap the UI quotes is the cap the renderer enforces.
+    """
+
+    full: ModeCapability
+    redacted: ModeCapability
+    pdf_max_events: int
+
+
+@router.get("/export-capability", response_model=ExportCapability)
+def export_capability() -> ExportCapability:
+    reason = _redaction_unavailable_reason()
+    return ExportCapability(
+        # Full mode reads nothing but audit_events; it has no configuration
+        # dependency that can be missing.
+        full=ModeCapability(available=True, reason=None),
+        redacted=ModeCapability(available=reason is None, reason=reason),
+        pdf_max_events=PDF_MAX_EVENTS,
+    )
+
+
 @router.get("/verify", response_model=ChainReport)
 def verify() -> ChainReport:
     with SessionLocal() as s:
@@ -222,7 +291,19 @@ def export(
     # the salt, which emits `settings.changed` and advances the chain head;
     # resolving it lazily inside the streaming generator would fire that write
     # after a manifest claiming a particular head hash had already gone out.
-    salt = get_or_create_salt() if redaction == "redacted" else ""
+    #
+    # get_or_create_salt() reads/writes the Fernet-encrypted settings store,
+    # which needs SETTINGS_ENCRYPTION_KEY — a var `make dev` does not set.
+    # Full-mode export needs no salt and is unaffected. The check is the
+    # shared one (_redaction_unavailable_reason), so this 503 and the
+    # pre-flight that disables the UI control can never disagree.
+    if redaction == "redacted":
+        reason = _redaction_unavailable_reason()
+        if reason is not None:
+            raise HTTPException(status_code=503, detail=reason)
+        salt = get_or_create_salt()
+    else:
+        salt = ""
 
     with SessionLocal() as s:
         # Build the manifest ONCE, here. The streaming body runs later in its
