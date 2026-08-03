@@ -244,10 +244,18 @@ def render_pdf(
     # Only the <b> and <br/> here are markup; the manifest's own keys and
     # values are escaped, because `filter` interpolates analyst-typed text
     # (a payload_contains containing `<` would otherwise kill every PDF).
+    #
+    # `filter` is always kept, even when empty (`k == "filter"` short-circuits
+    # the emptiness check below) — CSV and JSONL print every manifest key
+    # unconditionally, so an unfiltered export's `filter: {}` line would
+    # otherwise appear in two formats and silently vanish from the third,
+    # which reads as a discrepancy to anyone diffing two copies of the same
+    # export. Every other manifest key keeps the drop-if-empty behaviour
+    # (e.g. a null `chain_first_divergent_id` on a clean chain).
     cover = "<br/>".join(
         f"<b>{escape(str(k))}</b>: {escape(str(v))}"
         for k, v in manifest.items()
-        if v not in (None, {}, [])
+        if k == "filter" or v not in (None, {}, [])
     )
     story += [Paragraph(cover, styles["BodyText"]), Spacer(1, 0.25 * inch)]
 

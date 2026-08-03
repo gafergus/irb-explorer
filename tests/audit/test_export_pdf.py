@@ -138,6 +138,19 @@ def test_redacted_pdf_cover_block_drops_the_analyst_typed_filter_fields():
     assert _squash("carol@example.edu") in full
 
 
+def test_pdf_cover_block_shows_the_filter_line_even_when_empty():
+    """CSV and JSONL print `filter: {}` for an unfiltered export — CSV emits
+    every manifest key unconditionally, and JSONL serialises the whole
+    manifest dict. The PDF cover block used to drop any manifest value that
+    was falsy, `filter: {}` included, so a reader comparing two formats of
+    the same export would see the line in two of them and not the third.
+    """
+    record_event(event_type="study.created", payload={})
+    with SessionLocal() as s:
+        text = _squash(_extract_text(render_pdf(s, AuditFilter(), redaction="full")))
+    assert _squash("filter: {}") in text
+
+
 def test_payload_markup_does_not_crash_the_renderer():
     """reportlab's Paragraph parses a mini-XML dialect, and unescaped `<`
     raises. Reachable from ordinary data: parse.failed / deid.failed store
