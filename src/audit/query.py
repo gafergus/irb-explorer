@@ -53,8 +53,14 @@ def build_query(filt: AuditFilter) -> Select:
             or_(AuditEvent.user_id == filt.user, AuditEvent.user_id_fk == filt.user)
         )
     if filt.payload_contains:
+        # autoescape=True, or LIKE's own metacharacters leak out of the search
+        # box: `%` would match every row, `sub_1` would match `sub-1`, and a
+        # literal `100%` would be unsearchable. Analysts type ids and payload
+        # fragments here, and both wildcards occur in real ones.
         stmt = stmt.where(
-            cast(AuditEvent.payload, SAString).contains(filt.payload_contains)
+            cast(AuditEvent.payload, SAString).contains(
+                filt.payload_contains, autoescape=True
+            )
         )
     if filt.event_types:
         clauses = []
@@ -65,6 +71,16 @@ def build_query(filt: AuditFilter) -> Select:
                 clauses.append(AuditEvent.event_type == spec)
         stmt = stmt.where(or_(*clauses))
 
+    # Ordering and the fetch_page cursor both assume every audit_events row
+    # has a non-NULL `seq`. That holds because audit/log.py is the only writer
+    # and it always chains (enforced by
+    # tests/audit/test_chain_writes.py::test_record_event_is_the_only_writer_in_src
+    # — src/api/studies.py had six raw AuditEvent constructions before the
+    # chain landed). If an unchained writer is ever reintroduced, its row
+    # would appear on page 1 and then vanish from every later page (`seq <
+    # cursor` is NULL-false), and would sort first on SQLite / last on
+    # Postgres. verify_chain does flag such a row, so it is detected — but
+    # this ordering would silently misreport before anyone ran verify.
     return stmt.order_by(AuditEvent.seq.desc())
 
 
@@ -73,6 +89,22 @@ def count_events(session: Session, filt: AuditFilter) -> int:
 
     inner = build_query(filt).subquery()
     return session.execute(select(func.count()).select_from(inner)).scalar_one()
+
+
+def parse_cursor(cursor: str | None) -> int | None:
+    """Turn an opaque cursor string into a ``seq`` bound, or raise ValueError.
+
+    Cursors travel in URLs the spec wants pasteable and bookmarkable, so a
+    stale or hand-edited one is an ordinary input, not an internal error.
+    Raising ValueError here lets the route answer 4xx; a bare ``int(cursor)``
+    inside the query builder produced an uncaught 500.
+    """
+    if cursor is None or cursor == "":
+        return None
+    try:
+        return int(cursor)
+    except ValueError as exc:
+        raise ValueError(f"cursor must be an integer seq, got {cursor!r}") from exc
 
 
 def fetch_page(
@@ -85,11 +117,20 @@ def fetch_page(
     """One page, newest first. Returns ``(rows, next_cursor)``.
 
     Cursor pagination on ``seq``, not OFFSET: the table is append-only, so
-    OFFSET would silently skip rows as new events land mid-scroll.
+    OFFSET would silently skip rows as new events land mid-scroll. (Same
+    non-NULL `seq` assumption as build_query's ordering — see the note there.)
+
+    ``limit`` must be >= 1. Callers coming from HTTP should constrain it at
+    the route so a bad value is a 422; the guard here exists so no caller can
+    reach ``rows[limit - 1]`` with a zero or negative limit, which indexed
+    backwards into the page and raised IndexError.
     """
+    if limit < 1:
+        raise ValueError(f"limit must be >= 1, got {limit}")
     stmt = build_query(filt)
-    if cursor is not None:
-        stmt = stmt.where(AuditEvent.seq < int(cursor))
+    bound = parse_cursor(cursor)
+    if bound is not None:
+        stmt = stmt.where(AuditEvent.seq < bound)
     rows = list(session.execute(stmt.limit(limit + 1)).scalars())
     next_cursor = str(rows[limit - 1].seq) if len(rows) > limit else None
     return rows[:limit], next_cursor

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app import create_app
 from audit.log import record_event
-from db.models import AuditEvent
+from db.models import AuditEvent, User
 from db.session import SessionLocal
 
 
@@ -226,6 +226,89 @@ def test_export_still_works_when_the_chain_is_broken(client):
     assert r.status_code == 200
     manifest = json.loads(r.text.splitlines()[0])["_manifest"]
     assert manifest["chain_ok"] is False
+
+
+def test_malformed_cursor_is_a_422_not_a_500(client):
+    """The spec wants filter state URL-synced and pasteable, which makes a
+    stale bookmark ordinary traffic. `int("abc")` used to escape as a 500."""
+    _seed(2)
+    r = client.get("/api/admin/audit/events?cursor=abc")
+    assert r.status_code == 422
+
+
+def test_out_of_range_limits_are_422_not_500_or_an_endless_loop(client):
+    """limit=-1 reached `rows[-2]` and raised IndexError (500). limit=0
+    returned zero events WITH a non-null next_cursor, so a "load more" loop
+    never terminates."""
+    _seed(3)
+    assert client.get("/api/admin/audit/events?limit=-1").status_code == 422
+    assert client.get("/api/admin/audit/events?limit=0").status_code == 422
+    assert client.get("/api/admin/audit/events?limit=501").status_code == 422
+    assert client.get("/api/admin/audit/events?limit=500").status_code == 200
+
+
+def test_export_populates_the_joinable_user_fk(client):
+    """user_id_fk was a column four surfaces were built on and no writer
+    filled: the query.py OR-clause, redact.py's pseudonymisation, and the CSV
+    column were all dead. The export route holds a real authenticated User,
+    so it is the first site to make the column real."""
+    _seed(2)
+    client.get("/api/admin/audit/export?format=csv&redaction=full")
+    with SessionLocal() as s:
+        row = (
+            s.query(AuditEvent)
+            .filter(AuditEvent.event_type == "audit.exported")
+            .one()
+        )
+        assert row.user_id_fk
+        # It is a FK: the value must name a real users row.
+        assert s.get(User, row.user_id_fk) is not None
+        fk = row.user_id_fk
+
+    # Filtering by the FK value now finds the row — the dead half of the
+    # AuditFilter.user OR-clause. The exported row's own `user_id` is the
+    # admin's EMAIL, not this id, so its presence here can only come from the
+    # user_id_fk side of the OR.
+    body = client.get(f"/api/admin/audit/events?user={fk}").json()
+    exported = [e for e in body["events"] if e["event_type"] == "audit.exported"]
+    assert len(exported) == 1
+    assert exported[0]["user_id"] != fk
+    assert exported[0]["user_id_fk"] == fk
+
+
+def test_populating_the_user_fk_does_not_invalidate_earlier_rows(client):
+    """compute_row_hash has ALWAYS hashed user_id_fk, so rows written before
+    anything populated it hashed "" and stay valid. Populating the column
+    must not retroactively break the chain."""
+    _seed(3)  # rows with user_id_fk NULL
+    client.get("/api/admin/audit/export?format=csv&redaction=full")  # row WITH it
+    r = client.get("/api/admin/audit/verify")
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+
+def test_redacted_export_pseudonymises_the_populated_user_fk(client):
+    """_IDENTITY_COLUMNS already covers user_id_fk — confirmed here rather
+    than assumed, now that a real value flows through it."""
+    _seed(2)
+    client.get("/api/admin/audit/export?format=csv&redaction=full")
+    with SessionLocal() as s:
+        raw_fk = (
+            s.query(AuditEvent)
+            .filter(AuditEvent.event_type == "audit.exported")
+            .one()
+            .user_id_fk
+        )
+
+    lines = client.get(
+        "/api/admin/audit/export?format=jsonl&redaction=redacted"
+    ).text.strip().splitlines()
+    exported = [json.loads(ln) for ln in lines[1:]]
+    fks = [e["user_id_fk"] for e in exported if e["user_id_fk"]]
+
+    assert fks, "the audit.exported row should carry a user_id_fk"
+    assert raw_fk not in fks
+    assert all(len(v) == 16 for v in fks)  # HMAC pseudonym, not the raw id
 
 
 def test_non_admin_is_refused():

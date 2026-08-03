@@ -98,10 +98,18 @@ class EventsPage(BaseModel):
 
 @router.get("/events", response_model=EventsPage)
 def list_events(
-    filt: _Filter, cursor: str | None = None, limit: int = 100
+    filt: _Filter,
+    # Constrained HERE so FastAPI rejects bad input with a 422 before any of
+    # this runs. The spec wants filter state URL-synced and pasteable, which
+    # makes a stale bookmark ordinary traffic: `?cursor=abc` used to reach a
+    # bare int() and 500, `?limit=-1` indexed backwards into the page and
+    # raised IndexError, and `?limit=0` returned zero rows WITH a non-null
+    # cursor — a "load more" loop that never terminates.
+    cursor: Annotated[str | None, Query(pattern=r"^\d+$")] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> EventsPage:
     with SessionLocal() as s:
-        rows, next_cursor = fetch_page(s, filt, cursor=cursor, limit=min(limit, 500))
+        rows, next_cursor = fetch_page(s, filt, cursor=cursor, limit=limit)
         return EventsPage(
             events=[AuditEventOut(**event_to_dict(r)) for r in rows],
             next_cursor=next_cursor,
@@ -244,6 +252,14 @@ def export(
     record_event(
         event_type="audit.exported",
         user_id=current_user.email,
+        # The joinable FK, populated because this route actually holds an
+        # authenticated User. Chain-safe: compute_row_hash has always hashed
+        # user_id_fk, so rows written before this (which hashed "") still
+        # recompute to their stored digest — populating the column does not
+        # invalidate history. Redaction-safe: `user_id_fk` is in
+        # audit/redact.py's _IDENTITY_COLUMNS, so a redacted export
+        # pseudonymises it rather than shipping the raw user id.
+        user_id_fk=current_user.id,
         payload={
             "format": format,
             "redaction": redaction,

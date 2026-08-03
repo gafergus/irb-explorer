@@ -7,6 +7,7 @@ why chaining was added before a pilot accumulates a year of rows.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sqlite3
@@ -46,6 +47,89 @@ def test_migrated_table_has_a_unique_seq_index():
     unique_by_name = {r[1]: r[2] for r in rows}
     assert "ix_audit_events_seq" in unique_by_name
     assert unique_by_name["ix_audit_events_seq"] == 1  # 1 == unique
+
+
+def _load_migration_0018():
+    """Import the migration file directly — alembic/versions is not a package."""
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "alembic"
+        / "versions"
+        / "0018_audit_chain.py"
+    )
+    spec = importlib.util.spec_from_file_location("migration_0018", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_migration_0018_does_not_import_product_hashing():
+    """A migration must be reproducible FOREVER.
+
+    Importing audit.chain.compute_row_hash would mean a later change to it
+    silently changes what this migration produces, so two instances migrated
+    at different times would carry different genesis hashes for identical
+    rows — against the spec's argument that the genesis point certifies
+    migration day.
+    """
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "alembic"
+        / "versions"
+        / "0018_audit_chain.py"
+    )
+    source = path.read_text()
+    assert "from audit.chain import" not in source
+    assert "import audit.chain" not in source
+
+
+def test_frozen_migration_hash_matches_the_current_compute_row_hash():
+    """Catch drift AT THE MOMENT OF THE SPLIT.
+
+    The frozen copy is pinned on purpose and audit.chain may legitimately
+    evolve past it — but if it does, the chain stops verifying the rows this
+    migration backfilled. That is a real incompatibility deserving a data
+    migration, and this test is what makes it visible in CI rather than
+    discovered by a failed audit.
+    """
+    module = _load_migration_0018()
+    assert module._GENESIS_HASH == GENESIS_HASH
+
+    cases = [
+        dict(
+            prev_hash=GENESIS_HASH,
+            event_id="evt-1",
+            timestamp=datetime(2026, 1, 1, 10, 0, 0, 123456),
+            user_id="a@x.org",
+            user_id_fk=None,
+            submission_id=None,
+            event_type="study.created",
+            payload={"n": 1},
+        ),
+        dict(
+            prev_hash="f" * 64,
+            event_id="evt-2",
+            timestamp=datetime(2026, 6, 30, 23, 59, 59),
+            user_id=None,
+            user_id_fk="user-uuid",
+            submission_id="sub-9",
+            event_type="llm.call",
+            payload={"z": [1, 2], "a": {"b": None}},
+        ),
+        dict(
+            prev_hash="0" * 63 + "1",
+            event_id="evt-3",
+            timestamp=datetime(2026, 3, 2, 4, 5, 6),
+            user_id=None,
+            user_id_fk=None,
+            submission_id=None,
+            event_type="study.closed",
+            payload=None,
+        ),
+    ]
+    for case in cases:
+        assert module._frozen_row_hash(**case) == compute_row_hash(**case), case
 
 
 def test_backfill_chains_preexisting_rows(tmp_path):
