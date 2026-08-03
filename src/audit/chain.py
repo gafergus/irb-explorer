@@ -107,6 +107,13 @@ def lock_head(session: Session) -> AuditChainHead:
             .execution_options(populate_existing=True)
         )
     else:
+        # OPEN-PG: this branch is written and reviewed but has NEVER EXECUTED.
+        # tests/conftest.py's isolated_database fixture stands up SQLite only,
+        # so nothing in CI reaches it, and the concurrency test that earns this
+        # whole function runs against the sibling branch. Treat it as ready,
+        # not as proven. Minimum credible coverage before a Postgres deploy: a
+        # postgres service in CI running tests/audit/ plus
+        # test_concurrent_writers_do_not_fork_the_chain.
         stmt = (
             select(AuditChainHead)
             .where(AuditChainHead.id == 1)
@@ -117,6 +124,9 @@ def lock_head(session: Session) -> AuditChainHead:
     head = session.execute(stmt).scalar_one_or_none()
     if head is None:
         # Only reachable on a DB predating migration 0018's seed row.
+        # OPEN-PG: on Postgres this INSERT is unsynchronised — two writers
+        # racing here would both try id=1. Harmless today because migration
+        # 0018 seeds the row, so this path is unreachable on any migrated DB.
         head = AuditChainHead(id=1, head_hash=GENESIS_HASH, seq=0)
         session.add(head)
         session.flush()
