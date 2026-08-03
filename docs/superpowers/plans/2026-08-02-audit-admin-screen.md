@@ -82,10 +82,18 @@ def test_journal_mode_is_wal():
     assert mode.lower() == "wal"
 
 
-def test_busy_timeout_is_set():
+def test_busy_timeout_is_the_value_WE_configured():
+    """Assert the exact configured value, not merely "big enough".
+
+    Python's sqlite3.connect() defaults to timeout=5.0, which SQLite reports
+    back as busy_timeout=5000 with no application code involved. An assertion
+    of ">= 5000" is therefore satisfied by the driver default alone and would
+    NOT catch someone deleting our PRAGMA. The hash-chain concurrency test
+    depends on this value actually being ours.
+    """
     with get_engine().connect() as conn:
         timeout = conn.execute(text("PRAGMA busy_timeout")).scalar()
-    assert timeout >= 5000
+    assert timeout == 10000
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -430,6 +438,9 @@ Create Date: 2026-08-02
 """
 from __future__ import annotations
 
+import json
+from datetime import datetime
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -469,14 +480,15 @@ def upgrade() -> None:
     seq = 0
     for row in rows:
         seq += 1
+        # SQLite hands back JSON columns as strings and DATETIME as strings;
+        # Postgres returns parsed values. Normalise both so the backfill hash
+        # matches what compute_row_hash will produce at read time.
         payload = row.payload
         if isinstance(payload, str):
-            import json
-
             payload = json.loads(payload) if payload else {}
         timestamp = row.timestamp
         if isinstance(timestamp, str):
-            timestamp = sa.DateTime().python_type.fromisoformat(timestamp)
+            timestamp = datetime.fromisoformat(timestamp)
         digest = compute_row_hash(
             prev_hash=prev,
             event_id=row.id,
@@ -749,17 +761,87 @@ Replace the body of the `try:` block in `record_event`:
 
 Add `import uuid` and `from datetime import datetime` to the imports.
 
-- [ ] **Step 5: Run tests**
+- [ ] **Step 5: Close the six unchained write paths in `src/api/studies.py`**
+
+**Added 2026-08-02 after a Task 3 review finding.** The plan assumed
+`record_event` was the only writer to `audit_events`. It is not:
+`src/api/studies.py` constructs `AuditEvent` directly in **six** places
+(lines ~70, ~186, ~237, ~326, ~346, ~359), including `study.created`, which
+fires on the most common operation in the app. Left alone, those rows land
+with NULL `seq`/`prev_hash`/`row_hash`, and `verify_chain` reports a broken
+chain on any database where a study was ever created — a false tamper alarm
+on day one.
+
+All six pass only `event_type`, `payload`, and sometimes `submission_id`,
+which `record_event` already accepts. Convert each:
+
+```python
+# before
+session.add(
+    AuditEvent(
+        event_type="study.created",
+        payload={"study_id": study.id, "initial_submission_id": initial.id},
+    )
+)
+
+# after
+record_event(
+    event_type="study.created",
+    payload={"study_id": study.id, "initial_submission_id": initial.id},
+    session=session,
+)
+```
+
+Sites that pass `submission_id=submission.id` keep it as a `record_event`
+keyword. Add `from audit.log import record_event` to the imports and remove
+the now-unused `AuditEvent` import if nothing else in the file uses it.
+
+`record_event(session=...)` flushes without committing, so the existing
+`session.commit()` calls still own the transaction — behaviour is unchanged
+apart from the rows now being chained.
+
+- [ ] **Step 6: Add the structural guard**
+
+Append to `tests/audit/test_chain_writes.py`:
+
+```python
+def test_record_event_is_the_only_writer_in_src():
+    """No production code may construct AuditEvent directly.
+
+    A direct construction bypasses chaining and lands a row with NULL
+    seq/prev_hash/row_hash, which makes verify_chain report tampering that
+    never happened. src/api/studies.py had six such sites before the chain
+    landed; this test is why they cannot come back.
+
+    Tests are exempt: fixtures legitimately insert synthetic audit rows.
+    """
+    src = Path(__file__).resolve().parents[2] / "src"
+    offenders: list[str] = []
+    for path in src.rglob("*.py"):
+        if path.name == "log.py" and path.parent.name == "audit":
+            continue  # the one sanctioned writer
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            if "AuditEvent(" in line and "class AuditEvent" not in line:
+                offenders.append(f"{path.relative_to(src)}:{lineno}")
+    assert not offenders, (
+        "AuditEvent constructed outside audit/log.py — these rows would be "
+        f"unchained: {offenders}"
+    )
+```
+
+Add `from pathlib import Path` to that file's imports.
+
+- [ ] **Step 7: Run tests**
 
 Run: `make test`
 Expected: PASS, including `test_concurrent_writers_do_not_fork_the_chain`.
 
 If that test is flaky, the pragmas from Task 1 are not applying — verify with `PRAGMA journal_mode` before changing anything here.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add src/audit/chain.py src/audit/log.py tests/audit/test_chain_writes.py
+git add src/audit/chain.py src/audit/log.py src/api/studies.py tests/audit/test_chain_writes.py
 git commit -m "feat(audit): chain every event under a serialized head lock"
 ```
 
@@ -1529,8 +1611,8 @@ def build_manifest(
     }
 
 
-def _prepare(session: Session, filt: AuditFilter, redaction: str):
-    """Yield export-ready dicts, redacting when asked."""
+def _prepare(session: Session, filt: AuditFilter, redaction: str) -> Iterator[dict]:
+    """Yield export-ready dicts lazily, redacting when asked."""
     salt = get_or_create_salt() if redaction == "redacted" else ""
     for event in iter_events(session, filt):
         row = event_to_dict(event)
@@ -1538,24 +1620,31 @@ def _prepare(session: Session, filt: AuditFilter, redaction: str):
 
 
 def stream_jsonl(
-    session: Session, filt: AuditFilter, *, redaction: str
+    session: Session, filt: AuditFilter, *, redaction: str, manifest: dict | None = None
 ) -> Iterator[str]:
-    """Lossless: one event per line, payload nested and intact."""
-    rows = list(_prepare(session, filt, redaction))
-    manifest = build_manifest(
-        session, filt, redaction=redaction, row_count=len(rows)
-    )
+    """Lossless: one event per line, payload nested and intact.
+
+    ``manifest`` is passed in by the route so the header and the
+    ``audit.exported`` event agree on one head hash. Built here only when the
+    function is used directly (tests).
+    """
+    if manifest is None:
+        manifest = build_manifest(
+            session, filt, redaction=redaction, row_count=count_events(session, filt)
+        )
     yield json.dumps({"_manifest": manifest}, default=str) + "\n"
-    for row in rows:
+    for row in _prepare(session, filt, redaction):
         yield json.dumps(row, default=str) + "\n"
 
 
-def stream_csv(session: Session, filt: AuditFilter, *, redaction: str) -> Iterator[str]:
+def stream_csv(
+    session: Session, filt: AuditFilter, *, redaction: str, manifest: dict | None = None
+) -> Iterator[str]:
     """Flat columns for Excel; payload as a JSON string in the last column."""
-    rows = list(_prepare(session, filt, redaction))
-    manifest = build_manifest(
-        session, filt, redaction=redaction, row_count=len(rows)
-    )
+    if manifest is None:
+        manifest = build_manifest(
+            session, filt, redaction=redaction, row_count=count_events(session, filt)
+        )
     for key, value in manifest.items():
         yield f"# {key}: {json.dumps(value, default=str)}\n"
 
@@ -1566,7 +1655,7 @@ def stream_csv(session: Session, filt: AuditFilter, *, redaction: str) -> Iterat
     writer.writeheader()
     yield buffer.getvalue()
 
-    for row in rows:
+    for row in _prepare(session, filt, redaction):
         buffer.seek(0)
         buffer.truncate(0)
         flat = dict(row)
@@ -1575,11 +1664,16 @@ def stream_csv(session: Session, filt: AuditFilter, *, redaction: str) -> Iterat
         yield buffer.getvalue()
 ```
 
-> **Note on `list(...)`:** JSONL and CSV materialise the rows because the
-> manifest's `row_count` must be known before the first line is written. This is
-> a deliberate trade — the witness is worth more than constant memory at IRB
-> volumes. If a site ever exceeds a few hundred thousand rows, move `row_count`
-> into a trailer line instead of the header.
+Add `count_events` to the `audit.query` import at the top of the module:
+
+```python
+from audit.query import AuditFilter, count_events, iter_events
+```
+
+> **Why `count_events` and not `len(list(rows))`:** the manifest needs
+> `row_count` before the first line is written, but materialising every row to
+> get it would defeat the streaming the spec requires (§4). A `COUNT(*)` is one
+> cheap query and keeps the row iteration lazy.
 
 - [ ] **Step 4: Run tests**
 
@@ -1681,19 +1775,31 @@ class PdfTooLarge(Exception):
     """The filter selects more events than the PDF renderer will format."""
 
 
-def render_pdf(session: Session, filt: AuditFilter, *, redaction: str) -> bytes:
-    """Formatted chronology with the manifest as a cover block."""
-    rows = list(_prepare(session, filt, redaction))
-    if len(rows) > PDF_MAX_EVENTS:
+def render_pdf(
+    session: Session,
+    filt: AuditFilter,
+    *,
+    redaction: str,
+    manifest: dict | None = None,
+) -> bytes:
+    """Formatted chronology with the manifest as a cover block.
+
+    Unlike CSV/JSONL this legitimately materialises — reportlab needs the whole
+    table in memory to paginate it. That is exactly why the cap exists.
+    """
+    total = count_events(session, filt)
+    if total > PDF_MAX_EVENTS:
         raise PdfTooLarge(
-            f"This filter selects {len(rows):,} events; the PDF report is "
+            f"This filter selects {total:,} events; the PDF report is "
             f"limited to {PDF_MAX_EVENTS:,}. Narrow the date range, or export "
             "as CSV or JSONL — both are unlimited."
         )
 
-    manifest = build_manifest(
-        session, filt, redaction=redaction, row_count=len(rows)
-    )
+    rows = list(_prepare(session, filt, redaction))
+    if manifest is None:
+        manifest = build_manifest(
+            session, filt, redaction=redaction, row_count=total
+        )
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=letter, title="IRB Explorer — Audit Trail"
@@ -1923,7 +2029,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import distinct, func, select
+from sqlalchemy import String as SAString
+from sqlalchemy import cast, distinct, func, select
 
 from audit.chain import ChainReport, verify_chain
 from audit.export import PdfTooLarge, event_to_dict, render_pdf, stream_csv, stream_jsonl
@@ -1999,7 +2106,9 @@ def summary(filt: _Filter) -> Summary:
                 .order_by(func.count().desc())
             )
         ]
-        day = func.substr(func.cast(base.c.timestamp, __import__("sqlalchemy").String), 1, 10)
+        # Date bucket as a string prefix — portable across SQLite and Postgres
+        # without either backend's date-truncation dialect.
+        day = func.substr(cast(base.c.timestamp, SAString), 1, 10)
         by_day = [
             {"day": row[0], "count": row.n}
             for row in s.execute(
@@ -2054,11 +2163,16 @@ def export(
     """Stream the filtered record. Scope always follows the current filter."""
     with SessionLocal() as s:
         total = count_events(s, filt)
-        head = verify_chain(s).head_hash
+        # Build the manifest ONCE, here. The streaming body runs later in its
+        # own session, by which point the audit.exported event below has landed
+        # and moved the head — so a manifest built inside the stream would
+        # disagree with the head recorded in the export's own audit event.
+        manifest = build_manifest(s, filt, redaction=redaction, row_count=total)
+        head = manifest["head_hash"]
 
         if format == "pdf":
             try:
-                body = render_pdf(s, filt, redaction=redaction)
+                body = render_pdf(s, filt, redaction=redaction, manifest=manifest)
             except PdfTooLarge as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -2086,7 +2200,9 @@ def export(
     def _generate():
         with SessionLocal() as session:
             streamer = stream_csv if format == "csv" else stream_jsonl
-            yield from streamer(session, filt, redaction=redaction)
+            yield from streamer(
+                session, filt, redaction=redaction, manifest=manifest
+            )
 
     media = "text/csv" if format == "csv" else "application/x-ndjson"
     return StreamingResponse(_generate(), media_type=media, headers=disposition)
@@ -2352,12 +2468,68 @@ function AuditPanel() {
 }
 ```
 
-- [ ] **Step 5: Typecheck**
+- [ ] **Step 5: Write the component + serialisation tests**
 
-Run: `cd frontend && npx tsc --noEmit`
-Expected: exit 0.
+**Added 2026-08-02.** The plan originally verified this task with `tsc --noEmit`
+alone. The repo already has a vitest setup (`npm test`, and existing tests at
+`frontend/src/components/BrandBand.test.tsx` / `BrandLogo.test.tsx`), so
+type-checking-only falls short of the convention. Follow those files' style:
+`import { describe, it, expect } from "vitest"`, `@testing-library/react`.
 
-- [ ] **Step 6: Commit**
+Create `frontend/src/components/audit/AuditFilterBar.test.tsx`:
+
+```tsx
+import { describe, it, expect } from "vitest";
+import { auditExportUrl, auditFilterParams, EMPTY_AUDIT_FILTER } from "@/hooks/useAdmin";
+import type { AuditFilterState } from "@/hooks/useAdmin";
+
+const FILTER: AuditFilterState = {
+  event_types: ["juris.*", "llm.call"],
+  submission_id: "sub-1",
+  payload_contains: "opus",
+};
+
+describe("auditFilterParams", () => {
+  it("repeats event_types so the backend binds them as a list", () => {
+    const p = auditFilterParams(FILTER);
+    expect(p.getAll("event_types")).toEqual(["juris.*", "llm.call"]);
+  });
+
+  it("omits absent fields rather than sending empty strings", () => {
+    const p = auditFilterParams(EMPTY_AUDIT_FILTER);
+    expect(p.has("submission_id")).toBe(false);
+    expect(p.has("start")).toBe(false);
+  });
+});
+
+describe("auditExportUrl", () => {
+  it("carries the SAME filter the browse query uses", () => {
+    // This is the frontend half of "what you see is what you download":
+    // the export URL must not drift from the params the events query sends.
+    const browse = auditFilterParams(FILTER);
+    const url = new URL(auditExportUrl(FILTER, "csv", "full"), "http://x");
+    for (const key of new Set(browse.keys())) {
+      expect(url.searchParams.getAll(key)).toEqual(browse.getAll(key));
+    }
+  });
+
+  it("adds format and redaction without disturbing the filter", () => {
+    const url = new URL(auditExportUrl(FILTER, "jsonl", "redacted"), "http://x");
+    expect(url.searchParams.get("format")).toBe("jsonl");
+    expect(url.searchParams.get("redaction")).toBe("redacted");
+    expect(url.searchParams.get("submission_id")).toBe("sub-1");
+  });
+});
+```
+
+- [ ] **Step 6: Run the frontend tests and the typecheck**
+
+```bash
+cd frontend && npm test && npx tsc --noEmit
+```
+Expected: new tests pass, existing `BrandBand` / `BrandLogo` tests still pass, `tsc` exits 0.
+
+- [ ] **Step 7: Commit**
 
 ```bash
 git add frontend/src/hooks/useAdmin.ts frontend/src/components/audit/ frontend/src/pages/AdminPage.tsx frontend/src/api/types.gen.ts
@@ -2596,14 +2768,54 @@ import { EMPTY_AUDIT_FILTER, useAuditEvents, useAuditVerify } from "@/hooks/useA
 import type { AuditFilterState } from "@/hooks/useAdmin";
 ```
 
-- [ ] **Step 5: Typecheck and verify in the app**
+- [ ] **Step 5: Write the integrity-banner test**
 
-Run: `cd frontend && npx tsc --noEmit`
-Expected: exit 0.
+**Added 2026-08-02** alongside Task 11's test step. The banner is the entire
+user-visible surface of tamper detection — if it silently fails to render, the
+chain might as well not exist.
+
+Create `frontend/src/components/audit/AuditExport.test.tsx`:
+
+```tsx
+import { describe, it, expect } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { AuditExport } from "./AuditExport";
+import { EMPTY_AUDIT_FILTER } from "@/hooks/useAdmin";
+
+describe("AuditExport", () => {
+  it("states plainly what is about to leave the instance", () => {
+    render(<AuditExport filter={EMPTY_AUDIT_FILTER} total={1284} />);
+    expect(screen.getByText(/1,284 events/)).toBeInTheDocument();
+    // Full is the default, so the warning must name what full includes.
+    expect(screen.getByText(/names, emails and filenames/)).toBeInTheDocument();
+  });
+
+  it("offers all three formats", () => {
+    render(<AuditExport filter={EMPTY_AUDIT_FILTER} total={3} />);
+    for (const fmt of ["CSV", "JSONL", "PDF"]) {
+      expect(screen.getByText(fmt)).toBeInTheDocument();
+    }
+  });
+
+  it("labels the redaction control for screen readers", () => {
+    render(<AuditExport filter={EMPTY_AUDIT_FILTER} total={3} />);
+    // Native <select> needs aria-label AND title per the repo's a11y rule.
+    const select = screen.getByLabelText("Export redaction mode");
+    expect(select).toHaveAttribute("title", "Export redaction mode");
+  });
+});
+```
+
+- [ ] **Step 6: Run the frontend tests and typecheck, then verify in the app**
+
+```bash
+cd frontend && npm test && npx tsc --noEmit
+```
+Expected: all pass, `tsc` exits 0.
 
 Then run `make dev` and `cd frontend && npm run dev`, visit `http://localhost:5173/admin`, open the Audit tab, and confirm: events list, namespace chips filter, the count updates, and CSV downloads with a `#` manifest header.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 git add frontend/src/components/audit/ frontend/src/pages/AdminPage.tsx
@@ -2667,6 +2879,22 @@ git commit -m "docs(audit): record the audit screen + hash chain in CLAUDE.md an
 
 **Type consistency:** `AuditFilter` fields match between `src/audit/query.py` (Task 6), the `_filter` dependency (Task 10) and `AuditFilterState` (Task 11). `redaction` is `"full" | "redacted"` everywhere. `ChainReport` is defined in Task 5 and used as a response model in Task 10. `event_to_dict` is defined in Task 8 and consumed in Task 10.
 
+**Pre-flight fixes applied before execution (2026-08-02):**
+- `stream_csv`/`stream_jsonl` originally materialised every row via `list()` to
+  learn `row_count` for the manifest — directly contradicting spec §4's
+  streaming requirement. Now `count_events` supplies the count and row
+  iteration stays lazy. `render_pdf` still materialises, which is legitimate:
+  reportlab needs the whole table to paginate, and that is what the cap is for.
+- The export route built the manifest inside the streaming body, which runs
+  *after* the `audit.exported` event lands and moves the head — so the manifest
+  and the export's own audit event disagreed on the head hash. The route now
+  builds the manifest once and passes it to the streamer.
+- Task 10's `by_day` used an inline `__import__("sqlalchemy").String`; replaced
+  with a proper module import.
+- Task 3's migration used `sa.DateTime().python_type.fromisoformat`; replaced
+  with a plain `datetime.fromisoformat` and a comment on why SQLite needs it.
+
 **Known follow-ups (not defects):**
-- `stream_csv`/`stream_jsonl` materialise rows so the manifest can carry `row_count` up front — noted inline in Task 8 with the fix if volume ever demands it.
-- The `by_day` grouping in Task 10 uses `substr(cast(timestamp))`, which works on SQLite and Postgres but is not the prettiest SQL. Revisit if a third backend appears.
+- The `by_day` grouping uses `substr(cast(timestamp))`, portable across SQLite
+  and Postgres without either backend's date-truncation dialect. Revisit if a
+  third backend appears.

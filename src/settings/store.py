@@ -25,6 +25,7 @@ from db.models import AppSetting
 from db.session import SessionLocal
 
 from .models import (
+    AuditSettings,
     AuthSettings,
     EnvironmentSettings,
     LLMSettings,
@@ -46,6 +47,7 @@ class SettingsGroup(StrEnum):
     TELEMETRY = "telemetry"
     ENVIRONMENT = "environment"
     PARSING = "parsing"
+    AUDIT = "audit"
 
 
 _GROUP_MODELS: dict[SettingsGroup, type[BaseModel]] = {
@@ -56,6 +58,7 @@ _GROUP_MODELS: dict[SettingsGroup, type[BaseModel]] = {
     SettingsGroup.TELEMETRY: TelemetrySettings,
     SettingsGroup.ENVIRONMENT: EnvironmentSettings,
     SettingsGroup.PARSING: ParsingSettings,
+    SettingsGroup.AUDIT: AuditSettings,
 }
 
 # Fields the admin API must mask on read. Encryption is uniform regardless;

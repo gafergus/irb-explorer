@@ -8,10 +8,13 @@ happened and when.
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from audit.chain import append_to_chain
 from db.models import AuditEvent
 from db.session import SessionLocal
 
@@ -21,10 +24,22 @@ def record_event(
     event_type: str,
     submission_id: str | None = None,
     user_id: str | None = None,
+    user_id_fk: str | None = None,
     payload: dict[str, Any] | None = None,
     session: Session | None = None,
 ) -> AuditEvent:
-    """Persist one audit event. If `session` is None, opens its own and commits."""
+    """Persist one audit event. If `session` is None, opens its own and commits.
+
+    ``user_id`` is the free-form actor STRING that rides every audit row (an
+    email, or a User.id, depending on the call site) — grep-friendly and
+    continuous with pre-auth history. ``user_id_fk`` is the real
+    ``users.id`` foreign key, and must therefore be a value that exists in
+    the users table; pass it only from call sites that hold an authenticated
+    User. It is what makes the FK column joinable, the
+    ``AuditFilter.user`` OR-clause in audit/query.py meaningful, and the
+    ``user_id_fk`` column in the CSV export non-empty — all three of which
+    were built against a column no writer populated.
+    """
     own_session = session is None
     s = session or SessionLocal()
     try:
@@ -32,8 +47,17 @@ def record_event(
             event_type=event_type,
             submission_id=submission_id,
             user_id=user_id,
+            user_id_fk=user_id_fk,
             payload=payload or {},
         )
+        # The hash covers id and timestamp, so both must be settled BEFORE
+        # chaining — SQLAlchemy would otherwise assign them at flush time and
+        # the stored hash would not match the stored row.
+        if event.id is None:
+            event.id = str(uuid.uuid4())
+        if event.timestamp is None:
+            event.timestamp = datetime.utcnow()
+        append_to_chain(s, event)
         s.add(event)
         if own_session:
             s.commit()
