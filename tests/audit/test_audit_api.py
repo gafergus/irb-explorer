@@ -1,17 +1,23 @@
-"""The five audit endpoints, plus the invariant that justifies query.py."""
+"""The six audit endpoints, plus the invariant that justifies query.py."""
 
 from __future__ import annotations
 
 import json
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from app import create_app
+from audit.export import PDF_MAX_EVENTS
 from audit.log import record_event
 from db.models import AuditEvent, User
 from db.session import SessionLocal
 from settings.store import reset_fernet_cache
+
+# A real Fernet key, for the tests that toggle the settings-store key on and
+# off to prove the pre-flight and the export route read the same condition.
+_FERNET_KEY = Fernet.generate_key().decode()
 
 
 @pytest.fixture()
@@ -436,6 +442,56 @@ def test_redacted_export_pseudonymises_the_populated_user_fk(client):
     assert all(len(v) == 16 for v in fks)  # HMAC pseudonym, not the raw id
 
 
+def test_export_capability_reports_redacted_unavailable_without_the_key(
+    client, monkeypatch
+):
+    """The pre-flight the UI needs: export controls are navigation links, so
+    the 503 from `?redaction=redacted` cannot be caught in JS. The panel has
+    to know *before* the click."""
+    monkeypatch.setenv("SETTINGS_ENCRYPTION_KEY", "")
+    reset_fernet_cache()
+
+    body = client.get("/api/admin/audit/export-capability").json()
+
+    assert body["full"]["available"] is True
+    assert body["full"]["reason"] is None
+    assert body["redacted"]["available"] is False
+    assert "SETTINGS_ENCRYPTION_KEY" in body["redacted"]["reason"]
+
+
+def test_export_capability_agrees_with_what_the_export_route_does(
+    client, monkeypatch
+):
+    """Both halves read the SAME detection (_redaction_unavailable_reason),
+    so a pre-flight that says "unavailable" and a route that would serve the
+    file (or the reverse) is not expressible. Asserted rather than assumed,
+    because the failure mode is a permanently-greyed-out button nobody can
+    explain."""
+    _seed(2)
+    for key, expect_available in (("", False), (_FERNET_KEY, True)):
+        monkeypatch.setenv("SETTINGS_ENCRYPTION_KEY", key)
+        reset_fernet_cache()
+
+        cap = client.get("/api/admin/audit/export-capability").json()
+        served = client.get(
+            "/api/admin/audit/export?format=jsonl&redaction=redacted"
+        )
+
+        assert cap["redacted"]["available"] is expect_available
+        assert (served.status_code == 200) is expect_available
+        if not expect_available:
+            assert served.json()["detail"] == cap["redacted"]["reason"]
+
+
+def test_export_capability_serves_the_pdf_cap_the_renderer_enforces(client):
+    """The cap is served, not duplicated in the frontend: a UI that hardcodes
+    5,000 while export.py enforces something else either blocks a legal export
+    or lets an over-cap one through to an uncatchable 413."""
+    body = client.get("/api/admin/audit/export-capability").json()
+    assert body["pdf_max_events"] == PDF_MAX_EVENTS
+
+
 def test_non_admin_is_refused():
     client = TestClient(create_app())
-    assert client.get("/api/admin/audit/events").status_code in (401, 403)
+    for path in ("events", "export-capability"):
+        assert client.get(f"/api/admin/audit/{path}").status_code in (401, 403)

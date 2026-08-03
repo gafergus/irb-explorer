@@ -8,6 +8,22 @@ type Props = {
   total?: number;
 };
 
+/** Widen a `<input type="date">` value to the whole day it names.
+ *
+ *  The API's contract is unambiguous — `end` is a datetime and the bound is
+ *  `timestamp <= end` — so a bare "2026-08-02" means midnight, and this
+ *  control is the side losing information: From = To returned ZERO events,
+ *  and exporting "July" (Jul 1 → Jul 31) silently omitted all of July 31
+ *  while the export manifest claimed the full range. On a compliance record
+ *  a silent truncation is the worst available failure, so the UI sends what
+ *  the operator meant: the end of that day.
+ *
+ *  Fixed here rather than server-side deliberately: a datetime endpoint that
+ *  quietly rounded some inputs up to midnight would be the ambiguous one. */
+export function endOfDay(date: string): string | undefined {
+  return date ? `${date}T23:59:59.999` : undefined;
+}
+
 /** The filter is the screen's spine: it drives all three regions AND the
  *  export scope, which is what lets one screen serve three jobs. */
 export function AuditFilterBar({ value, onChange, total }: Props) {
@@ -43,26 +59,30 @@ export function AuditFilterBar({ value, onChange, total }: Props) {
       </div>
 
       <div className="flex flex-wrap gap-3 items-end">
+        {/* Both bounds are compared against naive-UTC timestamps in the
+            database, while `<input type="date">` is a local wall-clock date.
+            Labelled UTC so the operator is not silently comparing two
+            clocks; the timeline labels its column the same way. */}
         <label className="text-sm">
-          <span className="block text-muted-foreground">From</span>
+          <span className="block text-muted-foreground">From (UTC)</span>
           <input
             type="date"
             aria-label="Filter from date"
-            title="Filter from date"
+            title="Filter from date (UTC)"
             className="border rounded px-2 py-1"
             value={value.start?.slice(0, 10) ?? ""}
             onChange={(e) => set({ start: e.target.value || undefined })}
           />
         </label>
         <label className="text-sm">
-          <span className="block text-muted-foreground">To</span>
+          <span className="block text-muted-foreground">To (inclusive, UTC)</span>
           <input
             type="date"
             aria-label="Filter to date"
-            title="Filter to date"
+            title="Filter to date (inclusive, UTC)"
             className="border rounded px-2 py-1"
             value={value.end?.slice(0, 10) ?? ""}
-            onChange={(e) => set({ end: e.target.value || undefined })}
+            onChange={(e) => set({ end: endOfDay(e.target.value) })}
           />
         </label>
         <label className="text-sm">

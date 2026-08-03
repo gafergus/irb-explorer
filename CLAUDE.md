@@ -18,7 +18,13 @@ Orientation for Claude Code working in this repo. The full design lives in
   verify, and export (CSV/JSONL/PDF, full or redacted). One shared
   query builder backs both browse and export, so what you see is what
   you download. Every export embeds the chain head as a witness and
-  writes an `audit.exported` event.
+  writes an `audit.exported` event. Because the export controls are
+  navigation links (a non-200 is not catchable in JS), both failure
+  modes are pre-flighted by `GET /audit/export-capability` (missing
+  `SETTINGS_ENCRYPTION_KEY` → redacted disabled; `pdf_max_events` →
+  PDF disabled over the cap), and the desktop app sets
+  `webview.settings['ALLOW_DOWNLOADS']` — without it WKWebView silently
+  cancels the download while the trail still claims the egress.
 - **R6 Stage 5 — Determination + letters** — `determinations` /
   `stipulations` / `determination_letters` tables (migration 0015);
   deterministic suggested outcome from confirmed Stage-4 findings
@@ -107,10 +113,12 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**661 tests passing** (+ 1 pre-existing skip). Migrations chain `0001 → 0007 → 0009 (branding) →
+**941 tests passing** (+ 1 pre-existing skip; frontend: 41 vitest tests).
+Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
-→ 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop`
+→ 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop
+→ 0017_local_auth → 0018_audit_chain`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -444,7 +452,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (613 tests)
+make test                        # full Python suite (941 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

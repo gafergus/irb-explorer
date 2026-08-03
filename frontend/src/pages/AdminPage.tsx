@@ -22,10 +22,7 @@ import type {
   RetentionSettings,
   StorageSettings,
 } from "@/api/admin";
-import { AuditFilterBar } from "@/components/audit/AuditFilterBar";
-import { AuditPulse } from "@/components/audit/AuditPulse";
-import { AuditTimeline } from "@/components/audit/AuditTimeline";
-import { AuditExport } from "@/components/audit/AuditExport";
+import { AuditPanel } from "@/components/audit/AuditPanel";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -43,11 +40,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui/tabs";
-import type { AuditFilterState } from "@/hooks/useAdmin";
 import {
-  EMPTY_AUDIT_FILTER,
-  useAuditEvents,
-  useAuditVerify,
   useAuthSettings,
   useCurrentUser,
   useEnvironment,
@@ -1197,44 +1190,6 @@ function ComponentsPanel() {
         ))}
       </CardContent>
     </Card>
-  );
-}
-
-// --- Audit panel -----------------------------------------------------------
-//
-// Three regions over one shared filter: Pulse (aggregates), Timeline
-// (browse), Export (download). The chain-integrity banner surfaces above
-// all three but never blocks them — see AuditPanel below.
-
-function AuditPanel() {
-  const [filter, setFilter] = useState<AuditFilterState>(EMPTY_AUDIT_FILTER);
-  const events = useAuditEvents(filter);
-  const verify = useAuditVerify();
-  const total = events.data?.total;
-
-  return (
-    <div className="space-y-4">
-      {/* Surface prominently, never block: a broken chain is evidence to
-          investigate, not a reason to halt an IRB office. */}
-      {verify.data && verify.data.ok === false && (
-        <div className="rounded-lg border border-red-500 bg-red-50 p-3 text-sm text-red-900">
-          <strong>Audit chain integrity check failed.</strong> The record diverges
-          at event <code>{verify.data.first_divergent_id}</code>
-          {verify.data.first_divergent_at
-            ? ` (${String(verify.data.first_divergent_at).slice(0, 19)})`
-            : ""}. Events before that point still verify. Export remains available.
-        </div>
-      )}
-
-      <AuditFilterBar value={filter} onChange={setFilter} total={total} />
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2"><AuditPulse filter={filter} /></div>
-        <AuditExport filter={filter} total={total} />
-      </div>
-
-      <AuditTimeline filter={filter} />
-    </div>
   );
 }
 
