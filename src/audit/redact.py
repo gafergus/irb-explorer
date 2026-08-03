@@ -180,6 +180,65 @@ REVIEWED_INDIRECT_PAYLOAD_SITES = frozenset(
 #: Row-level columns that identify a person.
 _IDENTITY_COLUMNS = ("user_id", "user_id_fk")
 
+#: --- The export MANIFEST's copy of the filter -------------------------------
+#:
+#: `filter` is in PII_KEYS above, which covers the `audit.exported` EVENT
+#: payload. The manifest embedded in the export FILE (CSV comment header,
+#: JSONL `_manifest` line, PDF cover block) is a second, independent copy of
+#: the same filter, and it needs the same judgement applied field by field.
+#:
+#: It matters more there than in the event payload. The export is SCOPED BY
+#: the filter, so a `user` in the header of a redacted file de-anonymises
+#: every pseudonym in it: the reader sees one distinct actor hash and a
+#: header naming the person it belongs to. Pseudonymising the rows and then
+#: printing the query above them is worse than not redacting at all, because
+#: the file is labelled "redacted".
+#:
+#: Classification is an ALLOWLIST — a field not named here is dropped from a
+#: redacted manifest rather than passed through, so the failure mode of
+#: forgetting to classify a new field is a missing header line, not a leak.
+#: `test_every_audit_filter_field_is_classified` fails until someone does
+#: classify it.
+#:
+#: SAFE (kept in a redacted manifest), with why each one is on this side:
+#:   - `start` / `end`   — datetimes the analyst picked; a date range says
+#:                         nothing about who anyone is, and the reader needs
+#:                         it to know what period the file covers.
+#:   - `event_types`     — drawn from the code's own event-type vocabulary
+#:                         (the /facets endpoint offers exactly the values
+#:                         present); not analyst-authored free text.
+#:   - `submission_id`   — an internal UUID. Meaningless outside the
+#:                         instance, and the redacted rows carry it anyway
+#:                         (it is in REVIEWED_SAFE_KEYS as a payload key),
+#:                         so withholding it from the header would hide the
+#:                         file's scope while changing nothing.
+#:   - `max_seq`         — an integer chain position set by the SERVER, not
+#:                         by the analyst (see api/admin/audit.py: the export
+#:                         is pinned to the head the manifest names).
+MANIFEST_SAFE_FILTER_FIELDS = frozenset(
+    {"start", "end", "event_types", "submission_id", "max_seq"}
+)
+
+#: DROPPED from a redacted manifest, with why each one is on this side:
+#:   - `user`             — free text an analyst types to scope the query. A
+#:                          raw email or user id, i.e. exactly the identity
+#:                          the row-level pseudonyms exist to remove — and
+#:                          because it scopes the file, it labels them.
+#:   - `payload_contains` — unconstrained free text searched against the
+#:                          whole serialized payload. An analyst who searched
+#:                          a subject's name or a filename would otherwise
+#:                          put it in the header of a "redacted" export.
+MANIFEST_DROPPED_FILTER_FIELDS = frozenset({"user", "payload_contains"})
+
+
+def redact_filter(filter_dump: dict) -> dict:
+    """Keep only the non-identifying fields of a serialized ``AuditFilter``.
+
+    For the manifest of a REDACTED export. The full export keeps the filter
+    whole — it keeps everything, that is what makes it the compliance record.
+    """
+    return {k: v for k, v in filter_dump.items() if k in MANIFEST_SAFE_FILTER_FIELDS}
+
 
 def get_or_create_salt() -> str:
     """The per-instance HMAC salt, generated on first use.

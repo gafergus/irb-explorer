@@ -136,12 +136,82 @@ def test_export_writes_one_audit_exported_event(client):
     assert len(rows[0].payload["head_hash"]) == 64
 
 
-def test_pdf_over_cap_returns_422_with_guidance(client, monkeypatch):
+def test_pdf_over_cap_returns_413_with_a_string_detail(client, monkeypatch):
+    """413, not 422.
+
+    FastAPI already uses 422 for request-validation errors, whose `detail` is
+    a LIST of error objects. Reusing it for the cap would force any client
+    that wants to show the message to discriminate two `detail` shapes at one
+    status — and this one is a real "your request is too big", which is what
+    413 means.
+    """
     monkeypatch.setattr("audit.export.PDF_MAX_EVENTS", 1)
     _seed(3)
     r = client.get("/api/admin/audit/export?format=pdf&redaction=full")
-    assert r.status_code == 422
-    assert "CSV" in r.json()["detail"] or "JSONL" in r.json()["detail"]
+    assert r.status_code == 413
+    detail = r.json()["detail"]
+    assert isinstance(detail, str)
+    assert "CSV" in detail or "JSONL" in detail
+
+
+def test_export_body_row_count_matches_the_manifest(client):
+    """The manifest must describe the file it is in.
+
+    The body streams in a NEW session, after the export's own audit.exported
+    event has landed — so an unbounded query returns that event too, and the
+    file carries one more row than its own header claims.
+    """
+    _seed(5)
+    lines = client.get(
+        "/api/admin/audit/export?format=jsonl&redaction=full"
+    ).text.strip().splitlines()
+
+    manifest = json.loads(lines[0])["_manifest"]
+    rows = [json.loads(ln) for ln in lines[1:]]
+
+    assert len(rows) == manifest["row_count"]
+    assert not any(r["event_type"] == "audit.exported" for r in rows)
+
+
+def test_last_exported_row_hashes_to_the_manifest_head(client):
+    """The auditor check, made real.
+
+    A manifest's head_hash is only a witness if the file it heads actually
+    ends at that head. Rows stream oldest-first, so the last row of an
+    unfiltered export is the chain tail the manifest names.
+    """
+    _seed(5)
+    lines = client.get(
+        "/api/admin/audit/export?format=jsonl&redaction=full"
+    ).text.strip().splitlines()
+
+    manifest = json.loads(lines[0])["_manifest"]
+    last = json.loads(lines[-1])
+
+    assert last["row_hash"] == manifest["head_hash"]
+    assert last["seq"] == manifest["head_seq"]
+
+
+def test_event_and_summary_rows_are_typed_in_the_schema(client):
+    """The timeline and both charts are built on these three shapes.
+
+    A `list[dict]` response model makes openapi-typescript emit
+    `Record<string, unknown>[]`, which would put the one screen that reads
+    the audit trail outside the compiler's reach.
+    """
+    schema = client.get("/openapi.json").json()["components"]["schemas"]
+
+    assert schema["EventsPage"]["properties"]["events"]["items"]["$ref"].endswith(
+        "AuditEventOut"
+    )
+    assert schema["Summary"]["properties"]["by_type"]["items"]["$ref"].endswith(
+        "TypeCount"
+    )
+    assert schema["Summary"]["properties"]["by_day"]["items"]["$ref"].endswith(
+        "DayCount"
+    )
+    for field in ("event_type", "seq", "row_hash", "user_id", "payload"):
+        assert field in schema["AuditEventOut"]["properties"]
 
 
 def test_export_still_works_when_the_chain_is_broken(client):
