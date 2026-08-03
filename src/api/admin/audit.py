@@ -26,6 +26,7 @@ from audit.export import (
 )
 from audit.log import record_event
 from audit.query import AuditFilter, build_query, count_events, fetch_page
+from audit.redact import get_or_create_salt
 from auth.dependency import AuthUser, require_admin
 from db.models import AuditEvent
 from db.session import SessionLocal
@@ -66,8 +67,31 @@ def _is_failure(event_type: str) -> bool:
     return event_type.endswith("_failed") or event_type.endswith(".failed")
 
 
+class AuditEventOut(BaseModel):
+    """One audit row as the API returns it — mirrors ``event_to_dict``.
+
+    Typed rather than a bare dict so `openapi-typescript` emits a real
+    interface for the timeline to build on; a `Record<string, unknown>[]`
+    would put the one screen that reads the audit trail outside the
+    compiler's reach (CLAUDE.md: vocabulary is enforced at the component
+    layer). ``payload`` stays a dict because it genuinely is free-form —
+    56 event types, each with its own shape.
+    """
+
+    id: str
+    timestamp: str | None
+    event_type: str
+    submission_id: str | None
+    user_id: str | None
+    user_id_fk: str | None
+    seq: int | None
+    prev_hash: str | None
+    row_hash: str | None
+    payload: dict
+
+
 class EventsPage(BaseModel):
-    events: list[dict]
+    events: list[AuditEventOut]
     next_cursor: str | None
     total: int
 
@@ -79,17 +103,31 @@ def list_events(
     with SessionLocal() as s:
         rows, next_cursor = fetch_page(s, filt, cursor=cursor, limit=min(limit, 500))
         return EventsPage(
-            events=[event_to_dict(r) for r in rows],
+            events=[AuditEventOut(**event_to_dict(r)) for r in rows],
             next_cursor=next_cursor,
             total=count_events(s, filt),
         )
 
 
+class TypeCount(BaseModel):
+    """One bar of the top-event-types chart."""
+
+    event_type: str
+    count: int
+
+
+class DayCount(BaseModel):
+    """One bar of the volume-over-time chart. ``day`` is an ISO date prefix."""
+
+    day: str
+    count: int
+
+
 class Summary(BaseModel):
     total: int
     failures: int
-    by_type: list[dict]
-    by_day: list[dict]
+    by_type: list[TypeCount]
+    by_day: list[DayCount]
     distinct_submissions: int
 
 
@@ -100,7 +138,7 @@ def summary(filt: _Filter) -> Summary:
         base = build_query(filt).subquery()
 
         by_type = [
-            {"event_type": row.event_type, "count": row.n}
+            TypeCount(event_type=row.event_type, count=row.n)
             for row in s.execute(
                 select(base.c.event_type, func.count().label("n"))
                 .group_by(base.c.event_type)
@@ -111,7 +149,7 @@ def summary(filt: _Filter) -> Summary:
         # without either backend's date-truncation dialect.
         day = func.substr(cast(base.c.timestamp, SAString), 1, 10)
         by_day = [
-            {"day": row[0], "count": row.n}
+            DayCount(day=row[0], count=row.n)
             for row in s.execute(
                 select(day, func.count().label("n")).group_by(day).order_by(day)
             )
@@ -122,9 +160,7 @@ def summary(filt: _Filter) -> Summary:
 
         return Summary(
             total=count_events(s, filt),
-            failures=sum(
-                t["count"] for t in by_type if _is_failure(t["event_type"])
-            ),
+            failures=sum(t.count for t in by_type if _is_failure(t.event_type)),
             by_type=by_type,
             by_day=by_day,
             distinct_submissions=distinct_subs or 0,
@@ -162,20 +198,46 @@ def export(
     redaction: Literal["full", "redacted"] = "full",
 ):
     """Stream the filtered record. Scope always follows the current filter."""
+    # Materialise the pseudonym salt HERE, before anything is written or
+    # streamed. On a first-ever redacted export get_or_create_salt() persists
+    # the salt, which emits `settings.changed` and advances the chain head;
+    # resolving it lazily inside the streaming generator would fire that write
+    # after a manifest claiming a particular head hash had already gone out.
+    salt = get_or_create_salt() if redaction == "redacted" else ""
+
     with SessionLocal() as s:
-        total = count_events(s, filt)
         # Build the manifest ONCE, here. The streaming body runs later in its
         # own session, by which point the audit.exported event below has landed
         # and moved the head — so a manifest built inside the stream would
         # disagree with the head recorded in the export's own audit event.
-        manifest = build_manifest(s, filt, redaction=redaction, row_count=total)
+        manifest = build_manifest(
+            s, filt, redaction=redaction, row_count=count_events(s, filt)
+        )
         head = manifest["head_hash"]
+
+        # Bound the export at the head the manifest NAMES. Without this the
+        # body — queried later, in a new session — also returns the
+        # audit.exported event written below: one row more than row_count
+        # claims, and a last row that no longer hashes to head_hash, so the
+        # obvious auditor check ("does the tail hash to the head this file
+        # claims?") fails on every export. Pinning also makes an export
+        # deterministic under concurrent writes: two readers of the same
+        # manifest see the same rows however busy the instance is.
+        filt = filt.model_copy(update={"max_seq": manifest["head_seq"]})
+        # Re-count under the bound so row_count describes exactly the rows the
+        # body will carry, even if a write landed while the chain was verified.
+        manifest["row_count"] = total = count_events(s, filt)
 
         if format == "pdf":
             try:
-                body = render_pdf(s, filt, redaction=redaction, manifest=manifest)
+                body = render_pdf(
+                    s, filt, redaction=redaction, manifest=manifest, salt=salt
+                )
             except PdfTooLarge as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+                # 413, not 422: at 422 this would share a status with FastAPI's
+                # validation errors, whose `detail` is a LIST — forcing a client
+                # to discriminate two shapes at one status to show a message.
+                raise HTTPException(status_code=413, detail=str(exc)) from exc
 
     # The audit trail records its own egress, including WHICH version of
     # history each copy witnessed.
@@ -202,7 +264,7 @@ def export(
         with SessionLocal() as session:
             streamer = stream_csv if format == "csv" else stream_jsonl
             yield from streamer(
-                session, filt, redaction=redaction, manifest=manifest
+                session, filt, redaction=redaction, manifest=manifest, salt=salt
             )
 
     media = "text/csv" if format == "csv" else "application/x-ndjson"

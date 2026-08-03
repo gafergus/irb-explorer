@@ -12,12 +12,13 @@ import io
 import json
 from collections.abc import Iterator
 from datetime import datetime, timezone
+from xml.sax.saxutils import escape
 
 from sqlalchemy.orm import Session
 
 from audit.chain import verify_chain
 from audit.query import AuditFilter, count_events, iter_events
-from audit.redact import get_or_create_salt, redact_event
+from audit.redact import get_or_create_salt, redact_event, redact_filter
 from db.models import AuditEvent
 
 CSV_COLUMNS = [
@@ -50,8 +51,15 @@ def event_to_dict(event: AuditEvent) -> dict:
 def build_manifest(
     session: Session, filt: AuditFilter, *, redaction: str, row_count: int
 ) -> dict:
-    """The witness block embedded in every export."""
+    """The witness block embedded in every export.
+
+    The manifest is emitted IN the file — CSV comment header, JSONL
+    ``_manifest`` line, PDF cover block — so in redacted mode its copy of the
+    filter goes through the same classification as the event payload's does.
+    See audit.redact.redact_filter for which fields are kept and why.
+    """
     report = verify_chain(session)
+    filter_dump = filt.model_dump(mode="json", exclude_defaults=True)
     return {
         "head_hash": report.head_hash,
         "head_seq": report.seq,
@@ -61,20 +69,41 @@ def build_manifest(
         "exported_at": datetime.now(tz=timezone.utc).isoformat(),
         "redaction": redaction,
         "row_count": row_count,
-        "filter": filt.model_dump(mode="json", exclude_defaults=True),
+        "filter": redact_filter(filter_dump) if redaction == "redacted" else filter_dump,
     }
 
 
-def _prepare(session: Session, filt: AuditFilter, redaction: str) -> Iterator[dict]:
+def _resolve_salt(redaction: str, salt: str | None) -> str:
+    """The pseudonym salt for this export.
+
+    The route passes one in, deliberately: ``get_or_create_salt`` WRITES a
+    `settings.changed` audit event the first time it runs, and that write
+    advances the chain head. Materialising it lazily here would fire that
+    write from inside the response body, after a manifest claiming a
+    particular head hash had already been streamed. Resolved here only when
+    a caller uses these functions directly (tests).
+    """
+    if redaction != "redacted":
+        return ""
+    return salt if salt is not None else get_or_create_salt()
+
+
+def _prepare(
+    session: Session, filt: AuditFilter, redaction: str, salt: str
+) -> Iterator[dict]:
     """Yield export-ready dicts lazily, redacting when asked."""
-    salt = get_or_create_salt() if redaction == "redacted" else ""
     for event in iter_events(session, filt):
         row = event_to_dict(event)
         yield redact_event(row, salt=salt) if redaction == "redacted" else row
 
 
 def stream_jsonl(
-    session: Session, filt: AuditFilter, *, redaction: str, manifest: dict | None = None
+    session: Session,
+    filt: AuditFilter,
+    *,
+    redaction: str,
+    manifest: dict | None = None,
+    salt: str | None = None,
 ) -> Iterator[str]:
     """Lossless: one event per line, payload nested and intact.
 
@@ -82,19 +111,45 @@ def stream_jsonl(
     ``audit.exported`` event agree on one head hash. Built here only when the
     function is used directly (tests).
     """
+    resolved_salt = _resolve_salt(redaction, salt)
     if manifest is None:
         manifest = build_manifest(
             session, filt, redaction=redaction, row_count=count_events(session, filt)
         )
     yield json.dumps({"_manifest": manifest}, default=str) + "\n"
-    for row in _prepare(session, filt, redaction):
+    for row in _prepare(session, filt, redaction, resolved_salt):
         yield json.dumps(row, default=str) + "\n"
 
 
+#: Leading characters Excel (and LibreOffice) treat as the start of a formula.
+_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def _csv_safe(value: object) -> object:
+    """Neutralise a spreadsheet formula hiding in a cell value.
+
+    CSV exists in this feature so a QA officer can open the record in Excel,
+    which executes any cell beginning `=`, `+`, `-` or `@`. Prefixing a single
+    quote DELIBERATELY ALTERS THE VALUE — the exported cell is no longer
+    byte-identical to what is stored. That is the trade: JSONL remains the
+    lossless format and is what to diff against the database; CSV is the
+    convenience format and is made safe to open.
+    """
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def stream_csv(
-    session: Session, filt: AuditFilter, *, redaction: str, manifest: dict | None = None
+    session: Session,
+    filt: AuditFilter,
+    *,
+    redaction: str,
+    manifest: dict | None = None,
+    salt: str | None = None,
 ) -> Iterator[str]:
     """Flat columns for Excel; payload as a JSON string in the last column."""
+    resolved_salt = _resolve_salt(redaction, salt)
     if manifest is None:
         manifest = build_manifest(
             session, filt, redaction=redaction, row_count=count_events(session, filt)
@@ -109,12 +164,12 @@ def stream_csv(
     writer.writeheader()
     yield buffer.getvalue()
 
-    for row in _prepare(session, filt, redaction):
+    for row in _prepare(session, filt, redaction, resolved_salt):
         buffer.seek(0)
         buffer.truncate(0)
         flat = dict(row)
         flat["payload"] = json.dumps(flat.get("payload") or {}, default=str)
-        writer.writerow(flat)
+        writer.writerow({k: _csv_safe(v) for k, v in flat.items()})
         yield buffer.getvalue()
 
 
@@ -138,12 +193,28 @@ class PdfTooLarge(Exception):
     """The filter selects more events than the PDF renderer will format."""
 
 
+def _para(text: object, style) -> Paragraph:
+    """A Paragraph carrying ``text`` LITERALLY.
+
+    reportlab's Paragraph parses a mini-XML dialect, so unescaped content is
+    both a crash and a fidelity bug. `<b>x` raises (`parse ended with 1
+    unclosed tags`) — reachable from ordinary data, since `parse.failed` /
+    `deid.failed` store `str(exc)[:500]` from a broad except around raw
+    document parsing and parser exceptions routinely contain `<`. And where
+    it does NOT crash, `<b>bold</b>` in a payload renders as bold rather than
+    printing: a compliance chronology silently reformatting its own evidence
+    is wrong even when it succeeds.
+    """
+    return Paragraph(escape(str(text)), style)
+
+
 def render_pdf(
     session: Session,
     filt: AuditFilter,
     *,
     redaction: str,
     manifest: dict | None = None,
+    salt: str | None = None,
 ) -> bytes:
     """Formatted chronology with the manifest as a cover block.
 
@@ -158,7 +229,7 @@ def render_pdf(
             "as CSV or JSONL — both are unlimited."
         )
 
-    rows = list(_prepare(session, filt, redaction))
+    rows = list(_prepare(session, filt, redaction, _resolve_salt(redaction, salt)))
     if manifest is None:
         manifest = build_manifest(
             session, filt, redaction=redaction, row_count=total
@@ -170,8 +241,13 @@ def render_pdf(
     styles = getSampleStyleSheet()
     story = [Paragraph("IRB Explorer — Audit Trail", styles["Title"])]
 
+    # Only the <b> and <br/> here are markup; the manifest's own keys and
+    # values are escaped, because `filter` interpolates analyst-typed text
+    # (a payload_contains containing `<` would otherwise kill every PDF).
     cover = "<br/>".join(
-        f"<b>{k}</b>: {v}" for k, v in manifest.items() if v not in (None, {}, [])
+        f"<b>{escape(str(k))}</b>: {escape(str(v))}"
+        for k, v in manifest.items()
+        if v not in (None, {}, [])
     )
     story += [Paragraph(cover, styles["BodyText"]), Spacer(1, 0.25 * inch)]
 
@@ -179,11 +255,11 @@ def render_pdf(
     for row in rows:
         data.append(
             [
-                Paragraph(str(row.get("timestamp") or ""), styles["BodyText"]),
-                Paragraph(row.get("event_type") or "", styles["BodyText"]),
-                Paragraph(row.get("submission_id") or "—", styles["BodyText"]),
-                Paragraph(row.get("user_id") or "—", styles["BodyText"]),
-                Paragraph(
+                _para(row.get("timestamp") or "", styles["BodyText"]),
+                _para(row.get("event_type") or "", styles["BodyText"]),
+                _para(row.get("submission_id") or "—", styles["BodyText"]),
+                _para(row.get("user_id") or "—", styles["BodyText"]),
+                _para(
                     json.dumps(row.get("payload") or {}, default=str)[:300],
                     styles["BodyText"],
                 ),

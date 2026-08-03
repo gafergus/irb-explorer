@@ -26,6 +26,11 @@ class AuditFilter(BaseModel):
     submission_id: str | None = None
     user: str | None = None
     payload_contains: str | None = None
+    max_seq: int | None = None
+    # Note: max_seq is not an analyst-facing filter — it is the upper chain
+    # bound the export route pins itself to, so the manifest's head_hash /
+    # row_count and the rows actually written describe the same instant even
+    # though the body streams after the export's own audit event has landed.
     # Note: payload_contains searches the entire serialized JSON payload,
     # including both keys and values. A search for "model" matches both
     # {"model": "opus"} and {"response_model": "claude"}.
@@ -39,6 +44,8 @@ def build_query(filt: AuditFilter) -> Select:
         stmt = stmt.where(AuditEvent.timestamp >= filt.start)
     if filt.end is not None:
         stmt = stmt.where(AuditEvent.timestamp <= filt.end)
+    if filt.max_seq is not None:
+        stmt = stmt.where(AuditEvent.seq <= filt.max_seq)
     if filt.submission_id:
         stmt = stmt.where(AuditEvent.submission_id == filt.submission_id)
     if filt.user:

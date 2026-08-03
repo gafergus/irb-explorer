@@ -110,3 +110,62 @@ def test_pdf_carries_the_content_in_full_and_drops_pii_when_redacted():
     assert _squash("analyst@example.org") not in redacted
     assert _squash("SmithJ_consent_v2.pdf") not in redacted
     assert _squash("study.document_attached") in redacted  # still a usable record
+
+
+def test_redacted_pdf_cover_block_drops_the_analyst_typed_filter_fields():
+    """Third surface of the same leak: the PDF renders the manifest as a
+    cover block, above rows whose user_id is pseudonymised."""
+    record_event(
+        event_type="study.document_attached",
+        submission_id="sub-9",
+        user_id="carol@example.edu",
+        payload={"filename": "SmithJ_consent.pdf", "kind": "consent"},
+    )
+    filt = AuditFilter(
+        submission_id="sub-9",
+        user="carol@example.edu",
+        payload_contains="SmithJ_consent.pdf",
+    )
+
+    with SessionLocal() as s:
+        redacted = _squash(_extract_text(render_pdf(s, filt, redaction="redacted")))
+        full = _squash(_extract_text(render_pdf(s, filt, redaction="full")))
+
+    assert _squash("carol@example.edu") not in redacted
+    assert _squash("SmithJ_consent.pdf") not in redacted
+    assert _squash("sub-9") in redacted  # scope still legible
+    # Full keeps the query — it is part of the compliance evidence.
+    assert _squash("carol@example.edu") in full
+
+
+def test_payload_markup_does_not_crash_the_renderer():
+    """reportlab's Paragraph parses a mini-XML dialect, and unescaped `<`
+    raises. Reachable from ordinary data: parse.failed / deid.failed store
+    `str(exc)[:500]` from a broad except around raw document parsing, and
+    parser exceptions routinely contain `<`."""
+    record_event(event_type="parse.failed", payload={"error": "R&D <tag"})
+    record_event(event_type="deid.failed", payload={"error": "<b>bold</b> and <i>x"})
+    with SessionLocal() as s:
+        out = render_pdf(s, AuditFilter(), redaction="full")
+    assert out.startswith(b"%PDF-")
+
+
+def test_filter_markup_does_not_crash_the_renderer():
+    """The cover block interpolates analyst-typed filter text, so a
+    `payload_contains` containing `<` would kill the PDF whatever is stored."""
+    record_event(event_type="llm.call", payload={"note": "ok"})
+    with SessionLocal() as s:
+        out = render_pdf(
+            s, AuditFilter(payload_contains="<unclosed"), redaction="full"
+        )
+    assert out.startswith(b"%PDF-")
+
+
+def test_markup_in_a_payload_prints_literally():
+    """The crash is only half of it. Where Paragraph does NOT raise, `<b>x</b>`
+    renders as bold instead of printing — a compliance chronology silently
+    reformatting its own evidence is wrong even when it succeeds."""
+    record_event(event_type="llm.call", payload={"note": "<b>literal</b>"})
+    with SessionLocal() as s:
+        text = _squash(_extract_text(render_pdf(s, AuditFilter(), redaction="full")))
+    assert _squash("<b>literal</b>") in text

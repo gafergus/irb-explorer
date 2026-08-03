@@ -10,12 +10,16 @@ import ast
 import re
 from pathlib import Path
 
+from audit.query import AuditFilter
 from audit.redact import (
+    MANIFEST_DROPPED_FILTER_FIELDS,
+    MANIFEST_SAFE_FILTER_FIELDS,
     PII_KEYS,
     REVIEWED_INDIRECT_PAYLOAD_SITES,
     REVIEWED_SAFE_KEYS,
     get_or_create_salt,
     redact_event,
+    redact_filter,
 )
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
@@ -211,6 +215,58 @@ def test_parse_failed_style_error_does_not_survive_redaction():
     row = _row(error="XMLSyntaxError near 'Jane Doe, DOB 1990-01-01, MRN 12345'")
     out = redact_event(row, salt=_SALT)
     assert "error" not in out["payload"]
+
+
+def test_every_audit_filter_field_is_classified():
+    """A new AuditFilter field must be CLASSIFIED before it can ship.
+
+    Same discipline as test_every_payload_key_in_src_is_classified, applied
+    to the OTHER copy of the filter — the one embedded in the export file's
+    manifest. `filter` sits in PII_KEYS for the `audit.exported` event
+    payload, but that reasoning was never carried across to the manifest,
+    and every redaction test used an empty AuditFilter() so the manifest was
+    always `{}`. Whoever adds a field decides which side it belongs on.
+    """
+    unclassified = (
+        set(AuditFilter.model_fields)
+        - MANIFEST_SAFE_FILTER_FIELDS
+        - MANIFEST_DROPPED_FILTER_FIELDS
+    )
+    assert not unclassified, (
+        "Unclassified AuditFilter fields. Decide whether each can identify a "
+        "person in the header of a REDACTED export — remembering the export "
+        "is scoped by the filter, so a leaked identifier de-anonymises every "
+        "pseudonym in the file — then add it to MANIFEST_SAFE_FILTER_FIELDS "
+        f"or MANIFEST_DROPPED_FILTER_FIELDS in src/audit/redact.py: {unclassified}"
+    )
+    assert not (MANIFEST_SAFE_FILTER_FIELDS & MANIFEST_DROPPED_FILTER_FIELDS)
+
+
+def test_redact_filter_keeps_scope_and_drops_free_text():
+    kept = redact_filter(
+        {
+            "start": "2026-01-01T00:00:00",
+            "end": "2026-02-01T00:00:00",
+            "event_types": ["study.*"],
+            "submission_id": "sub-1",
+            "max_seq": 42,
+            "user": "carol@example.edu",
+            "payload_contains": "SmithJ",
+        }
+    )
+    assert kept == {
+        "start": "2026-01-01T00:00:00",
+        "end": "2026-02-01T00:00:00",
+        "event_types": ["study.*"],
+        "submission_id": "sub-1",
+        "max_seq": 42,
+    }
+
+
+def test_redact_filter_is_an_allowlist_not_a_blocklist():
+    """An unclassified field must be DROPPED, not passed through — so the
+    cost of forgetting is a missing header line, not a leak."""
+    assert redact_filter({"some_future_field": "carol@example.edu"}) == {}
 
 
 def test_salt_is_generated_once_and_reused():
