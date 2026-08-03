@@ -116,3 +116,95 @@ def stream_csv(
         flat["payload"] = json.dumps(flat.get("payload") or {}, default=str)
         writer.writerow(flat)
         yield buffer.getvalue()
+
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.units import inch
+from reportlab.platypus import (
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+#: A 50k-event PDF helps nobody. The cap is surfaced, never silently applied.
+PDF_MAX_EVENTS = 5000
+
+
+class PdfTooLarge(Exception):
+    """The filter selects more events than the PDF renderer will format."""
+
+
+def render_pdf(
+    session: Session,
+    filt: AuditFilter,
+    *,
+    redaction: str,
+    manifest: dict | None = None,
+) -> bytes:
+    """Formatted chronology with the manifest as a cover block.
+
+    Unlike CSV/JSONL this legitimately materialises — reportlab needs the whole
+    table in memory to paginate it. That is exactly why the cap exists.
+    """
+    total = count_events(session, filt)
+    if total > PDF_MAX_EVENTS:
+        raise PdfTooLarge(
+            f"This filter selects {total:,} events; the PDF report is "
+            f"limited to {PDF_MAX_EVENTS:,}. Narrow the date range, or export "
+            "as CSV or JSONL — both are unlimited."
+        )
+
+    rows = list(_prepare(session, filt, redaction))
+    if manifest is None:
+        manifest = build_manifest(
+            session, filt, redaction=redaction, row_count=total
+        )
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=letter, title="IRB Explorer — Audit Trail"
+    )
+    styles = getSampleStyleSheet()
+    story = [Paragraph("IRB Explorer — Audit Trail", styles["Title"])]
+
+    cover = "<br/>".join(
+        f"<b>{k}</b>: {v}" for k, v in manifest.items() if v not in (None, {}, [])
+    )
+    story += [Paragraph(cover, styles["BodyText"]), Spacer(1, 0.25 * inch)]
+
+    data = [["Timestamp", "Event", "Submission", "User", "Payload"]]
+    for row in rows:
+        data.append(
+            [
+                Paragraph(str(row.get("timestamp") or ""), styles["BodyText"]),
+                Paragraph(row.get("event_type") or "", styles["BodyText"]),
+                Paragraph(row.get("submission_id") or "—", styles["BodyText"]),
+                Paragraph(row.get("user_id") or "—", styles["BodyText"]),
+                Paragraph(
+                    json.dumps(row.get("payload") or {}, default=str)[:300],
+                    styles["BodyText"],
+                ),
+            ]
+        )
+
+    table = Table(
+        data,
+        repeatRows=1,
+        colWidths=[1.2 * inch, 1.3 * inch, 1.0 * inch, 1.2 * inch, 2.3 * inch],
+    )
+    table.setStyle(
+        TableStyle(
+            [
+                ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7),
+            ]
+        )
+    )
+    story.append(table)
+    doc.build(story)
+    return buffer.getvalue()
