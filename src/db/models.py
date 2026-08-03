@@ -239,6 +239,29 @@ class AuditEvent(Base):
     event_type: Mapped[str] = mapped_column(String(64), index=True)
     payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
+    # --- tamper-evidence chain (migration 0018) ---
+    # seq gives the chain its total order; row_hash chains to prev_hash.
+    # Nullable only so the migration can add them before backfilling.
+    seq: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True, unique=True)
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    row_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+
+class AuditChainHead(Base):
+    """Singleton (id=1) tail pointer for the audit hash chain.
+
+    Exists to SERIALIZE writers, not merely to cache the tail: every
+    record_event contends on this one row, and that contention is what gives
+    the chain a total order. See src/audit/chain.py.
+    """
+
+    __tablename__ = "audit_chain_head"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    head_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
 
 class SubmissionStage(Base):
     """Per-stage applicability record for a submission.

@@ -11,7 +11,10 @@ mount it on settings/* and any other admin-only route.
 When `Settings.auth_enabled` is False, both deps short-circuit to a stub
 dev user — useful for `make dev` so the API stays accessible without an
 IdP. The stub user is also persisted (or reused) in the `users` table so
-audit_events.user_id_fk stays joinable.
+that the routes which DO pass `record_event(user_id_fk=...)` have a real
+`users.id` to reference (audit_events.user_id_fk is a FK). Persisting the
+stub is the precondition, not the population: only call sites that pass
+`user_id_fk=` populate the column — see src/api/admin/audit.py.
 """
 
 from __future__ import annotations
@@ -110,8 +113,8 @@ def _get_or_create_user(claims: dict[str, Any]) -> User:
 
 
 def _dev_user() -> AuthUser:
-    """Stub user used when AUTH_ENABLED=False. Persisted (idempotently) so
-    audit_events.user_id_fk works end-to-end in dev."""
+    """Stub user used when AUTH_ENABLED=False. Persisted (idempotently) so the
+    audit_events.user_id_fk FK resolves end-to-end in dev."""
     settings = get_settings()
     email = settings.bootstrap_admin_email or "dev@local"
     subject_id = f"dev:{email}"

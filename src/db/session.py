@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from typing import Any
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from config import get_settings
@@ -13,9 +13,24 @@ _session_factory: sessionmaker[Session] | None = None
 def _build_engine() -> Engine:
     settings = get_settings()
     connect_args: dict[str, Any] = {}
-    if settings.database_url.startswith("sqlite"):
+    is_sqlite = settings.database_url.startswith("sqlite")
+    if is_sqlite:
         connect_args["check_same_thread"] = False
-    return create_engine(settings.database_url, connect_args=connect_args, future=True)
+    engine = create_engine(settings.database_url, connect_args=connect_args, future=True)
+
+    if is_sqlite:
+
+        @event.listens_for(engine, "connect")
+        def _set_sqlite_pragmas(dbapi_connection: Any, _record: Any) -> None:
+            # WAL lets readers proceed during a write; busy_timeout makes a
+            # contending writer WAIT for the audit chain head lock rather than
+            # fail instantly with "database is locked".
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=10000")
+            cursor.close()
+
+    return engine
 
 
 def get_engine() -> Engine:
