@@ -11,6 +11,7 @@ from app import create_app
 from audit.log import record_event
 from db.models import AuditEvent, User
 from db.session import SessionLocal
+from settings.store import reset_fernet_cache
 
 
 @pytest.fixture()
@@ -152,6 +153,41 @@ def test_pdf_over_cap_returns_413_with_a_string_detail(client, monkeypatch):
     detail = r.json()["detail"]
     assert isinstance(detail, str)
     assert "CSV" in detail or "JSONL" in detail
+
+
+def test_redacted_export_without_the_settings_key_is_a_503_not_a_500(client, monkeypatch):
+    """Found by a live smoke test, not the suite: `make dev` never sets
+    SETTINGS_ENCRYPTION_KEY, and get_or_create_salt() needs it to read/write
+    the HMAC salt in the encrypted settings store. Unhandled, that RuntimeError
+    reached the client as a bare 500 with no indication of what was wrong.
+
+    The route now catches the missing-key condition narrowly and reports a
+    503 naming SETTINGS_ENCRYPTION_KEY and how to generate one.
+    """
+    _seed(3)
+    monkeypatch.setenv("SETTINGS_ENCRYPTION_KEY", "")
+    reset_fernet_cache()
+
+    r = client.get("/api/admin/audit/export?format=jsonl&redaction=redacted")
+
+    assert r.status_code == 503
+    detail = r.json()["detail"]
+    assert "SETTINGS_ENCRYPTION_KEY" in detail
+    assert "full" in detail.lower()
+
+
+def test_full_export_still_works_without_the_settings_key(client, monkeypatch):
+    """Full-mode export needs no salt, so it must be unaffected by the same
+    missing-key condition that breaks redacted export above."""
+    _seed(3)
+    monkeypatch.setenv("SETTINGS_ENCRYPTION_KEY", "")
+    reset_fernet_cache()
+
+    r = client.get("/api/admin/audit/export?format=jsonl&redaction=full")
+
+    assert r.status_code == 200
+    lines = r.text.strip().splitlines()
+    assert len(lines) > 1  # manifest line + at least one event
 
 
 def test_export_body_row_count_matches_the_manifest(client):

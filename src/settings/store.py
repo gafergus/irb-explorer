@@ -74,6 +74,19 @@ SECRET_FIELDS: frozenset[str] = frozenset(
 _fernet: Fernet | None = None
 
 
+class SettingsEncryptionKeyMissing(RuntimeError):
+    """SETTINGS_ENCRYPTION_KEY is unset when the store needed to encrypt or
+    decrypt a row.
+
+    A dedicated subclass (rather than a bare RuntimeError) so callers that
+    want to degrade gracefully on *this specific* condition — e.g. the audit
+    export route returning 503 instead of a bare 500 for redacted exports,
+    see src/api/admin/audit.py — can catch it narrowly without also
+    swallowing an unrelated RuntimeError such as a wrong-key decryption
+    failure (still raised as plain RuntimeError below).
+    """
+
+
 def _get_fernet() -> Fernet:
     """Lazy, cached Fernet from SETTINGS_ENCRYPTION_KEY.
 
@@ -86,7 +99,7 @@ def _get_fernet() -> Fernet:
         return _fernet
     key = get_settings().settings_encryption_key
     if not key:
-        raise RuntimeError(
+        raise SettingsEncryptionKeyMissing(
             "SETTINGS_ENCRYPTION_KEY is not set. Generate one with:\n"
             "  python -c \"from cryptography.fernet import Fernet; "
             "print(Fernet.generate_key().decode())\""
