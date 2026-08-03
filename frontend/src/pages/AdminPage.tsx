@@ -22,6 +22,7 @@ import type {
   RetentionSettings,
   StorageSettings,
 } from "@/api/admin";
+import { AuditFilterBar } from "@/components/audit/AuditFilterBar";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -39,7 +40,10 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui/tabs";
+import type { AuditFilterState } from "@/hooks/useAdmin";
 import {
+  EMPTY_AUDIT_FILTER,
+  useAuditEvents,
   useAuthSettings,
   useCurrentUser,
   useEnvironment,
@@ -129,6 +133,7 @@ export default function AdminPage() {
           <TabsTrigger value="users">Users</TabsTrigger>
           <TabsTrigger value="signal">Signal</TabsTrigger>
           <TabsTrigger value="components">Components</TabsTrigger>
+          <TabsTrigger value="audit">Audit</TabsTrigger>
         </TabsList>
 
         <TabsContent value="auth">
@@ -154,6 +159,9 @@ export default function AdminPage() {
         </TabsContent>
         <TabsContent value="components">
           <ComponentsPanel />
+        </TabsContent>
+        <TabsContent value="audit">
+          <AuditPanel />
         </TabsContent>
       </Tabs>
     </div>
@@ -1185,6 +1193,22 @@ function ComponentsPanel() {
         ))}
       </CardContent>
     </Card>
+  );
+}
+
+// --- Audit panel -----------------------------------------------------------
+//
+// This is the tab shell for Task 11: the filter bar wired to the events
+// query so `total` renders. Region A (aggregates), Region B (timeline), and
+// Region C (verify + export) land in Task 12.
+
+function AuditPanel() {
+  const [filter, setFilter] = useState<AuditFilterState>(EMPTY_AUDIT_FILTER);
+  const events = useAuditEvents(filter);
+  return (
+    <div className="space-y-4">
+      <AuditFilterBar value={filter} onChange={setFilter} total={events.data?.total} />
+    </div>
   );
 }
 
