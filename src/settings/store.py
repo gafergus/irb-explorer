@@ -114,6 +114,27 @@ def reset_fernet_cache() -> None:
     _fernet = None
 
 
+def encryption_key_available() -> bool:
+    """Whether the store can encrypt/decrypt right now — asked, not risked.
+
+    Exactly the condition ``_get_fernet()`` raises
+    ``SettingsEncryptionKeyMissing`` on, exposed so a caller can *pre-flight*
+    a feature that needs the key instead of discovering it by taking the
+    exception. The audit export uses it for both halves of the same question
+    (``GET /audit/export-capability`` disables the redacted option; the
+    export route itself returns 503), so the button the UI greys out and the
+    error the server would raise cannot drift apart.
+
+    Read-only by construction: it builds the Fernet, which never touches the
+    database and never writes a settings row.
+    """
+    try:
+        _get_fernet()
+    except SettingsEncryptionKeyMissing:
+        return False
+    return True
+
+
 def get_group(group: SettingsGroup) -> BaseModel:
     """Decrypt and return the group's settings model.
 

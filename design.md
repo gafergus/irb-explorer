@@ -1823,11 +1823,33 @@ IRB office. Full mode is unredacted and is the compliance record.
 ### 22.2 Query builder — `src/audit/query.py`
 
 One `AuditFilter` (Pydantic) → one `build_query()`. Both the browse endpoint
-(`GET /audit/events`, cursor-paginated on `(timestamp DESC, id)` — offset
-pagination would skip rows on an append-only table) and the export endpoint
-call the *same* builder, so "what you see is what you download" holds by
-construction, not by two paths happening to agree. A test asserts the
-invariant directly.
+(`GET /audit/events`) and the export endpoint call the *same* builder, so
+"what you see is what you download" holds by construction, not by two paths
+happening to agree. A test asserts the invariant directly.
+
+Browse is cursor-paginated on **`seq`** — the chain sequence number — not on
+`(timestamp DESC, id)` as originally specified. Cursor rather than offset
+for the reason the spec gives (the table is append-only, so OFFSET skips
+rows as new events land mid-scroll), but `seq` rather than the timestamp
+pair because it is strictly better on every axis that matters here:
+
+- **It is a total order by construction.** Every writer takes the
+  `audit_chain_head` lock and takes the next `seq` (§22.5.2), so no two rows
+  can share one and there is no tie to break. `(timestamp DESC, id)` needs a
+  composite cursor precisely because timestamps collide — two events in the
+  same microsecond are ordinary under `BackgroundTask` writers — and the
+  tiebreak on a random `id` orders rows in a way no reader can predict.
+- **One integer, not an encoded pair.** The cursor is a bare `seq`, which is
+  what lets `GET /audit/events` validate it as `^\d{0,18}$` at the route and
+  answer 422 on junk. Filter state is URL-synced (§22.6), so a stale or
+  hand-edited cursor is ordinary traffic, not an internal error.
+- **It is the order the chain itself is in.** Verification walks `seq`
+  (§22.5.4), so browse, export, and verification all traverse the record the
+  same way; a divergence report's row is the row at that position on screen.
+
+`AuditEvent.seq` is non-NULL for every row because `record_event` is the only
+writer and always chains — enforced structurally by
+`test_record_event_is_the_only_writer_in_src`.
 
 ### 22.3 Export — `src/audit/export.py`
 
@@ -1953,17 +1975,49 @@ something an auditor outside the database can actually use.
 
 ### 22.6 Frontend
 
-`AdminPage.tsx` gains a 9th tab (`AuditFilterBar`, `AuditPulse`,
-`AuditTimeline`, `AuditExport` under `frontend/src/components/audit/`).
-Three regions over one URL-synced filter bar that drives browse, aggregate,
-*and* export scope: Pulse (stat tiles, volume-over-time, top event types),
-Timeline (reverse-chronological, expandable payload JSON), Export
-(format × redaction, live count of exactly what will be written). Charts
-are hand-rolled SVG, no new dependency — a PyInstaller-bundled desktop app
-prices every dependency as bundle weight. A chain-verification banner
-renders above all three regions when `GET /audit/verify` reports `ok:
-false`, naming the first divergent row and timestamp; it never blocks the
-screen.
+`AdminPage.tsx` gains a 9th tab (`AuditPanel` over `AuditFilterBar`,
+`AuditPulse`, `AuditTimeline`, `AuditExport` under
+`frontend/src/components/audit/`). Three regions over one filter bar that
+drives browse, aggregate, *and* export scope: Pulse (stat tiles,
+volume-over-time, top event types), Timeline (reverse-chronological,
+expandable payload JSON), Export (format × redaction, live count of exactly
+what will be written). Charts are hand-rolled SVG, no new dependency — a
+PyInstaller-bundled desktop app prices every dependency as bundle weight. A
+chain-verification banner renders above all three regions when `GET
+/audit/verify` reports `ok: false`, naming the first divergent row and
+timestamp; it never blocks the screen, export included.
+
+Filter state lives in the URL (`useSearchParams`), serialised by the same
+`auditFilterParams` the API calls use, so a filtered view is bookmarkable
+and pasteable and the URL cannot drift from the requests it produces.
+
+Two properties of the screen exist because **the export controls are
+navigation links** — the response is a streamed file, so a non-200 cannot
+be intercepted in JS:
+
+- Both failure modes are pre-flighted by `GET /audit/export-capability`,
+  which reports per-mode availability plus `pdf_max_events`. The panel
+  disables the redacted option (with the reason) when the settings key is
+  missing, and disables PDF when the filter exceeds the cap, pointing at
+  the uncapped CSV/JSONL instead. The 503 and the pre-flight read the same
+  detection (`_redaction_unavailable_reason`), and the cap is served rather
+  than hardcoded in the frontend, so the button the UI greys out and the
+  error the server would raise cannot disagree.
+- The packaged desktop app sets `webview.settings['ALLOW_DOWNLOADS'] =
+  True` before `webview.start()` (`src/desktop/main.py`). pywebview
+  defaults it off, and WKWebView then *silently cancels* any response it
+  cannot display (JSONL: no file, no error) and navigates the window away
+  from the SPA for anything it can (CSV, PDF) — in both cases writing no
+  file while the server had already recorded `audit.exported`, making the
+  trail assert an egress that never happened.
+
+Date bounds: `<input type="date">` emits a bare date, so the **To** field
+is widened to `T23:59:59.999` client-side. Unwidened, From = To returned
+zero events and a month range dropped its final day while the manifest
+claimed the full range. Fixed in the UI rather than the API because the
+API's contract (a datetime, `timestamp <= end`) is the unambiguous side.
+Timestamps are naive UTC in the database and labelled as such on both the
+filter and the timeline, since the date input is a local wall clock.
 
 ### 22.7 Operational note — the settings-store dependency
 
@@ -1977,7 +2031,10 @@ narrow on purpose, so an unrelated failure such as a wrong-key decryption
 error still surfaces as an uncaught error rather than being reported as
 "just configure the key") and returns **503** naming the missing variable
 and how to generate one. Full-mode export needs no salt and is unaffected.
-See README.md's Configuration table and `.env.example`.
+`GET /audit/export-capability` reports the same condition ahead of the
+click via the same helper (§22.6), since a link-triggered 503 is not
+catchable in the browser. See README.md's Configuration table and
+`.env.example`.
 
 ### 22.8 Open dependencies
 

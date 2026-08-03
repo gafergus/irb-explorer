@@ -170,6 +170,21 @@ export interface Facets {
   users: string[];
 }
 
+/** Whether one redaction mode can be served, and why not if it cannot. */
+export interface ModeCapability {
+  available: boolean;
+  reason: string | null;
+}
+
+/** Pre-flight for the export controls — mirrors `ExportCapability`.
+ *  `pdf_max_events` is served rather than hardcoded here so the cap the UI
+ *  quotes is the cap `src/audit/export.py` enforces. */
+export interface ExportCapability {
+  full: ModeCapability;
+  redacted: ModeCapability;
+  pdf_max_events: number;
+}
+
 /** Result of walking the hash chain. `ok` false means investigate, not halt. */
 export interface ChainReport {
   ok: boolean;

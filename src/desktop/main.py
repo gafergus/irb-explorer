@@ -51,6 +51,30 @@ _NAV_JS = r"""
 """
 
 
+def configure_webview(webview) -> None:  # noqa: ANN001 — the pywebview module
+    """Let the WKWebView actually write downloaded files to disk.
+
+    pywebview ships ``ALLOW_DOWNLOADS = False``, and with it off WKWebView
+    does not merely refuse a download — it **silently cancels** the
+    navigation (``WKNavigationResponsePolicyCancel``) for any response it
+    cannot display itself. No file, no error, no callback: the audit JSONL
+    export just appears to do nothing. Formats WKWebView *can* render are
+    worse in a different way — a CSV or PDF export navigates the whole
+    window away from the SPA and displays the file in-window, with the
+    injected Back control the only way home.
+
+    Either way no file reaches the operator's disk, while the server has
+    already written an ``audit.exported`` event asserting an egress with a
+    row count and chain head. That makes the audit trail claim a copy was
+    taken when none was — precisely the witness property design.md §22.5
+    sells to an auditor. Hence: on, before ``webview.start()``.
+
+    None of this reproduces in ``make dev`` (a real browser downloads
+    normally), so it is only observable in the packaged ``.app``.
+    """
+    webview.settings["ALLOW_DOWNLOADS"] = True
+
+
 def app_support_dir() -> Path:
     """Per-user, writable data directory (never inside the signed bundle)."""
     override = os.environ.get("IRB_DATA_DIR")
@@ -237,6 +261,11 @@ def main() -> int:
     import webview
 
     from desktop import config_store  # noqa: F401 — kept for side-effect parity
+
+    # Must precede the blocking start() call below: downloads are refused —
+    # silently — until this is set. See configure_webview's docstring for
+    # what breaks without it.
+    configure_webview(webview)
 
     # Always enter through /setup — it is the single auth gate. It routes to the
     # create-admin, sign-in, or connect-LLM step as needed and redirects to the
