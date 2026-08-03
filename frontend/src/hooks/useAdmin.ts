@@ -7,15 +7,19 @@ import {
 import type {
   AdminUser,
   AuthSettings,
+  ChainReport,
   ConsentRequest,
   ConsentState,
   CurrentUser,
   EnvironmentFlags,
   EnvironmentState,
+  EventsPage,
+  Facets,
   LLMSettings,
   MlPackState,
   RetentionSettings,
   StorageSettings,
+  Summary,
   TelemetrySettings,
   UserRole,
 } from "@/api/admin";
@@ -338,5 +342,84 @@ export function useRemovePack() {
         await fetch(`${ADMIN}/mlpacks/${packId}`, { method: "DELETE" }),
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "mlpacks"] }),
+  });
+}
+
+// --- Audit trail -------------------------------------------------------------
+
+const AUDIT = `${ADMIN}/audit`;
+
+export type AuditFilterState = {
+  start?: string;
+  end?: string;
+  event_types: string[];
+  submission_id?: string;
+  user?: string;
+  payload_contains?: string;
+};
+
+export const EMPTY_AUDIT_FILTER: AuditFilterState = { event_types: [] };
+
+/** Serialise the filter once, so every consumer — and the export URL — agree. */
+export function auditFilterParams(f: AuditFilterState): URLSearchParams {
+  const p = new URLSearchParams();
+  if (f.start) p.set("start", f.start);
+  if (f.end) p.set("end", f.end);
+  if (f.submission_id) p.set("submission_id", f.submission_id);
+  if (f.user) p.set("user", f.user);
+  if (f.payload_contains) p.set("payload_contains", f.payload_contains);
+  f.event_types.forEach((t) => p.append("event_types", t));
+  return p;
+}
+
+export function auditExportUrl(
+  f: AuditFilterState,
+  format: "csv" | "jsonl" | "pdf",
+  redaction: "full" | "redacted",
+): string {
+  const p = auditFilterParams(f);
+  p.set("format", format);
+  p.set("redaction", redaction);
+  return `${AUDIT}/export?${p.toString()}`;
+}
+
+export function useAuditEvents(f: AuditFilterState, limit = 100) {
+  const p = auditFilterParams(f);
+  p.set("limit", String(limit));
+  return useQuery({
+    queryKey: ["audit-events", p.toString()],
+    queryFn: async () => {
+      const r = await fetch(`${AUDIT}/events?${p.toString()}`);
+      if (!r.ok) throw new Error(`Audit events failed (${r.status}).`);
+      return r.json() as Promise<EventsPage>;
+    },
+  });
+}
+
+export function useAuditSummary(f: AuditFilterState) {
+  const p = auditFilterParams(f);
+  return useQuery({
+    queryKey: ["audit-summary", p.toString()],
+    queryFn: async () => {
+      const r = await fetch(`${AUDIT}/summary?${p.toString()}`);
+      if (!r.ok) throw new Error(`Audit summary failed (${r.status}).`);
+      return r.json() as Promise<Summary>;
+    },
+  });
+}
+
+export function useAuditFacets() {
+  return useQuery({
+    queryKey: ["audit-facets"],
+    queryFn: async () =>
+      jsonOrThrow<Facets>(await fetch(`${AUDIT}/facets`)),
+  });
+}
+
+export function useAuditVerify() {
+  return useQuery({
+    queryKey: ["audit-verify"],
+    queryFn: async () =>
+      jsonOrThrow<ChainReport>(await fetch(`${AUDIT}/verify`)),
   });
 }

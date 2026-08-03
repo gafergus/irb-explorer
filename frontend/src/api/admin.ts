@@ -122,3 +122,60 @@ export interface MlPackState {
   /** Percent-complete while status === "downloading"; null otherwise. */
   progress: number | null;
 }
+
+// --- Audit trail -------------------------------------------------------------
+
+/** One audit row as the API returns it — mirrors `AuditEventOut`. */
+export interface AuditEventOut {
+  id: string;
+  timestamp: string | null;
+  event_type: string;
+  submission_id: string | null;
+  user_id: string | null;
+  user_id_fk: string | null;
+  seq: number | null;
+  prev_hash: string | null;
+  row_hash: string | null;
+  payload: Record<string, unknown>;
+}
+
+export interface EventsPage {
+  events: AuditEventOut[];
+  next_cursor: string | null;
+  total: number;
+}
+
+/** One bar of the top-event-types chart. */
+export interface TypeCount {
+  event_type: string;
+  count: number;
+}
+
+/** One bar of the volume-over-time chart. `day` is an ISO date prefix. */
+export interface DayCount {
+  day: string;
+  count: number;
+}
+
+export interface Summary {
+  total: number;
+  failures: number;
+  by_type: TypeCount[];
+  by_day: DayCount[];
+  distinct_submissions: number;
+}
+
+export interface Facets {
+  event_types: string[];
+  users: string[];
+}
+
+/** Result of walking the hash chain. `ok` false means investigate, not halt. */
+export interface ChainReport {
+  ok: boolean;
+  rows_checked: number;
+  first_divergent_id: string | null;
+  first_divergent_at: string | null;
+  head_hash: string;
+  seq: number;
+}
