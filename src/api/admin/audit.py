@@ -30,6 +30,7 @@ from audit.redact import get_or_create_salt
 from auth.dependency import AuthUser, require_admin
 from db.models import AuditEvent
 from db.session import SessionLocal
+from settings.store import SettingsEncryptionKeyMissing
 
 router = APIRouter(prefix="/audit")
 
@@ -222,7 +223,31 @@ def export(
     # the salt, which emits `settings.changed` and advances the chain head;
     # resolving it lazily inside the streaming generator would fire that write
     # after a manifest claiming a particular head hash had already gone out.
-    salt = get_or_create_salt() if redaction == "redacted" else ""
+    #
+    # get_or_create_salt() reads/writes the Fernet-encrypted settings store,
+    # which needs SETTINGS_ENCRYPTION_KEY — a var `make dev` does not set.
+    # Full-mode export needs no salt and is unaffected. Catch the missing-key
+    # condition narrowly (not a bare Exception) so an unrelated failure — a
+    # wrong-key decryption error, say — still surfaces as an uncaught 500
+    # rather than being reported as "just configure the key".
+    if redaction == "redacted":
+        try:
+            salt = get_or_create_salt()
+        except SettingsEncryptionKeyMissing as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Redacted export requires SETTINGS_ENCRYPTION_KEY to be "
+                    "set (it stores the per-instance HMAC pseudonymisation "
+                    "salt in the encrypted settings table). Generate one "
+                    "with: python -c \"from cryptography.fernet import "
+                    "Fernet; print(Fernet.generate_key().decode())\" and set "
+                    "it in the environment before retrying. Full-mode export "
+                    "does not need this key and is unaffected."
+                ),
+            ) from exc
+    else:
+        salt = ""
 
     with SessionLocal() as s:
         # Build the manifest ONCE, here. The streaming body runs later in its
