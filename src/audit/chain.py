@@ -81,6 +81,18 @@ def lock_head(session: Session) -> AuditChainHead:
     so a read-then-update sequence can deadlock under contention. Writing first
     acquires the lock up front, and busy_timeout (Task 1) makes rivals wait.
     Postgres uses SELECT ... FOR UPDATE, which is the direct equivalent.
+
+    ``populate_existing()`` is load-bearing on BOTH branches, not a style
+    choice. Sessions are created with ``expire_on_commit=False`` (see
+    db/session.py), so a session that already loaded the head keeps an
+    UNEXPIRED instance across its own commits. Without populate_existing the
+    ORM would hand that cached instance straight back and never read the row
+    the lock was just taken on — the lock is acquired and then ignored, and
+    the next event chains off a stale head_hash/seq. That fails loudly
+    (UNIQUE constraint on audit_events.seq) rather than forking silently, but
+    a unique index is a backstop, not the defence. See
+    tests/audit/test_chain_writes.py::
+    test_a_reused_session_does_not_chain_off_a_stale_head.
     """
     dialect = session.get_bind().dialect.name
     if dialect == "sqlite":
@@ -89,9 +101,18 @@ def lock_head(session: Session) -> AuditChainHead:
             .where(AuditChainHead.id == 1)
             .values(id=1)  # no-op write: acquires the write lock
         )
-        stmt = select(AuditChainHead).where(AuditChainHead.id == 1)
+        stmt = (
+            select(AuditChainHead)
+            .where(AuditChainHead.id == 1)
+            .execution_options(populate_existing=True)
+        )
     else:
-        stmt = select(AuditChainHead).where(AuditChainHead.id == 1).with_for_update()
+        stmt = (
+            select(AuditChainHead)
+            .where(AuditChainHead.id == 1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
 
     head = session.execute(stmt).scalar_one_or_none()
     if head is None:
@@ -141,20 +162,34 @@ class ChainReport(BaseModel):
     seq: int
 
 
-def verify_chain(session: Session) -> ChainReport:
+def verify_chain(session: Session, *, chunk: int = 1000) -> ChainReport:
     """Recompute every row hash in ``seq`` order and report the first break.
 
     Linear and cheap — seconds for 50k rows. Stops reporting at the FIRST
     divergence because everything after it is necessarily broken too; naming
     one row is actionable, naming 40,000 is not.
+
+    STREAMED, with the same ``yield_per`` discipline as query.iter_events, and
+    for the same reason: build_manifest calls this before EVERY export, so an
+    unbuffered walk here would materialise the whole audit table ahead of a
+    CSV/JSONL body whose entire point is that it never does (~110 MB at the
+    50k rows the spec sizes against — the memory ceiling in a PyInstaller
+    desktop bundle). The result is closed explicitly before the head lookup so
+    the early-return-on-divergence path does not leave a partially-consumed
+    server-side cursor open across another statement on the same connection.
     """
-    rows = session.execute(
-        select(AuditEvent).order_by(AuditEvent.seq)
-    ).scalars()
+    result = session.execute(
+        select(AuditEvent)
+        # ORDER BY seq assumes every row HAS a seq — see the note in
+        # audit/query.py; verify_chain is itself the detector for a row that
+        # does not (its NULL row_hash cannot match any recomputed digest).
+        .order_by(AuditEvent.seq).execution_options(yield_per=chunk)
+    )
 
     prev = GENESIS_HASH
     checked = 0
-    for row in rows:
+    divergent: AuditEvent | None = None
+    for row in result.scalars():
         checked += 1
         expected = compute_row_hash(
             prev_hash=prev,
@@ -167,16 +202,21 @@ def verify_chain(session: Session) -> ChainReport:
             payload=row.payload,
         )
         if expected != row.row_hash or row.prev_hash != prev:
-            head = session.get(AuditChainHead, 1)
-            return ChainReport(
-                ok=False,
-                rows_checked=checked,
-                first_divergent_id=row.id,
-                first_divergent_at=row.timestamp,
-                head_hash=head.head_hash if head else GENESIS_HASH,
-                seq=head.seq if head else 0,
-            )
+            divergent = row
+            break
         prev = row.row_hash
+    result.close()
+
+    if divergent is not None:
+        head = session.get(AuditChainHead, 1)
+        return ChainReport(
+            ok=False,
+            rows_checked=checked,
+            first_divergent_id=divergent.id,
+            first_divergent_at=divergent.timestamp,
+            head_hash=head.head_hash if head else GENESIS_HASH,
+            seq=head.seq if head else 0,
+        )
 
     head = session.get(AuditChainHead, 1)
     stored_head = head.head_hash if head else GENESIS_HASH

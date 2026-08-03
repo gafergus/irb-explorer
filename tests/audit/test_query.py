@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import pytest
+
 from audit.log import record_event
 from audit.query import AuditFilter, build_query, count_events, fetch_page, iter_events
 from db.session import SessionLocal
@@ -117,6 +119,44 @@ def test_iter_events_streams_chronologically_and_respects_the_filter():
             for e in iter_events(s, AuditFilter(event_types=["juris.*"]))
         ]
     assert types == ["juris.gate_ran", "juris.gate_decided"]
+
+
+def test_payload_search_treats_like_wildcards_literally():
+    """`%` and `_` are LIKE metacharacters; analysts type them as data.
+
+    Without autoescape, `payload_contains=%` matched EVERY row and `a_c`
+    matched `abc` — so a search for `100%` or `sub_1` silently returns the
+    wrong set and a literal `%` is unsearchable.
+    """
+    record_event(event_type="llm.call", payload={"note": "abc"})
+    record_event(event_type="llm.call", payload={"note": "a_c"})
+    record_event(event_type="llm.call", payload={"note": "100% done"})
+
+    assert _count(payload_contains="a_c") == 1  # not 2 — must not match "abc"
+    assert _count(payload_contains="%") == 1  # not every row
+    assert _count(payload_contains="100%") == 1
+
+
+def test_fetch_page_rejects_a_non_numeric_cursor():
+    """A stale bookmark is ordinary input, not an internal error.
+
+    `?cursor=abc` used to reach a bare int() and surface as a 500.
+    """
+    _seed()
+    with SessionLocal() as s:
+        with pytest.raises(ValueError):
+            fetch_page(s, AuditFilter(), cursor="abc")
+
+
+def test_fetch_page_rejects_a_non_positive_limit():
+    """limit<1 indexed backwards into the page (`rows[-2]`) and raised
+    IndexError; limit=0 returned zero rows WITH a next_cursor, a "load more"
+    loop that never terminates."""
+    _seed()
+    with SessionLocal() as s:
+        for bad in (0, -1):
+            with pytest.raises(ValueError):
+                fetch_page(s, AuditFilter(), limit=bad)
 
 
 def test_iter_events_and_build_query_select_the_same_rows():

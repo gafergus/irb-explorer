@@ -74,6 +74,54 @@ def test_report_carries_the_head():
     assert report.seq == 2
 
 
+def test_verify_chain_streams_instead_of_materialising_the_table():
+    """build_manifest calls verify_chain before EVERY export.
+
+    A buffered walk here would materialise the whole audit table (~110 MB at
+    the 50k rows the spec sizes against) immediately before a CSV/JSONL body
+    whose entire point — spec §4 — is that it never does. iter_events already
+    streams; without this assertion a refactor can drop yield_per here and
+    defeat that two lines earlier, silently.
+    """
+    _seed(3)
+    statements = []
+    with SessionLocal() as s:
+        real_execute = s.execute
+
+        def spy(statement, *args, **kwargs):
+            statements.append(statement)
+            return real_execute(statement, *args, **kwargs)
+
+        s.execute = spy  # type: ignore[method-assign]
+        report = verify_chain(s)
+
+    assert report.ok
+    assert any(
+        st.get_execution_options().get("yield_per") for st in statements
+    ), "verify_chain's row walk must set yield_per"
+
+
+def test_divergence_is_reported_from_a_partially_consumed_stream():
+    """Early return happens MID-STREAM once the walk is chunked.
+
+    chunk=1 forces the divergence to be found with the result set still open,
+    which is the case that would break if the result were not closed before
+    the head lookup runs another statement on the same connection.
+    """
+    _seed(5)
+    with SessionLocal() as s:
+        row = s.execute(select(AuditEvent).where(AuditEvent.seq == 2)).scalar_one()
+        tampered_id = row.id
+        row.payload = {"n": "tampered"}
+        s.commit()
+
+    with SessionLocal() as s:
+        report = verify_chain(s, chunk=1)
+    assert not report.ok
+    assert report.first_divergent_id == tampered_id
+    assert len(report.head_hash) == 64
+
+
 def test_deleted_tail_row_is_detected():
     """Deleting the LAST row leaves every survivor self-consistent.
 

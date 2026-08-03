@@ -12,7 +12,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from audit.chain import GENESIS_HASH
+from audit.chain import GENESIS_HASH, verify_chain
 from audit.log import record_event
 from db.models import AuditChainHead, AuditEvent
 from db.session import SessionLocal
@@ -69,6 +69,48 @@ def test_concurrent_writers_do_not_fork_the_chain():
     for row in rows:
         assert row.prev_hash == prev, f"chain forked at seq={row.seq}"
         prev = row.row_hash
+
+
+def test_a_reused_session_does_not_chain_off_a_stale_head():
+    """The head lock is worthless if the SELECT that follows it reads cache.
+
+    Sessions are built with ``expire_on_commit=False`` (db/session.py), so a
+    session that has already loaded AuditChainHead keeps an UNEXPIRED copy
+    across its own commits. Without ``populate_existing()`` on lock_head's
+    SELECT, the ORM returns that cached instance and never reads the row the
+    UPDATE (SQLite) / SELECT ... FOR UPDATE (Postgres) just locked: the lock
+    is taken and then ignored, and the next event chains off a stale
+    head_hash/seq.
+
+    The sequence below is the reviewer's: a long-lived session writes, commits,
+    ANOTHER writer advances the chain, then the first session writes again.
+    Before the fix this raised
+    ``sqlite3.IntegrityError: UNIQUE constraint failed: audit_events.seq``.
+
+    ``head`` is held in a local deliberately. The Session identity map is
+    WEAK, so without a strong reference the cached head is simply garbage
+    collected and the stale read cannot be observed — which is exactly why
+    today's call shapes happen not to trip this. Whether the chain's total
+    order survives must not depend on which objects a caller happens to keep
+    alive.
+    """
+    with SessionLocal() as s:
+        head = s.execute(
+            select(AuditChainHead).where(AuditChainHead.id == 1)
+        ).scalar_one()
+        record_event(event_type="study.created", payload={"a": 1}, session=s)
+        s.commit()
+
+        record_event(event_type="llm.call", payload={"b": 2})  # other writer
+
+        record_event(event_type="study.closed", payload={"c": 3}, session=s)
+        s.commit()
+        assert head is not None  # keep the cached instance alive to here
+
+    rows = _events()
+    assert [r.seq for r in rows] == [1, 2, 3]
+    with SessionLocal() as s:
+        assert verify_chain(s).ok
 
 
 def test_rollback_leaves_the_head_untouched():
