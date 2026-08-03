@@ -213,8 +213,20 @@ _IDENTITY_COLUMNS = ("user_id", "user_id_fk")
 #:                         so withholding it from the header would hide the
 #:                         file's scope while changing nothing.
 #:   - `max_seq`         — an integer chain position set by the SERVER, not
-#:                         by the analyst (see api/admin/audit.py: the export
-#:                         is pinned to the head the manifest names).
+#:                         by the analyst, so it cannot identify anyone.
+#:                         Classified here DEFENSIVELY: as of this writing it
+#:                         never actually reaches a manifest — the export
+#:                         route (api/admin/audit.py) pins `filt.max_seq`
+#:                         to the head only AFTER calling `build_manifest`,
+#:                         so the filter `build_manifest` sees never has it
+#:                         set (`model_dump(exclude_defaults=True)` omits
+#:                         it). It is classified anyway so a future or
+#:                         direct caller that DOES build a manifest from a
+#:                         max_seq-bearing filter (this module's own
+#:                         `redact_filter` is exercised that way in
+#:                         `test_redact_filter_keeps_scope_and_drops_free_text`)
+#:                         gets the already-reviewed answer instead of a
+#:                         silently-dropped field.
 MANIFEST_SAFE_FILTER_FIELDS = frozenset(
     {"start", "end", "event_types", "submission_id", "max_seq"}
 )

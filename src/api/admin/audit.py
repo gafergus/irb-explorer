@@ -105,7 +105,18 @@ def list_events(
     # bare int() and 500, `?limit=-1` indexed backwards into the page and
     # raised IndexError, and `?limit=0` returned zero rows WITH a non-null
     # cursor — a "load more" loop that never terminates.
-    cursor: Annotated[str | None, Query(pattern=r"^\d+$")] = None,
+    #
+    # `{0,18}` (not `+`): a bare `\d+` let a 21-digit cursor through, and
+    # `int()` parsed it fine — but SQLite's INTEGER column is a signed
+    # 64-bit, and `seq <= <21-digit number>` raised `OverflowError` (a
+    # 500), the exact failure class this whole constraint exists to keep
+    # out. 18 digits is comfortably inside int64 range (max is 19 digits)
+    # and far beyond any real `seq`. `{0,...}` (not `{1,...}`) also admits
+    # the empty string, so a URL-synced control that renders `?cursor=`
+    # (no cursor selected) round-trips the same as omitting the param
+    # entirely — `parse_cursor` already treats `""` as "no cursor", but the
+    # old `\d+` pattern rejected it before that code ever ran.
+    cursor: Annotated[str | None, Query(pattern=r"^\d{0,18}$")] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> EventsPage:
     with SessionLocal() as s:

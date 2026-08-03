@@ -173,6 +173,60 @@ def test_export_body_row_count_matches_the_manifest(client):
     assert not any(r["event_type"] == "audit.exported" for r in rows)
 
 
+def test_export_row_count_survives_a_write_racing_into_the_manifest_window(
+    client, monkeypatch
+):
+    """The re-count in `export()` — `manifest["row_count"] = total =
+    count_events(s, filt)`, run again AFTER `filt` is pinned to
+    `manifest["head_seq"]` — guards a real race: `count_events` runs BEFORE
+    `build_manifest`, and `head_seq` is read inside `verify_chain`, which
+    `build_manifest` calls. A write landing in that window is included in
+    `head_seq` (and therefore in the pinned, streamed body) but not in the
+    FIRST count, so without the re-count `row_count` would understate the
+    file by exactly one row.
+
+    Forced deterministically rather than relying on real thread/connection
+    timing: `verify_chain` is wrapped so that, the one time `build_manifest`
+    calls it for this export, it first writes one more event into the SAME
+    session — i.e. exactly the window between the first `count_events` call
+    (already evaluated, and stale) and the head read inside `verify_chain`.
+    Reverting the re-count line makes this fail; see the fix report for the
+    observed failure.
+    """
+    _seed(3)
+
+    import audit.export as export_mod
+
+    real_verify_chain = export_mod.verify_chain
+    state = {"raced": False}
+
+    def _racing_verify_chain(session, *args, **kwargs):
+        if not state["raced"]:
+            state["raced"] = True
+            # Deliberately its OWN session, committed immediately — not
+            # `session=session`. `export()`'s `with SessionLocal() as s:`
+            # block never itself commits (its own work is read-only in the
+            # non-racy path), so a write flushed onto that shared session
+            # would be silently discarded when the block closes rather than
+            # landing for the later, separately-sessioned body stream to see.
+            # A real concurrent writer commits independently, same as this.
+            record_event(event_type="llm.call", payload={"race": True})
+        return real_verify_chain(session, *args, **kwargs)
+
+    monkeypatch.setattr("audit.export.verify_chain", _racing_verify_chain)
+
+    r = client.get("/api/admin/audit/export?format=jsonl&redaction=full")
+    assert state["raced"], "the race was never injected — test is not exercising it"
+    lines = r.text.strip().splitlines()
+    manifest = json.loads(lines[0])["_manifest"]
+    rows = [json.loads(ln) for ln in lines[1:]]
+
+    assert len(rows) == manifest["row_count"]
+    assert any(row["payload"].get("race") is True for row in rows), (
+        "the raced-in event should have landed inside the pinned body"
+    )
+
+
 def test_last_exported_row_hashes_to_the_manifest_head(client):
     """The auditor check, made real.
 
@@ -234,6 +288,41 @@ def test_malformed_cursor_is_a_422_not_a_500(client):
     _seed(2)
     r = client.get("/api/admin/audit/events?cursor=abc")
     assert r.status_code == 422
+
+
+def test_oversized_cursor_is_a_422_not_a_500(client):
+    """A 21-digit cursor passed the old `^\\d+$` pattern, then hit a bare
+    `int()` comparison against SQLite's signed-64-bit `seq` column and raised
+    `OverflowError` — a 500, reachable from a hand-edited or pasted URL, the
+    exact failure class the pattern was supposed to keep out."""
+    _seed(2)
+    r = client.get("/api/admin/audit/events?cursor=" + "1" * 21)
+    assert r.status_code == 422
+
+
+def test_max_18_digit_cursor_still_a_422_boundary_holds(client):
+    """18 digits is the documented ceiling — comfortably inside int64 range
+    (max is 19 digits) and far beyond any real `seq`. A same-length numeric
+    cursor that simply doesn't match any row is still a normal 200 with an
+    empty page, not a validation error."""
+    _seed(2)
+    r = client.get("/api/admin/audit/events?cursor=" + "9" * 18)
+    assert r.status_code == 200
+    r = client.get("/api/admin/audit/events?cursor=" + "9" * 19)
+    assert r.status_code == 422
+
+
+def test_empty_cursor_behaves_identically_to_no_cursor(client):
+    """`parse_cursor` already treats "" as "no cursor" — but the route's old
+    `^\\d+$` pattern required at least one digit and rejected the bare
+    `?cursor=` a URL-synced control can easily emit before 422 ever got the
+    chance to defer to that logic."""
+    _seed(5)
+    omitted = client.get("/api/admin/audit/events?limit=2")
+    assert omitted.status_code == 200
+    empty = client.get("/api/admin/audit/events?cursor=&limit=2")
+    assert empty.status_code == 200
+    assert empty.json() == omitted.json()
 
 
 def test_out_of_range_limits_are_422_not_500_or_an_endless_loop(client):
