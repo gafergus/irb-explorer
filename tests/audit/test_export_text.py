@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 
@@ -92,3 +94,35 @@ def test_manifest_records_the_verification_result():
     with SessionLocal() as s:
         manifest = build_manifest(s, AuditFilter(), redaction="full", row_count=2)
     assert manifest["chain_ok"] is True
+
+
+def test_redacted_csv_drops_pii_payload_keys():
+    """CSV redacts BEFORE flattening payload to a JSON string.
+
+    If that order ever inverts, a PII key would be serialised into the payload
+    column before redact_event could strip it — and the JSONL test would not
+    notice, because it never flattens.
+    """
+    record_event(
+        event_type="study.document_attached",
+        user_id="analyst@example.org",
+        payload={"filename": "SmithJ_consent_v2.pdf", "kind": "consent"},
+    )
+    with SessionLocal() as s:
+        out = _text(stream_csv(s, AuditFilter(), redaction="redacted"))
+    assert "SmithJ_consent_v2.pdf" not in out
+    assert "analyst@example.org" not in out
+    assert "consent" in out  # non-PII keys still present
+
+
+def test_csv_survives_payload_content_that_would_break_naive_csv():
+    """Content must not be able to corrupt the CSV structure."""
+    nasty = 'has, comma and "quote" and\nnewline'
+    record_event(event_type="llm.call", payload={"note": nasty})
+    with SessionLocal() as s:
+        out = _text(stream_csv(s, AuditFilter(), redaction="full"))
+
+    body = [ln for ln in out.splitlines() if not ln.startswith("#")]
+    rows = list(csv.DictReader(io.StringIO("\n".join(body))))
+    assert len(rows) == 1
+    assert json.loads(rows[0]["payload"])["note"] == nasty
