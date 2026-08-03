@@ -32,6 +32,13 @@ from settings.store import SettingsGroup, get_group, set_group
 #: XML errors being the classic case). Their contents cannot be vouched for,
 #: so the redacted variant drops them; the full export still keeps them —
 #: it keeps everything, and diagnostics belong there.
+#:
+#: `filter` (src/api/admin/audit.py, `audit.exported`) is the serialized
+#: `AuditFilter` an analyst ran before exporting — `filt.user` is a free-text
+#: field an analyst can type a raw email or user id into to scope the query,
+#: so the nested payload can carry identity that `redact_event` (which only
+#: inspects TOP-LEVEL payload keys) cannot selectively scrub. Dropped whole,
+#: same posture as `error`/`error_message`/`reason` above.
 PII_KEYS = frozenset(
     {
         "email",
@@ -45,6 +52,7 @@ PII_KEYS = frozenset(
         "error",
         "error_message",
         "reason",
+        "filter",
     }
 )
 
@@ -83,9 +91,11 @@ REVIEWED_SAFE_KEYS = frozenset(
         "document_id",
         "entered_at",
         "fields_changed",
+        "format",
         "from_role",
         "gate",
         "group",
+        "head_hash",
         "initial_submission_id",
         "input_hash",
         "input_tokens",
@@ -112,8 +122,10 @@ REVIEWED_SAFE_KEYS = frozenset(
         "proposed_review_type",
         "provider",
         "reason_code",
+        "redaction",
         "result",
         "review_type",
+        "row_count",
         "section_count",
         "severity",
         "source",
