@@ -9,8 +9,7 @@ Orientation for Claude Code working in this repo. The full design lives in
 
 **Newest work (on `main`):**
 
-- **Audit trail admin screen + hash chaining** (this branch,
-  `feat/audit-admin-screen`) — `audit_events` gains
+- **Audit trail admin screen + hash chaining** — `audit_events` gains
   `seq`/`prev_hash`/`row_hash` + a singleton `audit_chain_head`
   (migration 0018); `record_event` chains under a serialized head lock
   (SQLite now runs WAL + busy_timeout). New `src/audit/{chain,query,
@@ -113,7 +112,8 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**941 tests passing** (+ 1 pre-existing skip; frontend: 41 vitest tests).
+**944 tests passing** (one skips until `make fixtures` downloads the binary
+fixtures; frontend: 41 vitest tests).
 Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
