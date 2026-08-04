@@ -83,6 +83,14 @@ PII_KEYS = frozenset(
 #: template ("investigator-responsibilities"), never analyst or PI text.
 #: `char_count` is the LENGTH of a transcript, never its content — how much
 #: was dictated, not what was said.
+#:
+#: --- knowledge-base keys (2026-08-04) ---------------------------------------
+#: `kb_document_id` / `superseded_by_id` are internal UUIDs for INSTITUTION
+#: documents — SOPs and past decisions the institution itself uploaded. Same
+#: class as `document_id`, already here. Note what is deliberately NOT a
+#: payload key anywhere: `chunk_text`. Retrieved passage text stays in
+#: kb_chunks and is reachable only through the admin context endpoint, which
+#: is not an export surface.
 #: `pack_version` / `candidate_id` are release identifiers.
 #:
 #: NOT here and NEVER a payload key anywhere: `feedback_text`, `transcript`,
@@ -124,6 +132,7 @@ REVIEWED_SAFE_KEYS = frozenset(
         "input_hash",
         "input_tokens",
         "institution",
+        "kb_document_id",
         "kind",
         "latency_ms",
         "letter_id",
@@ -179,6 +188,7 @@ REVIEWED_SAFE_KEYS = frozenset(
         "stipulation_seq",
         "study_id",
         "submission_id",
+        "superseded_by_id",
         "subpart_b",
         "subpart_c",
         "subpart_d",

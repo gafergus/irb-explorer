@@ -59,6 +59,7 @@ from llm.client import CallContext
 from llm.parsing import try_parse_payload
 from llm.prompts.check_shared import CHECK_PROMPTS
 from llm.prompts.house_style import render_style_block, style_version
+from kb.retrieve import render_kb_block, retrieve_for_check
 from llm.providers import Provider, ProviderName
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
 from review.routing import ROUTING, ReviewRunnerError, checks_for
@@ -148,6 +149,7 @@ def run_review(
                 check_id=check_id,
                 submission_text=submission_text,
                 corpus_version=corpus_version,
+                review_type=review_type,
                 llm_settings=llm_settings,
                 style_settings=style_settings,
                 catalog_version=catalog_version,
@@ -281,6 +283,7 @@ def _run_one_check(
     check_id: str,
     submission_text: str,
     corpus_version: str,
+    review_type: str | None,
     llm_settings: LLMSettings,
     style_settings: StyleSettings,
     catalog_version: str,
@@ -299,6 +302,21 @@ def _run_one_check(
     # house_style_version names what filled it on this call.
     house_style = render_style_block(style_settings.institution_addendum)
     house_style_version = style_version(style_settings.institution_addendum)
+
+    # Institutional context. Queried by the check's own criterion, never by the
+    # submission, so retrieval is deterministic per (check_id, review_type, KB
+    # state, model) — the same check on two submissions sees the same context.
+    # Returns [] when the KB is off, unindexed, or nothing clears min_score, in
+    # which case NO block is injected rather than a degraded one.
+    with SessionLocal() as kb_session:
+        kb_chunks = retrieve_for_check(
+            kb_session,
+            criterion=getattr(module, "CRITERION", ""),
+            where_to_look=getattr(module, "WHERE_TO_LOOK", ""),
+            review_type=review_type,
+        )
+    kb_context = render_kb_block(kb_chunks)
+    kb_references = [c.as_reference() for c in kb_chunks] or None
     payload: ReviewCheckPayload | None = None
     llm_call_id: str | None = None
     model: str | None = None
@@ -309,6 +327,7 @@ def _run_one_check(
                 regulation_text=regulation_text,
                 corpus_version=corpus_version,
                 house_style=house_style,
+                kb_context=kb_context,
                 strict=strict,
             )
             result = llm_client.call(
@@ -320,7 +339,10 @@ def _run_one_check(
                 messages=[{"role": "user", "content": rendered}],
                 submission_id=submission_id,
                 sections_referenced=sections,
-                context=CallContext(house_style_version=house_style_version),
+                context=CallContext(
+                    house_style_version=house_style_version,
+                    kb_chunks_referenced=kb_references,
+                ),
                 max_tokens=_CHECK_MAX_TOKENS,
                 provider_factory=provider_factory,
             )

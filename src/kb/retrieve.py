@@ -1,0 +1,212 @@
+"""Retrieval for a Stage 4 check, and the prompt block it produces.
+
+**The query is the check's own criterion, not the submission.**
+
+That choice is the whole design. Embedding the submission would answer the
+wrong question ("what in our SOPs resembles this protocol?") at up to 400k
+characters of cost, and would make retrieval vary per submission — so "what the
+model saw" would be unreproducible and the admin search preview would be a
+fiction.
+
+Querying by criterion instead makes retrieval **deterministic per
+(check_id, review_type, KB state, embedding model)**. The same check on two
+submissions sees the same institutional context. That is a large auditability
+win, and it is what lets an admin type a question into the KB search box and
+see verbatim what a check would actually be given.
+
+The block this module renders is the other half of the contract. It says, in
+the prompt, what the content is *not*: not regulation, not evidence, not a
+citation, and subordinate to the REGULATIONS block. Those sentences are the
+mechanism by which institutional practice cannot be mistaken for federal law —
+not politeness.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import cast
+
+from sqlalchemy.orm import Session
+
+from kb.embed import EmbeddingUnavailable, embed_texts, embedding_capability
+from kb.index import IndexedChunk, get_index
+from settings.models import KBSettings
+from settings.store import SettingsGroup, get_group
+
+log = logging.getLogger(__name__)
+
+#: Stages where institutional practice legitimately informs a judgement.
+#: Stage 2 is absent BY CONSTRUCTION, not by configuration — see below.
+RETRIEVABLE_STAGES: frozenset[str] = frozenset({"review", "determination"})
+
+#: Stage 2 jurisdictional gates ask federal-definition questions. Local
+#: precedent has no business there, and this is enforced in code rather than
+#: left to a settings value an operator could flip. See SME ask KB1.
+FORBIDDEN_STAGES: frozenset[str] = frozenset({"jurisdictional", "triage"})
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievedChunk:
+    """One retrieved passage plus what the audit row needs to pin it."""
+
+    chunk_id: str
+    kb_document_id: str
+    content_sha256: str
+    score: float
+    heading: str | None
+    page: int | None
+    text: str
+    doc_title: str
+    effective_date: str | None
+
+    def as_reference(self) -> dict:
+        """The shape stored in ``llm_calls.kb_chunks_referenced``.
+
+        Content-hashed on purpose: a reviewer can prove what the model saw even
+        after the source document is superseded or deleted.
+        """
+        return {
+            "chunk_id": self.chunk_id,
+            "kb_document_id": self.kb_document_id,
+            "content_sha256": self.content_sha256,
+            "score": round(self.score, 4),
+        }
+
+
+def _to_retrieved(chunk: IndexedChunk, score: float) -> RetrievedChunk:
+    return RetrievedChunk(
+        chunk_id=chunk.chunk_id,
+        kb_document_id=chunk.kb_document_id,
+        content_sha256=chunk.content_sha256,
+        score=score,
+        heading=chunk.heading,
+        page=chunk.page,
+        text=chunk.text,
+        doc_title=chunk.doc_title,
+        effective_date=chunk.effective_date,
+    )
+
+
+def build_query(*, criterion: str, where_to_look: str, review_type: str | None) -> str:
+    """The retrieval query for a check.
+
+    Criterion + where-to-look + pathway. Deliberately excludes the submission:
+    see the module docstring.
+    """
+    parts = [criterion.strip(), where_to_look.strip()]
+    if review_type:
+        parts.append(f"Review pathway: {review_type}")
+    return "\n\n".join(p for p in parts if p)
+
+
+def retrieval_enabled_for(stage: str) -> bool:
+    """Whether retrieval may run for a stage, per settings AND the hard rule."""
+    if stage in FORBIDDEN_STAGES:
+        return False
+    settings = cast(KBSettings, get_group(SettingsGroup.KB))
+    if not (settings.enabled and settings.retrieval_enabled):
+        return False
+    return stage in set(settings.stages_enabled) & RETRIEVABLE_STAGES
+
+
+def retrieve(
+    session: Session,
+    *,
+    query: str,
+    stage: str,
+) -> list[RetrievedChunk]:
+    """Retrieve institutional context for a query, or nothing at all.
+
+    Returns ``[]`` — never a partial or degraded result — when retrieval is
+    disabled for the stage, when no embedding pack is installed, or when
+    nothing clears ``min_score``. The caller then injects no block, which is
+    the right behaviour: "some institutional context" is a worse input than
+    none, because the model cannot tell which it received.
+    """
+    if not retrieval_enabled_for(stage):
+        return []
+    if not embedding_capability().available:
+        return []
+
+    settings = cast(KBSettings, get_group(SettingsGroup.KB))
+    if settings.top_k <= 0:
+        return []
+
+    try:
+        vectors = embed_texts([query])
+    except EmbeddingUnavailable:
+        return []
+    if not vectors:
+        return []
+
+    index = get_index(session)
+    hits = index.search(
+        vectors[0], top_k=settings.top_k, min_score=settings.min_score
+    )
+
+    out: list[RetrievedChunk] = []
+    budget = settings.max_context_chars
+    for chunk, score in hits:
+        if len(chunk.text) > budget:
+            break
+        budget -= len(chunk.text)
+        out.append(_to_retrieved(chunk, score))
+    return out
+
+
+def retrieve_for_check(
+    session: Session,
+    *,
+    criterion: str,
+    where_to_look: str,
+    review_type: str | None,
+) -> list[RetrievedChunk]:
+    """Retrieval for one Stage 4 review check."""
+    return retrieve(
+        session,
+        query=build_query(
+            criterion=criterion, where_to_look=where_to_look, review_type=review_type
+        ),
+        stage="review",
+    )
+
+
+def render_kb_block(chunks: list[RetrievedChunk]) -> str:
+    """Render retrieved chunks as the body of the INSTITUTIONAL CONTEXT block.
+
+    The surrounding fence — including the "NOT regulation, NOT evidence, never
+    cite this as a CFR section" preamble — lives in
+    ``llm.prompts.check_shared._KB_FENCE``, so every consumer of the slot gets
+    the guardrail whether or not they remember to.
+
+    Returns "" for an empty list, which omits the block entirely.
+    """
+    if not chunks:
+        return ""
+    parts: list[str] = []
+    for i, chunk in enumerate(chunks, start=1):
+        bits = [chunk.doc_title]
+        if chunk.heading:
+            bits.append(chunk.heading)
+        locator = " — ".join(bits)
+        meta: list[str] = []
+        if chunk.page is not None:
+            meta.append(f"p. {chunk.page}")
+        if chunk.effective_date:
+            meta.append(f"effective {chunk.effective_date}")
+        suffix = f" ({', '.join(meta)})" if meta else ""
+        parts.append(f"[KB-{i}] {locator}{suffix}\n{chunk.text}")
+    return "\n\n".join(parts)
+
+
+__all__ = [
+    "FORBIDDEN_STAGES",
+    "RETRIEVABLE_STAGES",
+    "RetrievedChunk",
+    "build_query",
+    "render_kb_block",
+    "retrieval_enabled_for",
+    "retrieve",
+    "retrieve_for_check",
+]

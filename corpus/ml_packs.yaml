@@ -105,3 +105,48 @@ packs:
     url: ""
     sha256: ""
     import_check: faster_whisper
+
+  # Text embedding for institution knowledge-base retrieval.
+  #
+  # bge-small-en-v1.5 (384-dim) on ONNX Runtime rather than
+  # sentence-transformers: onnxruntime and tokenizers publish macOS wheels for
+  # arm64 AND x86_64 and pull no torch, where sentence-transformers would drag
+  # in the ~800 MB torch stack that "IRB Explorer.spec" excludes on purpose and
+  # would be arm64-only. int8 model is ~35 MB; pack ~60 MB.
+  #
+  # Note onnxruntime sits in the spec's `excludes` list (added for docling's
+  # rapidocr). That only affects PyInstaller's Analysis of the FROZEN app and
+  # does not block a pack-provided module at runtime — which is exactly the
+  # behaviour wanted here: out of the bundle, in the pack.
+  #
+  # Without this pack the knowledge base still works as a document store:
+  # documents ingest, chunks are stored, embeddings stay NULL, and retrieval
+  # returns nothing so no KB block is injected. Never a degraded block.
+  - id: embed-bge-small
+    name: Knowledge-base search model (BGE small, int8)
+    description: >-
+      Sentence embedding model for searching this institution's own SOPs and
+      past decisions. Runs entirely on this machine. Required before knowledge
+      base retrieval can return results.
+    kind: embedding_model
+    version: "1.5.0"
+    size_bytes: 0
+    platform: darwin-arm64
+    url: ""
+    sha256: ""
+    import_check: onnxruntime
+
+  - id: embed-bge-small
+    name: Knowledge-base search model (BGE small, int8)
+    description: >-
+      Sentence embedding model for searching this institution's own SOPs and
+      past decisions. Runs entirely on this machine. Required before knowledge
+      base retrieval can return results.
+    kind: embedding_model
+    version: "1.5.0"
+    size_bytes: 0
+    platform: darwin-x86_64
+    url: ""
+    sha256: ""
+    import_check: onnxruntime
+

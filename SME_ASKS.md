@@ -1733,6 +1733,140 @@ correction — a direct measure of VD2 without carrying any transcript text.
 
 ---
 
+## KB. Institution Knowledge Base — what this office's own practice may inform (cross-cutting; NEW 2026-08-04)
+
+**What shipped.** An institution can upload its own SOPs, past determinations,
+precedent decisions, and board conventions. When a Stage 4 check runs, passages
+from those documents can be retrieved and shown to the model alongside the
+pinned federal regulation.
+
+**The boundary this is built on**, because everything else follows from it:
+
+| | `corpus/` | `institution_kb` |
+|---|---|---|
+| What it holds | federal regulation | this office's own practice |
+| How it resolves | keyed by section id, pinned | retrieved by similarity |
+| Determinism | the same check always sees the same sections | the same check always sees the same *institutional* passages, because retrieval is keyed on the criterion rather than the submission |
+| In the prompt | labelled AUTHORITATIVE | labelled "local practice — NOT regulation, NOT evidence" |
+| In the UI | citation component | its own component, collapsed, never a citation badge |
+| Can be cited | yes | **never** |
+
+Retrieval never touches the regulatory corpus. A retrieved passage cannot reach
+a citation field — the check's response schema has no slot for one, and a test
+enforces it.
+
+**What is safe to say to a regulator:** every LLM call records the exact
+chunks it was given, by id *and content hash*.
+`GET /api/admin/llm-calls/{id}/context` resolves them back to text and tells
+you whether the text still matches what was sent. If a document was superseded
+or edited afterwards, the endpoint says so rather than showing you today's
+version and implying it is what the model saw.
+
+---
+
+### KB1. Confirm the stage policy 🔴
+
+**Status:** OPEN — shipped with the restrictive answer; needs your confirmation
+**Files:** `src/kb/retrieve.py` (`FORBIDDEN_STAGES`), `src/settings/models.py` (`KBSettings`)
+
+#### KB1.1 — The decision engineering made, and why
+
+Retrieval is **available** at Stage 4 (review checks) and Stage 5 (drafting).
+It is **forbidden in code** at Stage 2 (jurisdictional gates) and Stage 3
+(triage) — not merely switched off, but refused, so an operator cannot enable
+it by editing a setting.
+
+The reason: *"Is this activity research under 45 CFR 46.102(l)?"* is a federal
+definition question. Injecting local precedent there is exactly how an
+institution's habit becomes a regulatory conclusion. One institution's "program
+evaluation is not research" line is another's committee debate, and the
+regulation does not change between them.
+
+Stage 4 is different: whether a monitoring plan is *adequate* is a judgement
+this office makes routinely, and its own past judgements are legitimately
+informative.
+
+#### KB1.2 — Specific questions
+
+1. **Confirm Stage 2 and Stage 3 should never see institutional context.** If
+   you disagree, say why — engineering will not relax this without an explicit
+   answer, because it is the difference between "this IRB decides consistently"
+   and "this IRB decides differently from the regulation".
+2. Is Stage 4 the right place, or is even severity calibration something you
+   would rather the model not see local precedent for?
+3. Stage 5 (drafting letters and stipulations) — does past wording help here, or
+   does it risk copying a phrasing that was wrong once and is now permanent?
+
+---
+
+### KB2. What goes in, and who decides 🔴
+
+**Status:** OPEN
+**Files:** `src/api/admin/kb.py`, `src/db/models.py` (`KBDocumentKind`)
+
+#### KB2.1 — What ships today
+
+Four kinds plus "other": SOP, past determination, precedent decision, board
+convention. **Everything goes through the full de-identification pipeline
+regardless of kind** — there is no "SOPs aren't PHI so skip it" shortcut. Past
+determinations are unambiguously identity-bearing, SOPs *usually* are not, and
+"usually" is how leaks happen. One misclassified upload would put identifiers
+into every retrieved prompt for every future submission, permanently and
+silently.
+
+A document flagged `needs_human_review` by de-identification is **not chunked**
+and therefore never retrievable, until someone clears it.
+
+#### KB2.2 — Specific questions
+
+1. Which documents would you actually put in? Naming the first three or four
+   real ones would tell us more than the category list does.
+2. **Are past determinations in or out?** They are the most useful content and
+   the most identity-bearing. If they go in, the de-identification pass has to
+   be good enough that you would be comfortable with the result being shown to
+   a model on every future review.
+3. Who at NYSPI should be able to upload and retire KB documents? Today it is
+   the `admin` role, which is the same person who administers the software —
+   the same gap flagged in HV6.
+4. **Supersession.** A retired SOP stops being retrieved but is not deleted, so
+   a determination made under it is still explained by it. Is that the right
+   lifecycle, or do you need retired documents gone entirely?
+5. **Retention.** KB documents are institution assets with no study closure to
+   anchor to, so the retention sweeper deliberately ignores them — manual
+   delete only. Confirm that is right, or tell us what clock they should be on.
+
+---
+
+### KB3. How much should an analyst see of what the model saw?
+
+**Status:** OPEN — shipped conservative
+**Files:** `frontend/src/components/` (KB context disclosure)
+
+#### KB3.1 — The line engineering is trying to hold
+
+`docs/strategy/signal-and-moat.md` §6 puts it sharply: *"any feature that
+nudges an analyst toward 'the cohort approves these' before their own review
+crosses the line the whole product stands on."*
+
+So: an analyst **may inspect** the institutional passages a check was given
+(that is auditability), but the UI **never** presents them as a recommendation
+(that would be anchoring). The distinction is real — showing the model's
+*inputs* is transparency; showing aggregate *outcomes* is influence. The KB
+disclosure is collapsed by default and never auto-opens.
+
+#### KB3.2 — Specific questions
+
+1. Is "collapsed, inspectable, never summarised as a recommendation" the right
+   posture, or should analysts see the institutional context up front as a
+   normal part of reviewing?
+2. Would it help or hurt for a finding to note that institutional precedent
+   informed it?
+3. If an analyst disagrees with a retrieved passage — the SOP is out of date,
+   say — what should happen? Today they can give feedback on the check
+   (§SP), but nothing routes that back to the KB document itself.
+
+---
+
 ## H. R8 — Deploy (after R6/R7)
 
 ### H1. Hosting decision

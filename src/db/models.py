@@ -1064,3 +1064,113 @@ class ElementRevision(Base):
     )
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class KBDocumentKind(StrEnum):
+    """What an institution knowledge-base document is.
+
+    The kind is descriptive, not a permission: everything here goes through
+    the same parse + de-identification pipeline regardless. See
+    ``kb.ingest`` for why there is no "SOPs aren't PHI" carve-out.
+    """
+
+    SOP = "sop"
+    PAST_DETERMINATION = "past_determination"
+    PRECEDENT = "precedent"
+    BOARD_CONVENTION = "board_convention"
+    OTHER = "other"
+
+
+class KBDocument(Base):
+    """One institution-supplied document: an SOP, a past determination, a
+    precedent decision, a board convention.
+
+    Deliberately NOT a ``Document``: that table's ``submission_id`` is NOT
+    NULL and every storage helper keys on it. A KB document belongs to the
+    institution, not to any one submission.
+
+    ``superseded_by_id`` + ``active`` model the real lifecycle — an SOP is
+    replaced, not deleted, and a determination made under the old one is still
+    correctly explained by it. Retrieval reads only ``active`` documents;
+    ``llm_calls.kb_chunks_referenced`` pins content hashes, so a reviewer can
+    still prove what the model saw after a supersession.
+    """
+
+    __tablename__ = "kb_documents"
+    __table_args__ = (Index("ix_kb_documents_active_kind", "active", "kind"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    original_path: Mapped[str] = mapped_column(Text, nullable=False)
+    parsed_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deidentified_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parse_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=ParseStatus.PENDING
+    )
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deid_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default=DeidStatus.PENDING
+    )
+    deid_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    effective_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(
+        ForeignKey("kb_documents.id"), nullable=True
+    )
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    uploaded_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    chunks: Mapped[list["KBChunk"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan"
+    )
+
+
+class KBChunk(Base):
+    """One retrievable passage of a KB document.
+
+    The chunk unit is a parsed ``Section`` — heading plus body — because that
+    is the unit an SOP is actually written in. Splitting only happens when a
+    section exceeds the size budget.
+
+    ``text`` is the DE-IDENTIFIED text; the original is never chunked or
+    embedded, the same rule ``assemble_submission_text`` follows.
+
+    ``content_sha256`` is what makes the audit claim work: a reviewer can prove
+    exactly what the model saw even after the source document is superseded or
+    deleted, because ``llm_calls.kb_chunks_referenced`` pins the hash.
+
+    ``embedding`` is float32 bytes (``np.asarray(v, np.float32).tobytes()``),
+    NULL until an embedding pack is installed. NULL means "not yet indexed",
+    not "not retrievable" — see ``kb.index``.
+    """
+
+    __tablename__ = "kb_chunks"
+    __table_args__ = (
+        UniqueConstraint("kb_document_id", "seq", name="uq_kb_chunks_seq"),
+        Index("ix_kb_chunks_document", "kb_document_id"),
+        Index("ix_kb_chunks_content_sha256", "content_sha256"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    kb_document_id: Mapped[str] = mapped_column(
+        ForeignKey("kb_documents.id"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    heading: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    char_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    embedding_dim: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    embedding_model_version: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    document: Mapped["KBDocument"] = relationship(back_populates="chunks")

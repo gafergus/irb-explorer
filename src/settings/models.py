@@ -168,6 +168,41 @@ class FeedbackSettings(BaseModel):
     dictation_enabled: bool = True
 
 
+class KBSettings(BaseModel):
+    """Institution knowledge base and retrieval.
+
+    ``stages_enabled`` defaults **empty** — content may exist without being
+    injected anywhere. Turning retrieval on for a stage is a deliberate act,
+    not something that happens because an admin uploaded a file.
+
+    **Stage 2 must never be enabled**, and ``kb.retrieve`` refuses it in code
+    rather than trusting this setting. "Is this research under §46.102(l)?" is a
+    federal-definition question; injecting local precedent there is exactly how
+    an institution's habit becomes a regulatory conclusion —
+    ``docs/strategy/signal-and-moat.md`` §1(a) names "one institution's
+    'program evaluation is not research' line is another's committee debate" as
+    the canonical example. Stage 4 (severity calibration — what this office
+    considers a genuine deficiency) and Stage 5 (drafting) are where
+    institutional convention legitimately belongs.
+
+    # OPEN: SME ask KB1 — confirm the stage policy above.
+
+    ``embedding_backend`` keeps the remote seam visible without shipping it;
+    ``kb.embed`` implements ``local_pack`` only. See that module for why.
+    """
+
+    enabled: bool = False
+    retrieval_enabled: bool = False
+    stages_enabled: list[str] = Field(default_factory=list)
+    top_k: int = Field(default=4, ge=0, le=10)
+    min_score: float = Field(default=0.35, ge=0.0, le=1.0)
+    max_context_chars: int = Field(default=6000, ge=0, le=40000)
+    embedding_backend: Literal["local_pack", "remote"] = "local_pack"
+    embedding_model: str = "bge-small-en-v1.5"
+    max_chunk_chars: int = Field(default=2000, ge=500, le=8000)
+    min_chunk_chars: int = Field(default=200, ge=0, le=2000)
+
+
 class StyleSettings(BaseModel):
     """House voice: the register generated prose is written in, plus the
     vocabulary lint that backstops it.
