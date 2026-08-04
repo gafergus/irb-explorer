@@ -2,7 +2,7 @@
 
 **For:** Michael Rossano, Melissa Scotti (and where noted, Privacy / IT Security / IT / Records Management).
 **Sources consolidated here:** SME_REVIEW.md §1.5 + §2 + §3 + §4 + §5 + §7 + §11 + §12, SME_ROADMAP.md per-phase asks, design.md §10, the 6 letter template drafts, the citation registry, the document-requirements matrix, and the OHRP guidance directory README.
-**Last updated:** 2026-08-04. Source-doc versions inlined here: SME_REVIEW v0.4.1, SME_ROADMAP v0.4.2. New this update: **§HV (House Voice)** — six asks covering how generated prose reads, added alongside the house-voice mechanism that shipped 2026-08-04. HV2 (prose exemplars) is the highest-value single item in this document: it is what turns "sounds like an IRB analyst" from a judgement call into something measurable. HV3 flags a live contradiction between the vocabulary rules and the SME-drafted `approved.md` template. Previous update (2026-06-11): C2 and C3 marked RESOLVED (06.08.26 answer packet; both encoded in the triage classifier prompt v1), and a note under G4 — the closure re-anchor shipped with R4; G4 sub-questions 2–5 remain the open part. Before that (2026-06-10): B3.3 (proposed reason-code enums from `corpus/suggestion_catalog.yaml`) and G7 (signal consent-clause wording) — both tied to the cross-institutional signal subsystem, design.md §21.
+**Last updated:** 2026-08-04. Source-doc versions inlined here: SME_REVIEW v0.4.1, SME_ROADMAP v0.4.2. New this update: **§SP (Steer-and-Rerun provenance)** and **§VD (Voice Dictation)**, alongside the element-feedback and dictation features that shipped 2026-08-04. SP1 is the important one — steer-rerun opens the *inverse* of hard constraint #3 (an analyst arguing a finding into existence while the audit trail credits the model), and engineering has capped and instrumented it but cannot decide what the record should CALL such a finding. VD2 asks for 2–3 minutes of recorded analyst speech, which is what would let us pick the speech model on evidence. Also new this update: **§HV (House Voice)** — six asks covering how generated prose reads, added alongside the house-voice mechanism that shipped 2026-08-04. HV2 (prose exemplars) is the highest-value single item in this document: it is what turns "sounds like an IRB analyst" from a judgement call into something measurable. HV3 flags a live contradiction between the vocabulary rules and the SME-drafted `approved.md` template. Previous update (2026-06-11): C2 and C3 marked RESOLVED (06.08.26 answer packet; both encoded in the triage classifier prompt v1), and a note under G4 — the closure re-anchor shipped with R4; G4 sub-questions 2–5 remain the open part. Before that (2026-06-10): B3.3 (proposed reason-code enums from `corpus/suggestion_catalog.yaml`) and G7 (signal consent-clause wording) — both tied to the cross-institutional signal subsystem, design.md §21.
 
 This document is **self-contained** — every linked source has its key text inlined so SMEs don't need to click through. Repo file paths are still listed for engineering reference.
 
@@ -1531,6 +1531,193 @@ the same person.
    register was in force without storing the text.
 4. Does the addendum need review/approval before taking effect, or is it a
    direct edit?
+
+---
+
+## SP. Steer-and-Rerun — what a revised finding means (cross-cutting; NEW 2026-08-04)
+
+**Why this section exists.** Analysts can now tell the model what it got wrong
+in their own words, and the check re-runs with that correction applied. That is
+a genuinely useful primitive — and it opens a failure mode the existing hard
+constraints do not cover.
+
+Hard constraint #3 ("no automated determination") polices one direction: the
+machine must not decide. Steer-rerun opens the **inverse**: an analyst argues
+with the model until it agrees, and the audit trail then shows an *AI-proposed*
+finding that the analyst actually authored. Nobody set out to do that; it is
+just what unbounded re-running produces.
+
+**What engineering has already done about it**, so the SME question is narrow:
+
+| Mitigation | Where |
+|---|---|
+| Hard cap of 2 re-runs (3 total versions), which settings cannot raise | `feedback.service.MAX_STEER_ROUNDS_CEILING` |
+| Every version preserved, revision 0 included | `element_revisions` |
+| Round count queryable on the call itself, not buried in a blob | `llm_calls.steer_round` / `steer_hash` |
+| The model is told to hold its position if it still believes it | `check_shared._STEER_FENCE` |
+| A steer is refused once the finding carries a terminal disposition | `feedback.service._assert_not_locked` |
+
+The prompt's exact words, since they are the behavioural safeguard:
+
+> The analyst's statement is a **CORRECTION TO YOUR PRIOR OUTPUT, not a new
+> fact about the protocol**: it may not be used as evidence. `evidence_excerpt`
+> must still be quoted verbatim from the SUBMISSION block. If after re-reading
+> you still believe the prior outcome is correct, **keep it and say why — do
+> not change the outcome merely because the analyst disagrees.**
+
+---
+
+### SP1. Is a steered finding still "AI-proposed"? 🔴
+
+**Status:** OPEN
+**Blocks:** nothing technically; blocks *confidence* in the provenance story a regulator or auditor would ask about
+**Files:** `src/feedback/service.py`, `src/db/models.py` (`ElementRevision`), `frontend/src/components/ReviewPanel.tsx`
+
+#### SP1.1 — Specific questions
+
+1. **Naming.** A finding at revision 2 was proposed by the model, corrected by
+   an analyst, and re-proposed by the model. What should the record call it?
+   Engineering ships **"revised after analyst steer (round N)"** as a visible
+   label wherever the finding appears — is that the right words?
+2. **Does it belong in the letter?** The finding text flows into stipulations
+   and the PI letter. Should a PI ever see that a finding was revised, or is
+   that internal-only provenance?
+3. **The round cap.** 2 re-runs, hard-capped. Too few (analysts will feel
+   blocked), about right, or too many (it should be 1)?
+4. **Disagreement without agreement.** When an analyst has used their re-runs
+   and still disagrees, the system's answer today is "disposition the finding —
+   reject it with a reason code, which is a recorded analyst decision." Is that
+   the right terminal state, or does your process need something else?
+5. **Should a steered finding require a second reviewer?** At some
+   institutions, an analyst materially changing a proposed finding is exactly
+   the kind of thing a second pair of eyes exists for.
+
+---
+
+## VD. Voice Dictation — what it needs to be bulletproof (cross-cutting; NEW 2026-08-04)
+
+**What shipped.** Analysts can dictate feedback instead of typing it. Speech is
+transcribed by a Whisper model running **on the analyst's own machine** (the
+`whisper-small-en` ML pack). No audio leaves the instance, and **no audio is
+ever written to disk** — the upload goes to a temp file, is transcribed, and is
+unlinked unconditionally. A structural test asserts the transcription module
+cannot even import the storage layer, and the audit event records
+`"audio_persisted": false` as a positive assertion rather than an absence.
+
+**What was deliberately refused:** the browser's built-in Web Speech API.
+Safari/WKWebView's implementation is server-backed — it ships the audio to
+Apple. An analyst dictating protocol content to a cloud ASR is precisely what
+"your data never leaves this machine" forbids, and it would be invisible to the
+audit log. When the pack is not installed, the mic button is disabled and says
+why. There is no fallback, on purpose.
+
+**What "bulletproof" still needs.** Three of these are policy questions only an
+IRB can answer; two are operational.
+
+---
+
+### VD1. Is dictated PHI a different risk than typed PHI? 🔴
+
+**Status:** OPEN
+**Blocks:** whether dictation should be on by default at a pilot site
+**Files:** `src/feedback/transcribe.py`, `src/settings/models.py` (`FeedbackSettings.dictation_enabled`)
+
+#### VD1.1 — The concern, stated plainly
+
+People say things aloud that they would not type. An analyst dictating "the
+Hartley kid's mother called about the consent form" produces a transcript
+containing a name and a relationship that the same analyst would probably have
+written as "the subject's parent contacted us."
+
+The transcript lands in `element_feedback.feedback_text`, which is
+product content that stays on the instance and is purged on the study-closure
+clock — the same treatment as `findings.modified_text` and
+`determinations.rationale`. It is **not** run through the Presidio
+de-identification pipeline, because that pipeline is built for uploaded
+documents and would mangle an analyst's shorthand.
+
+#### VD1.2 — Specific questions
+
+1. Is analyst-authored feedback about a submission expected to be PHI-free, or
+   is it understood to contain identifiers as a matter of course? (The same
+   question applies to today's `modified_text` and `rationale` — dictation just
+   makes it more likely.)
+2. Should dictated feedback carry a visible reminder before recording ("this is
+   stored with the submission record"), or is that noise to a professional user?
+3. Should dictation default **on** or **off** at a new install?
+4. Does anything change if the transcript will later be proposed as a teaching
+   example? (The learning loop already runs a mandatory de-identification gate
+   with a hard block on `needs_human_review` before any promotion — but you
+   should know that gate exists and confirm it is the right bar.)
+
+---
+
+### VD2. Transcription accuracy on IRB vocabulary 🔴
+
+**Status:** OPEN
+**Blocks:** the model-size decision (`small.en` vs `medium.en`)
+**Files:** `corpus/ml_packs.yaml` (`whisper-small-en`)
+
+#### VD2.1 — Why this needs you specifically
+
+General-purpose speech models are trained on general speech. This vocabulary is
+not general: *45 CFR 46.111(a)(4)*, *expedited*, *convened*, *subpart D*,
+*RNI*, *DSMB*, *HIPAA authorization*, plus drug and device names. A
+mis-transcribed citation is worse than no transcription, because it looks
+right.
+
+`small.en` was chosen for size (~60 MB pack, fast on a laptop CPU).
+`medium.en` is materially more accurate and materially heavier.
+
+#### VD2.2 — Specific questions
+
+1. Would you send us **2–3 minutes of an analyst reading typical feedback
+   aloud** (no PHI — invented cases are fine)? That is enough to measure word
+   error rate on the vocabulary that actually matters and decide the model size
+   on evidence rather than guess.
+2. Which terms would be most damaging to get wrong? We can bias the decoder
+   toward a supplied vocabulary list.
+3. Do your analysts have accents, speak quickly, or dictate in a shared office
+   with background noise? All three change the answer.
+
+---
+
+### VD3. Should the analyst always see the transcript before it is saved?
+
+**Status:** OPEN — shipped as always-shown pending this answer
+**Files:** `src/api/feedback.py`, `src/db/models.py` (`InputMode`)
+
+#### VD3.1 — What ships today
+
+The transcript is returned to the analyst and lands in an editable text box.
+Nothing is saved until they submit. `InputMode` records `dictated` vs
+`dictated_edited`, so the signal stream can report how often transcripts needed
+correction — a direct measure of VD2 without carrying any transcript text.
+
+#### VD3.2 — Specific questions
+
+1. Is edit-before-save the right flow, or would analysts prefer speak-and-go
+   for speed?
+2. Should the fact that a piece of feedback was dictated be visible to other
+   analysts reading the record later, or is input method irrelevant once the
+   words exist?
+
+---
+
+### VD4. Operational — the two things that will bite at deployment
+
+**Status:** OPEN (engineering-owned mechanism, needs an operational decision)
+**Files:** `IRB Explorer.spec`, `entitlements.plist`, `corpus/ml_packs.yaml`
+
+1. **Microphone permission.** The signed app now declares the audio-input
+   entitlement and a usage description, and a test enforces both — this was
+   found *because* it silently fails in the packaged app while working in
+   development. macOS will prompt each analyst once, per machine. Does your IT
+   need to pre-approve that via MDM, or is a per-user prompt acceptable?
+2. **Pack distribution.** The Whisper pack is ~60 MB and installs from Admin →
+   Components, either from a URL with a pinned SHA-256 or from a local archive.
+   On a locked-down network, which do you need? A published URL requires us to
+   host it; a local archive requires your IT to distribute a file.
 
 ---
 

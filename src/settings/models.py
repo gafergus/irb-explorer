@@ -150,6 +150,24 @@ class AuditSettings(BaseModel):
     hmac_salt: str = ""
 
 
+class FeedbackSettings(BaseModel):
+    """Element-level feedback and steer-and-rerun.
+
+    ``max_steer_rounds`` is capped at 3 by
+    ``feedback.service.MAX_STEER_ROUNDS_CEILING`` regardless of what is stored
+    here. The cap is a hard-constraint mitigation, not a preference: unbounded
+    re-runs let an analyst argue a finding into existence and then have the
+    audit trail attribute it to the model. See SME ask SP1.
+
+    ``dictation_enabled`` gates the mic button. It has no effect when the
+    Whisper ML pack is not installed — the capability endpoint is the source of
+    truth for whether dictation can actually run.
+    """
+
+    max_steer_rounds: int = Field(default=2, ge=0, le=3)
+    dictation_enabled: bool = True
+
+
 class StyleSettings(BaseModel):
     """House voice: the register generated prose is written in, plus the
     vocabulary lint that backstops it.

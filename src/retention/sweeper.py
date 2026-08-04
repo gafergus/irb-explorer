@@ -25,6 +25,20 @@ closes", 45 CFR 46.115(b)):
 Each `retention.purged` audit payload records which anchor applied:
 `"anchor": "study_closed_at"` or `"anchor": "age"`.
 
+What this sweeper covers, stated explicitly so a table it ignores is a
+decision rather than an oversight:
+
+- `documents` blobs and `llm_calls` blobs — closure-anchored (orphan LLM
+  calls with no submission are age-anchored, since there is no study).
+- `element_feedback.feedback_text` — analyst prose about a submission,
+  closure-anchored on `originals_days`. It is commentary ON the documents,
+  so it cannot outlive them. The row itself survives with its content-free
+  shape (reason codes, round, timestamps) intact.
+- NOT covered: `audit_events` (design.md §21.3 — the audit trail and the
+  signal events riding it have no purge column by design) and
+  `element_revisions.payload` (protocol-derived model output, purged with
+  the LLM blobs it was parsed from).
+
 `run_retention_sweep()` is idempotent and safe to invoke repeatedly: rows
 with `retention_purged_at IS NOT NULL` are skipped. Operators can trigger
 it from the admin panel; a scheduled invocation lands alongside the Arq
@@ -42,7 +56,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from db.models import Document, LLMCall, Study, StudyStatus, Submission
+from db.models import (
+    Document,
+    ElementFeedback,
+    LLMCall,
+    Study,
+    StudyStatus,
+    Submission,
+)
 from db.session import SessionLocal
 from ingest.storage import get_storage_backend
 from settings.models import RetentionSettings
@@ -58,6 +79,7 @@ ANCHOR_AGE = "age"
 class RetentionSweepReport:
     documents_purged: int
     llm_calls_purged: int
+    feedback_purged: int
     blob_delete_failures: int
     ran_at: datetime
 
@@ -132,6 +154,61 @@ def _purge_documents(
         )
         purged += 1
     return purged, failures
+
+
+def _purge_element_feedback(
+    session: Session,
+    *,
+    sweep_at: datetime,
+    cutoff: datetime,
+    user_id: str | None,
+) -> int:
+    """Redact analyst feedback prose for studies closed before `cutoff`.
+
+    Without this, ``element_feedback.feedback_text`` would be the only analyst
+    prose in the system with NO retention clock — it would outlive the very
+    documents it describes. It rides the ``originals_days`` anchor because it
+    is commentary ON those documents.
+
+    The row survives with its reason codes, round, and timestamps intact: the
+    content-free shape of the interaction is what the signal stream and the
+    audit trail are built on, and it identifies no one. Only the prose and its
+    hash are cleared.
+    """
+    purged = 0
+    rows = list(
+        session.scalars(
+            select(ElementFeedback)
+            .join(Submission, ElementFeedback.submission_id == Submission.id)
+            .join(Study, Submission.study_id == Study.id)
+            .where(
+                ElementFeedback.retention_purged_at.is_(None),
+                ElementFeedback.feedback_text.is_not(None),
+                Study.status == StudyStatus.CLOSED,
+                Study.closed_at.is_not(None),
+                Study.closed_at < cutoff,
+            )
+        )
+    )
+    for row in rows:
+        row.feedback_text = None
+        row.feedback_text_sha256 = None
+        row.retention_purged_at = sweep_at
+        record_event(
+            event_type="retention.purged",
+            user_id=user_id,
+            submission_id=row.submission_id,
+            payload={
+                "kind": "element_feedback",
+                "feedback_id": row.id,
+                "element_type": row.element_type,
+                "created_at": row.created_at.isoformat(),
+                "anchor": ANCHOR_STUDY_CLOSED_AT,
+            },
+            session=session,
+        )
+        purged += 1
+    return purged
 
 
 def _purge_llm_calls(
@@ -222,11 +299,15 @@ def run_retention_sweep(
         llm_calls_purged = _purge_llm_calls(
             session, sweep_at=sweep_at, cutoff=llm_cutoff, user_id=user_id
         )
+        feedback_purged = _purge_element_feedback(
+            session, sweep_at=sweep_at, cutoff=doc_cutoff, user_id=user_id
+        )
         session.commit()
 
     return RetentionSweepReport(
         documents_purged=documents_purged,
         llm_calls_purged=llm_calls_purged,
+        feedback_purged=feedback_purged,
         blob_delete_failures=blob_delete_failures,
         ran_at=sweep_at,
     )

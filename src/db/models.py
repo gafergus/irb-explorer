@@ -941,3 +941,126 @@ class DeterminationLetter(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     determination: Mapped["Determination"] = relationship(back_populates="letters")
+
+
+class ElementFeedback(Base):
+    """One piece of analyst feedback on one AI-produced element.
+
+    Append-only and multi-row per element: ``round`` 0 is feedback on the
+    original output, 1..N on successive steer-reruns.
+
+    Polymorphic on ``(element_type, element_id)`` — see the 0020 migration for
+    why this is one table rather than a column set per stage. The cost is that
+    there is no DB-level FK on the target; ``feedback.registry`` carries the
+    ``ElementType -> (model, id attr)`` map and a test asserts every enum member
+    has an entry.
+
+    ``feedback_text`` is ANALYST PROSE, and it is product content that stays
+    local — the same posture as ``findings.modified_text`` and
+    ``determinations.rationale``. It never enters the cross-institutional signal
+    stream; ``telemetry.models`` structurally forbids a field that could hold it
+    (CLAUDE.md hard constraint #9). What crosses is the reason codes and an
+    integer round count.
+
+    ``element_locator`` is "" rather than NULL for rows with no sub-locator, so
+    the uniqueness constraint actually bites (SQL treats NULLs as distinct).
+    """
+
+    __tablename__ = "element_feedback"
+    __table_args__ = (
+        UniqueConstraint(
+            "element_type",
+            "element_id",
+            "element_locator",
+            "round",
+            name="uq_element_feedback_round",
+        ),
+        Index("ix_element_feedback_element", "element_type", "element_id"),
+        Index("ix_element_feedback_submission", "submission_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), nullable=False
+    )
+    element_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    element_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    element_locator: Mapped[str] = mapped_column(
+        String(128), nullable=False, default=""
+    )
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reason_codes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    feedback_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feedback_text_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    input_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=InputMode.TYPED
+    )
+    steer_applied: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    supersedes_llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    rerun_llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    analyst_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    retention_purged_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+
+
+class ElementRevision(Base):
+    """One version of an AI-produced element's output.
+
+    Revision 0 is the original proposal; 1..N are post-steer re-runs. The live
+    stage row (``ReviewCheck`` / ``Finding`` / ``TriageClassification`` /
+    ``JurisdictionalCheck``) stays SINGLE and current — it is updated in place —
+    so ``review_completion_state``, ``_sync_finding``, ``suggest_outcome`` and
+    every ``one_or_none()`` downstream are untouched. This table is the history
+    that would otherwise be destroyed by that in-place update.
+
+    ``revision > 0`` is the queryable fact behind the required UI labelling
+    ("revised after analyst steer, round N"). Without it the audit trail would
+    show an AI-proposed finding that an analyst actually argued into existence —
+    hard constraint #3 failing in the inverse direction.
+    """
+
+    __tablename__ = "element_revisions"
+    __table_args__ = (
+        UniqueConstraint(
+            "element_type",
+            "element_id",
+            "element_locator",
+            "revision",
+            name="uq_element_revisions_revision",
+        ),
+        Index(
+            "ix_element_revisions_current", "element_type", "element_id", "is_current"
+        ),
+        Index("ix_element_revisions_submission", "submission_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), nullable=False
+    )
+    element_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    element_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    element_locator: Mapped[str] = mapped_column(
+        String(128), nullable=False, default=""
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    prompt_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    steer_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    feedback_id: Mapped[str | None] = mapped_column(
+        ForeignKey("element_feedback.id"), nullable=True
+    )
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

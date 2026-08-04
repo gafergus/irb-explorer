@@ -6,6 +6,7 @@ purposes: customer audit trail + content-free signal data.
 Event-type namespace: ``signal.*``
   - ``signal.suggestion_surfaced``
   - ``signal.suggestion_dispositioned``
+  - ``signal.element_feedback_recorded``
 
 Catalog validation is performed before any DB write. A ``ValueError`` is raised
 (with a precise message) if:
@@ -22,7 +23,11 @@ from sqlalchemy.orm import Session
 
 from audit.log import record_event
 from telemetry.catalog import SuggestionNotFound, get_suggestion, load_catalog
-from telemetry.models import SuggestionDispositioned, SuggestionSurfaced
+from telemetry.models import (
+    ElementFeedbackRecorded,
+    SuggestionDispositioned,
+    SuggestionSurfaced,
+)
 
 
 def _validate_surfaced(event: SuggestionSurfaced) -> None:
@@ -107,6 +112,60 @@ def emit_suggestion_dispositioned(
     _validate_dispositioned(event)
     record_event(
         event_type="signal.suggestion_dispositioned",
+        submission_id=submission_id,
+        user_id=user_id,
+        payload=event.model_dump(mode="json"),
+        session=session,
+    )
+
+
+def _validate_element_feedback(event: ElementFeedbackRecorded) -> None:
+    """Validate an ElementFeedbackRecorded event against the catalog.
+
+    Raises ``ValueError`` with a precise message on any mismatch.
+    """
+    try:
+        get_suggestion(event.suggestion_id)
+    except SuggestionNotFound:
+        raise ValueError(
+            "signal.element_feedback_recorded: unknown suggestion_id "
+            f"{event.suggestion_id!r}"
+        ) from None
+
+    catalog = load_catalog()
+    unknown = [c for c in event.reason_codes if c not in catalog.reason_codes]
+    if unknown:
+        raise ValueError(
+            f"signal.element_feedback_recorded: reason_code(s) {sorted(unknown)} "
+            f"are not in the catalog reason_codes. "
+            f"Allowed codes: {sorted(catalog.reason_codes)}"
+        )
+
+
+def emit_element_feedback_recorded(
+    session: Session,
+    *,
+    submission_id: str | None,
+    user_id: str | None,
+    event: ElementFeedbackRecorded,
+) -> None:
+    """Validate and emit a ``signal.element_feedback_recorded`` audit event.
+
+    Note what is NOT here: the analyst's prose. It has no field on the event
+    model, so there is no code path by which it could reach this function —
+    which is the point (CLAUDE.md hard constraint #9). The prose lives in
+    ``element_feedback.feedback_text`` and stays there.
+
+    Callers must skip this entirely for element types with no catalog entry
+    (Stage 5, letters). ``feedback.registry.suggestion_id_for`` returns None for
+    those; inventing an id to satisfy this function would put an unratified ID
+    into the signal stream.
+
+    The caller owns the session lifecycle and must commit after this call.
+    """
+    _validate_element_feedback(event)
+    record_event(
+        event_type="signal.element_feedback_recorded",
         submission_id=submission_id,
         user_id=user_id,
         payload=event.model_dump(mode="json"),

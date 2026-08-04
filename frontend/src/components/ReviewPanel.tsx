@@ -42,6 +42,12 @@ import {
 } from "@/hooks/useReview";
 import type { components } from "@/api/types.gen";
 import { LintBadge, LintFlagList, LintMarkedText } from "@/components/LintFlags";
+import {
+  FeedbackControl,
+  RevisionCompare,
+  SteeredBadge,
+} from "@/components/ElementFeedback";
+import { useElementHistory } from "@/hooks/useFeedback";
 import { ConfidenceBadge, ReasonCodeSelect } from "@/components/review-shared";
 
 type ReviewState = components["schemas"]["ReviewState"];
@@ -548,12 +554,18 @@ interface CheckCardProps {
 }
 
 function CheckCard({ check, finding, submissionId, studyId }: CheckCardProps) {
+  // Provenance must be visible without expanding anything: a finding whose
+  // history is hidden is worse than one with no history. See SME ask SP1.
+  const history = useElementHistory(submissionId, "review_check", check.id);
+  const steerRound = history.data?.current_revision ?? 0;
+
   return (
     <Card>
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-3">
           <CardTitle className="text-base">{checkLabel(check.check_id)}</CardTitle>
-          <div className="flex flex-shrink-0 items-center gap-2">
+          <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2">
+            <SteeredBadge revision={steerRound} />
             <OutcomeBadge outcome={check.outcome} />
             <ConfidenceBadge confidence={check.confidence} />
           </div>
@@ -593,6 +605,23 @@ function CheckCard({ check, finding, submissionId, studyId }: CheckCardProps) {
             studyId={studyId}
           />
         )}
+
+        {/* Feedback and revision history sit BELOW the proposal and are both
+            collapsed: the analyst reads what the model said before being
+            offered a way to argue with it. */}
+        <div className="flex flex-wrap items-center gap-4 border-t border-border pt-3">
+          <FeedbackControl
+            submissionId={submissionId}
+            elementType="review_check"
+            elementId={check.id}
+            label="Give feedback on this check"
+          />
+          <RevisionCompare
+            submissionId={submissionId}
+            elementType="review_check"
+            elementId={check.id}
+          />
+        </div>
       </CardContent>
     </Card>
   );
