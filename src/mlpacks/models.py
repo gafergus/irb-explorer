@@ -15,7 +15,7 @@ class PackSpec(BaseModel):
     id: str
     name: str
     description: str = ""
-    kind: str  # "parser" | "deid_model"
+    kind: str  # "parser" | "deid_model" | "asr"
     version: str
     size_bytes: int = 0
     platform: str = "any"  # "any" or a "<sys.platform>-<machine>" token

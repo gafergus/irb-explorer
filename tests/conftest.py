@@ -77,6 +77,16 @@ def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
     from db.session import reset_engine
 
     reset_engine()
+    # The storage backend is module-level cached, same as the engine and the
+    # Fernet key. Without this reset it keeps pointing at the FIRST test's
+    # STORAGE_DIR for the whole session, so blobs written by a later test land
+    # somewhere that test cannot read back.
+    try:
+        from ingest.storage import reset_storage_backend
+
+        reset_storage_backend()
+    except ImportError:
+        pass
     try:
         from settings.store import reset_fernet_cache
 
@@ -88,6 +98,12 @@ def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
     yield db_path
 
     reset_engine()
+    try:
+        from ingest.storage import reset_storage_backend
+
+        reset_storage_backend()
+    except ImportError:
+        pass
     try:
         from settings.store import reset_fernet_cache
 

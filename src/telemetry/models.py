@@ -23,6 +23,12 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# StrEnums only. Importing them here is safe for the auto-discovery test in
+# tests/telemetry/test_models.py, which collects BaseModel subclasses whose
+# __module__ is this one — an imported enum is not a model — and the structural
+# walker admits any StrEnum subclass as a permitted leaf.
+from db.models import ElementType, InputMode
+
 
 class DispositionAction(StrEnum):
     """The analyst's disposition action on a suggestion.
@@ -105,6 +111,47 @@ class SuggestionDispositioned(BaseModel):
     latency_to_action_ms: int | None = Field(default=None, ge=0)
 
 
+class ElementFeedbackRecorded(BaseModel):
+    """Emitted when an analyst gives feedback on one AI-produced element.
+
+    The feedback itself — the analyst's prose, typed or dictated — lives in
+    ``element_feedback.feedback_text`` and inside the LLM input blob, and
+    NOWHERE ELSE. This event carries only the shape of the interaction.
+
+    That shape is the valuable part and it is content-free by construction:
+    "on ``review.check.data_monitoring``, 41% of surfaced findings receive an
+    analyst steer, versus a 6% cohort median" is exactly the signal
+    ``docs/strategy/signal-and-moat.md`` §2 describes, and it says nothing about
+    any protocol.
+
+    ``reason_codes`` must be ``list[str]``, never ``tuple[str, ...]``: the
+    structural walker resolves ``get_args()`` on a variadic tuple to
+    ``(str, Ellipsis)``, and ``Ellipsis`` matches no permitted branch.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # catalog ID — content-free identifier
+    suggestion_id: str = Field(pattern=_CATALOG_ID_PATTERN, max_length=_MAX_ID_LENGTH)
+    # catalog version string — content-free identifier
+    suggestion_version: str = Field(pattern=_SEMVER_PATTERN, max_length=_MAX_ID_LENGTH)
+    # which surface the feedback was attached to — StrEnum, not a plain str
+    element_type: ElementType
+    # typed / dictated / dictated_edited — StrEnum. Reports dictation uptake
+    # without carrying one word of what was dictated.
+    input_mode: InputMode
+    # reason codes from catalog ``reason_codes`` — content-free enum codes
+    reason_codes: list[str] = Field(default_factory=list)
+    # whether the analyst asked for a re-run, NOT what they said
+    steer_given: bool = False
+    # 0 = feedback on the original output; N = after N steer-reruns
+    steer_round: int = Field(default=0, ge=0)
+    # opaque FK to llm_calls.id — content-free identifier, nullable
+    llm_call_id: str | None = Field(
+        default=None, pattern=_UUID_PATTERN, max_length=_MAX_ID_LENGTH
+    )
+
+
 # ---------------------------------------------------------------------------
 # Content-free invariant registry
 # ---------------------------------------------------------------------------
@@ -138,6 +185,23 @@ ALLOWED_STR_FIELDS: dict[type, frozenset[str]] = {
             "suggestion_id",
             "suggestion_version",
             "reason_code",
+        }
+    ),
+    #   ElementFeedbackRecorded.suggestion_id      — catalog ID
+    #   ElementFeedbackRecorded.suggestion_version — semver catalog version pin
+    #   ElementFeedbackRecorded.reason_codes       — list of enum codes from the
+    #       catalog reason_codes list, validated at the emit.py chokepoint
+    #       before any write. Same justification as
+    #       SuggestionDispositioned.reason_code, pluralised.
+    #   ElementFeedbackRecorded.llm_call_id        — opaque FK / UUID
+    #   (element_type / input_mode are StrEnums, not plain str fields; the
+    #    analyst's prose has no field here at all — see the class docstring)
+    ElementFeedbackRecorded: frozenset(
+        {
+            "suggestion_id",
+            "suggestion_version",
+            "reason_codes",
+            "llm_call_id",
         }
     ),
 }

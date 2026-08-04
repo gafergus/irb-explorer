@@ -876,6 +876,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions/{submission_id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Feedback
+         * @description Record feedback. Optionally re-run the element with it as a steer.
+         */
+        post: operations["post_feedback_api_submissions__submission_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/feedback/{feedback_id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Rerun
+         * @description Re-run an element with previously-recorded feedback as the steer.
+         */
+        post: operations["post_rerun_api_submissions__submission_id__feedback__feedback_id__rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/elements/{element_type}/{element_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History */
+        get: operations["get_history_api_submissions__submission_id__elements__element_type___element_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/feedback/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capabilities
+         * @description Whether dictation can actually run right now.
+         *
+         *     The mic button reads this rather than guessing, so a disabled button and a
+         *     422 from the transcribe endpoint can never disagree — the same pattern as
+         *     the audit export-capability probe.
+         */
+        get: operations["get_capabilities_api_feedback_capabilities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/feedback/transcribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Transcribe
+         * @description Transcribe dictated audio locally. The audio is never persisted.
+         *
+         *     Returns the transcript for the analyst to edit before submitting — they own
+         *     the final words either way, which is why ``InputMode`` distinguishes
+         *     ``dictated`` from ``dictated_edited``.
+         */
+        post: operations["post_transcribe_api_submissions__submission_id__feedback_transcribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/studies": {
         parameters: {
             query?: never;
@@ -1258,6 +1363,20 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_post_transcribe_api_submissions__submission_id__feedback_transcribe_post */
+        Body_post_transcribe_api_submissions__submission_id__feedback_transcribe_post: {
+            /** Audio */
+            audio: string;
+        };
+        /** CapabilitiesOut */
+        CapabilitiesOut: {
+            /** Dictation Available */
+            dictation_available: boolean;
+            /** Reason */
+            reason: string;
+            /** Model */
+            model?: string | null;
+        };
         /**
          * ChainReport
          * @description Result of walking the chain. ``ok`` false means investigate, not halt.
@@ -1402,6 +1521,81 @@ export interface components {
             created_at: string;
         };
         /**
+         * ElementHistory
+         * @description Everything an analyst needs to compare v1 against vN.
+         *
+         *     ``rerunnable`` tells the UI whether to offer the steer control at all, so
+         *     the button state and the server's behaviour cannot drift apart.
+         */
+        ElementHistory: {
+            /** Element Type */
+            element_type: string;
+            /** Element Id */
+            element_id: string;
+            /** Element Locator */
+            element_locator: string;
+            /** Rerunnable */
+            rerunnable: boolean;
+            /** Max Steer Rounds */
+            max_steer_rounds: number;
+            /** Current Revision */
+            current_revision: number;
+            /** Revisions */
+            revisions: components["schemas"]["ElementRevisionOut"][];
+            /** Feedback */
+            feedback: components["schemas"]["FeedbackOut"][];
+        };
+        /**
+         * ElementRevisionOut
+         * @description One version of an element's output.
+         *
+         *     Named ElementRevisionOut, not RevisionOut: the determination router already
+         *     exposes a RevisionOut (a PI revision cycle), and two schemas sharing a name
+         *     make OpenAPI mint `api__feedback__RevisionOut`, which is then what the
+         *     frontend has to import.
+         */
+        ElementRevisionOut: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Llm Call Id */
+            llm_call_id: string | null;
+            /** Prompt Version */
+            prompt_version: string | null;
+            /** Steer Hash */
+            steer_hash: string | null;
+            /** Feedback Id */
+            feedback_id: string | null;
+            /** Is Current */
+            is_current: boolean;
+            /** Created At */
+            created_at: unknown;
+        };
+        /**
+         * ElementType
+         * @description Every surface an analyst can attach feedback to.
+         *
+         *     Steer-and-rerun is available only where a ``(prompt_id, prompt_version,
+         *     llm_call_id)`` triple exists — the four genuinely AI-produced surfaces
+         *     (jurisdictional check, triage classification, review check, finding).
+         *     ``DETERMINATION`` is a deterministic suggestion, ``STIPULATION`` is
+         *     analyst-authored, and ``LETTER_SECTION`` is a Jinja render; those are
+         *     capture-only. You cannot re-run a template with a steer, and a button that
+         *     pretends otherwise lies.
+         *
+         *     Defined here rather than in ``telemetry.models`` on purpose: the
+         *     auto-discovery test there collects only ``BaseModel`` subclasses whose
+         *     ``__module__`` is ``telemetry.models``, so importing this StrEnum into a
+         *     signal event is safe and the structural walker admits it as a leaf.
+         * @enum {string}
+         */
+        ElementType: "jurisdictional_check" | "triage_classification" | "review_check" | "finding" | "determination" | "stipulation" | "letter_section";
+        /**
          * EnvironmentSettings
          * @description Admin-editable feature flags that were previously env-only.
          *
@@ -1489,6 +1683,53 @@ export interface components {
             event_types: string[];
             /** Users */
             users: string[];
+        };
+        /** FeedbackIn */
+        FeedbackIn: {
+            element_type: components["schemas"]["ElementType"];
+            /** Element Id */
+            element_id: string;
+            /**
+             * Element Locator
+             * @default
+             */
+            element_locator: string;
+            /** Reason Codes */
+            reason_codes?: string[];
+            /** Feedback Text */
+            feedback_text?: string | null;
+            /** @default typed */
+            input_mode: components["schemas"]["InputMode"];
+            /**
+             * Request Rerun
+             * @default false
+             */
+            request_rerun: boolean;
+        };
+        /** FeedbackOut */
+        FeedbackOut: {
+            /** Id */
+            id: string;
+            /** Element Type */
+            element_type: string;
+            /** Element Id */
+            element_id: string;
+            /** Element Locator */
+            element_locator: string;
+            /** Round */
+            round: number;
+            /** Reason Codes */
+            reason_codes: string[];
+            /** Feedback Text */
+            feedback_text: string | null;
+            /** Input Mode */
+            input_mode: string;
+            /** Steer Applied */
+            steer_applied: boolean;
+            /** Rerun Llm Call Id */
+            rerun_llm_call_id: string | null;
+            /** Created At */
+            created_at: unknown;
         };
         /** FinalizeIn */
         FinalizeIn: {
@@ -1580,6 +1821,16 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * InputMode
+         * @description How the analyst entered feedback text.
+         *
+         *     Recorded so the signal stream can report dictation uptake without carrying
+         *     any of what was said. ``DICTATED_EDITED`` means the transcript was changed
+         *     before submission — the analyst owns the final words either way.
+         * @enum {string}
+         */
+        InputMode: "typed" | "dictated" | "dictated_edited";
         /**
          * JurisdictionalCheckOut
          * @description Wire shape of one gate's LLM result + analyst decision.
@@ -1870,6 +2121,8 @@ export interface components {
          *     ``ReviewCheck.outcome`` in db/models.py.
          */
         ReviewCheckOut: {
+            /** Id */
+            id: string;
             /** Check Id */
             check_id: string;
             /**
@@ -2285,6 +2538,17 @@ export interface components {
             consent_clause_version?: string | null;
             /** Instance Id */
             instance_id?: string | null;
+        };
+        /** TranscriptOut */
+        TranscriptOut: {
+            /** Text */
+            text: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Model */
+            model: string;
+            /** Pack Version */
+            pack_version: string;
         };
         /**
          * TriageClassificationOut
@@ -4257,6 +4521,192 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeterminationState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_feedback_api_submissions__submission_id__feedback_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_rerun_api_submissions__submission_id__feedback__feedback_id__rerun_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                feedback_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ElementRevisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_api_submissions__submission_id__elements__element_type___element_id__history_get: {
+        parameters: {
+            query?: {
+                element_locator?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                element_type: components["schemas"]["ElementType"];
+                element_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ElementHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_capabilities_api_feedback_capabilities_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilitiesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_transcribe_api_submissions__submission_id__feedback_transcribe_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_post_transcribe_api_submissions__submission_id__feedback_transcribe_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptOut"];
                 };
             };
             /** @description Validation Error */

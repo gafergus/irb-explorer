@@ -10,6 +10,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 from audit.query import AuditFilter
 from audit.redact import (
     MANIFEST_DROPPED_FILTER_FIELDS,
@@ -273,3 +275,51 @@ def test_salt_is_generated_once_and_reused():
     first = get_or_create_salt()
     assert get_or_create_salt() == first
     assert len(first) >= 32
+
+
+# ---------------------------------------------------------------------------
+# Prose must never be a payload key at all
+# ---------------------------------------------------------------------------
+
+PROSE_KEY_NAMES = ("feedback_text", "transcript", "chunk_text", "steer_text")
+
+
+@pytest.mark.parametrize("name", PROSE_KEY_NAMES)
+def test_prose_keys_are_in_neither_classification(name: str) -> None:
+    """Classifying prose as PII is the WRONG remedy, not a partial one.
+
+    A redacted export drops PII_KEYS, but the FULL export keeps everything —
+    so prose in a payload still leaves the instance in the full bundle. The
+    only correct answer is that it is never a payload key. It lives in its
+    domain table (element_feedback.feedback_text, kb_chunks.text) and stays
+    there.
+    """
+    assert name not in PII_KEYS
+    assert name not in REVIEWED_SAFE_KEYS
+
+
+@pytest.mark.parametrize("name", PROSE_KEY_NAMES)
+def test_prose_keys_appear_in_no_record_event_payload_literal(name: str) -> None:
+    """Scan every record_event(payload={...}) literal in src/ for prose keys."""
+    offenders: list[str] = []
+    repo_root = Path(__file__).resolve().parents[2]
+    for path in (repo_root / "src").rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            fname = getattr(func, "attr", None) or getattr(func, "id", None)
+            if fname != "record_event":
+                continue
+            for kw in node.keywords:
+                if kw.arg == "payload" and isinstance(kw.value, ast.Dict):
+                    for key in kw.value.keys:
+                        if isinstance(key, ast.Constant) and key.value == name:
+                            offenders.append(
+                                f"{path.relative_to(repo_root)}:{node.lineno}"
+                            )
+    assert not offenders, (
+        f"{name!r} is used as an audit payload key at: {offenders}. "
+        "Analyst/document prose does not go in the audit trail."
+    )

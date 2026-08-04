@@ -66,6 +66,30 @@ PII_KEYS = frozenset(
 #: here, not in PII_KEYS: the recipient of a redacted export already knows
 #: which institution produced it (it's the unit of "an export"), so the field
 #: doesn't narrow who a pseudonymised actor is — it's already fully known.
+#:
+#: --- element-feedback + dictation keys (2026-08-04) -------------------------
+#: `element_id` / `feedback_id` / `rerun_llm_call_id` are internal UUIDs, the
+#: same class as `submission_id` and `llm_call_id` already here — opaque
+#: outside the instance that minted them.
+#: `element_type` / `input_mode` / `reason_codes` / `lint_codes` are closed enum
+#: vocabularies (db.models.ElementType / InputMode, the SME-owned catalog
+#: reason_codes, style.vocabulary rule codes). An enum cannot carry prose.
+#: `round` / `revision` / `steer_round` / `duration_ms` / `lint_flag_count` are
+#: integers; `steer_given` / `audio_persisted` / `dictation_available` are bools.
+#: `steer_hash` is a SHA-256 of analyst prose — irreversible, and deliberately
+#: excluded from the signal EXPORT bundle even though it is safe to keep in the
+#: local audit trail (a hash of prose is prose-derived).
+#: `element_locator` is a letter-section heading slug from an SME-authored
+#: template ("investigator-responsibilities"), never analyst or PI text.
+#: `char_count` is the LENGTH of a transcript, never its content — how much
+#: was dictated, not what was said.
+#: `pack_version` / `candidate_id` are release identifiers.
+#:
+#: NOT here and NEVER a payload key anywhere: `feedback_text`, `transcript`,
+#: `chunk_text`. Prose does not go in an audit payload and then get classified
+#: PII to be dropped from redacted exports — the FULL export keeps everything,
+#: so it would still land there. It stays in its domain table.
+#: tests/audit/test_redact.py asserts these three names appear in neither set.
 REVIEWED_SAFE_KEYS = frozenset(
     {
         "action",
@@ -127,6 +151,26 @@ REVIEWED_SAFE_KEYS = frozenset(
         "review_type",
         "row_count",
         "section_count",
+        "audio_persisted",
+        "candidate_id",
+        "char_count",
+        "dictation_available",
+        "duration_ms",
+        "element_id",
+        "element_locator",
+        "element_type",
+        "feedback_id",
+        "input_mode",
+        "lint_codes",
+        "lint_flag_count",
+        "pack_version",
+        "reason_codes",
+        "rerun_llm_call_id",
+        "revision",
+        "round",
+        "steer_given",
+        "steer_hash",
+        "steer_round",
         "severity",
         "source",
         "source_event_id",
@@ -174,6 +218,13 @@ REVIEWED_INDIRECT_PAYLOAD_SITES = frozenset(
         # is vouched for by that invariant, not by this review.
         "telemetry/emit.py:emit_suggestion_surfaced",
         "telemetry/emit.py:emit_suggestion_dispositioned",
+        # payload is event.model_dump(mode="json") where `event` is a
+        # telemetry.models.ElementFeedbackRecorded — same posture as the two
+        # above. It has no field that could hold the analyst's prose: the
+        # model is extra="forbid" with pattern-constrained ids, two StrEnums,
+        # a list of catalog reason codes, a bool and two ints. Content is
+        # vouched for by the content-free invariant, not by this review.
+        "telemetry/emit.py:emit_element_feedback_recorded",
     }
 )
 

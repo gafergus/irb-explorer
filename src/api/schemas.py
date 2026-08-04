@@ -118,6 +118,9 @@ class ReviewCheckOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    # Exposed so element-level feedback can address this row. An internal
+    # UUID, the same class as the finding id already on the wire.
+    id: str
     check_id: str
     outcome: Literal["pass", "fail_major", "fail_minor", "not_applicable"]
     evidence_excerpt: str | None

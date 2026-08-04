@@ -56,3 +56,52 @@ packs:
     url: ""
     sha256: ""
     import_check: en_core_web_lg
+
+  # Speech-to-text for dictated analyst feedback.
+  #
+  # faster-whisper (CTranslate2) rather than openai-whisper or whisper.cpp:
+  #   - openai-whisper pulls torch, which "IRB Explorer.spec" excludes on
+  #     purpose (~800 MB) and which has no macOS x86_64 build past 2.2.2. It
+  #     would make dictation arm64-only for exactly the reason docling is.
+  #   - whisper.cpp is a native executable inside a hardened-runtime bundle —
+  #     a materially larger notarization surface than a pack-delivered dylib,
+  #     and it needs per-arch builds.
+  #   - faster-whisper is pure Python over ctranslate2, which publishes macOS
+  #     wheels for BOTH arm64 and x86_64 and pulls no torch. It loads as a
+  #     dylib from a sys.path-activated pack, which
+  #     com.apple.security.cs.disable-library-validation (already set in
+  #     entitlements.plist) permits — the proven docling-parser mechanism.
+  #
+  # So, unlike parsing, dictation is NOT an Intel-Mac casualty.
+  #
+  # The pack carries the faster_whisper package at its root (import_check) AND
+  # the converted weights at models/small.en/. src/feedback/transcribe.py
+  # passes that path explicitly — never a model name, which would attempt a
+  # network fetch that must never happen.
+  - id: whisper-small-en
+    name: Speech-to-text for dictation (Whisper small.en, int8)
+    description: >-
+      faster-whisper with the small.en model, quantized to int8. Enables voice
+      dictation of analyst feedback. Runs entirely on this machine; no audio
+      ever leaves it, and no audio is ever stored.
+    kind: asr
+    version: "1.1.0"
+    size_bytes: 0
+    platform: darwin-arm64
+    url: ""
+    sha256: ""
+    import_check: faster_whisper
+
+  - id: whisper-small-en
+    name: Speech-to-text for dictation (Whisper small.en, int8)
+    description: >-
+      faster-whisper with the small.en model, quantized to int8. Enables voice
+      dictation of analyst feedback. Runs entirely on this machine; no audio
+      ever leaves it, and no audio is ever stored.
+    kind: asr
+    version: "1.1.0"
+    size_bytes: 0
+    platform: darwin-x86_64
+    url: ""
+    sha256: ""
+    import_check: faster_whisper

@@ -56,3 +56,21 @@ def test_native_parser_packages_are_collected():
     spec_text = SPEC_FILE.read_text()
     for pkg in ("pdfplumber", "pypdfium2", "ocrmac", "docx"):
         assert pkg in spec_text, f"{pkg} must be named in the spec's collect list"
+
+
+def test_microphone_entitlement_and_usage_description_are_present():
+    """Voice dictation is dead in the signed app without BOTH of these.
+
+    `getUserMedia()` inside the pywebview WKWebView needs the audio-input
+    entitlement AND NSMicrophoneUsageDescription in the bundle Info.plist.
+    Miss either and the mic button works under `make dev` and silently fails
+    in the shipped .app — the exact class of bug that only surfaces after
+    notarization.
+    """
+    entitlements = (REPO_ROOT / "entitlements.plist").read_text()
+    assert "com.apple.security.device.audio-input" in entitlements, (
+        "entitlements.plist is missing the microphone entitlement"
+    )
+    assert "NSMicrophoneUsageDescription" in SPEC_FILE.read_text(), (
+        "IRB Explorer.spec info_plist is missing NSMicrophoneUsageDescription"
+    )
