@@ -15,7 +15,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from audit.chain import GENESIS_HASH, compute_row_hash
 from db.models import AuditChainHead
@@ -23,13 +23,18 @@ from db.session import SessionLocal
 
 
 def test_migrated_table_really_has_the_chain_columns():
-    """PRAGMA the LIVE table, not the SQLAlchemy declaration.
+    """Inspect the LIVE table, not the SQLAlchemy declaration.
 
-    Inspecting AuditEvent.__table__ only proves models.py was edited — it
-    passes even if migration 0018 never ran.
+    Reading AuditEvent.__table__ only proves models.py was edited — it passes
+    even if migration 0018 never ran.
+
+    Uses SQLAlchemy's inspector rather than PRAGMA: same intent, and it works
+    on Postgres too. The PRAGMA version passed for months and then failed the
+    moment the suite first ran against Postgres, which is the same class of
+    blind spot this test exists to catch.
     """
     with SessionLocal() as s:
-        cols = {row[1] for row in s.execute(text("PRAGMA table_info(audit_events)"))}
+        cols = {c["name"] for c in inspect(s.get_bind()).get_columns("audit_events")}
     assert {"seq", "prev_hash", "row_hash"} <= cols
 
 
@@ -42,11 +47,26 @@ def test_head_row_exists_after_migration():
 
 
 def test_migrated_table_has_a_unique_seq_index():
+    """`seq` must be uniquely constrained — it is the chain's total order.
+
+    Accepts either a unique index or a unique constraint: SQLite and Postgres
+    report the same declaration through different inspector surfaces.
+    """
     with SessionLocal() as s:
-        rows = list(s.execute(text("PRAGMA index_list(audit_events)")))
-    unique_by_name = {r[1]: r[2] for r in rows}
-    assert "ix_audit_events_seq" in unique_by_name
-    assert unique_by_name["ix_audit_events_seq"] == 1  # 1 == unique
+        inspector = inspect(s.get_bind())
+        unique_index_cols = [
+            tuple(ix["column_names"])
+            for ix in inspector.get_indexes("audit_events")
+            if ix.get("unique")
+        ]
+        unique_constraint_cols = [
+            tuple(uc["column_names"])
+            for uc in inspector.get_unique_constraints("audit_events")
+        ]
+    assert ("seq",) in unique_index_cols + unique_constraint_cols, (
+        "audit_events.seq is not uniquely constrained; the chain order is not "
+        "enforced by the database"
+    )
 
 
 def _load_migration_0018():

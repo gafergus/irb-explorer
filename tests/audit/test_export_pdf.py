@@ -12,6 +12,7 @@ from audit.export import PDF_MAX_EVENTS, PdfTooLarge, render_pdf
 from audit.log import record_event
 from audit.query import AuditFilter
 from db.session import SessionLocal
+from conftest import ensure_submissions
 
 
 def _extract_text(pdf_bytes: bytes) -> str:
@@ -115,6 +116,7 @@ def test_pdf_carries_the_content_in_full_and_drops_pii_when_redacted():
 def test_redacted_pdf_cover_block_drops_the_analyst_typed_filter_fields():
     """Third surface of the same leak: the PDF renders the manifest as a
     cover block, above rows whose user_id is pseudonymised."""
+    ensure_submissions("sub-9")
     record_event(
         event_type="study.document_attached",
         submission_id="sub-9",

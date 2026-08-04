@@ -550,8 +550,13 @@ class ReviewCheck(Base):
     # vocabulary (complete | missing_required | missing_conditional) for the
     # single check_id == "required_docs" row. Consumers MUST branch on
     # check_id — never parse `outcome` as a single enum across all rows.
+    # 32, not 16: this column holds BOTH vocabularies (see the DUAL VOCABULARY
+    # note above) and the longest value is "missing_conditional" at 19 chars.
+    # SQLite does not enforce VARCHAR lengths so the old String(16) looked fine
+    # for months; Postgres rejects it, which would have failed every review of
+    # a submission missing a conditional document. Migration 0022.
     outcome: Mapped[str] = mapped_column(
-        String(16), nullable=False
+        String(32), nullable=False
     )  # see DUAL VOCABULARY note above
     evidence_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
     reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
