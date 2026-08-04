@@ -1658,6 +1658,18 @@ documents and would mangle an analyst's shorthand.
 **Blocks:** the model-size decision (`small.en` vs `medium.en`)
 **Files:** `corpus/ml_packs.yaml` (`whisper-small-en`)
 
+> ### 📌 The one concrete thing worth chasing
+>
+> **Send us 2–3 minutes of an analyst reading typical feedback aloud. No PHI
+> needed — invented cases are fine.**
+>
+> That is enough to measure word error rate on the vocabulary that actually
+> matters — *45 CFR 46.111(a)(4)*, *subpart D*, *RNI*, drug names — and pick
+> `small.en` vs `medium.en` **on evidence instead of engineering's guess.**
+>
+> It is the cheapest high-value item in this entire document: a phone
+> recording, sent once, decides a shipping question we currently cannot answer.
+
 #### VD2.1 — Why this needs you specifically
 
 General-purpose speech models are trained on general speech. This vocabulary is
@@ -1767,6 +1779,20 @@ correction — a direct measure of VD2 without carrying any transcript text.
 ## Suggested SME review order (rate-limiter view)
 
 If SME time is the bottleneck (it usually is), do these first since they unblock the most engineering:
+
+**Two items cost almost nothing and are worth doing before anything else on
+this list** — both replace an engineering guess with evidence:
+
+- **VD2** — record 2–3 minutes of an analyst reading typical feedback aloud
+  (no PHI; invented cases are fine). Decides `small.en` vs `medium.en` for
+  dictation on measured word error rate over *45 CFR 46.111(a)(4)*, *subpart
+  D*, *RNI*, and drug names. A phone recording, sent once.
+- **HV2** — 5–10 short pieces of prose that read right, 3–5 that read wrong.
+  Turns "sounds like an IRB analyst" from a judgement call into something
+  measurable, and it is what the house-voice block should have been built from
+  in the first place.
+
+Then, in dependency order:
 
 1. **A2** (OHRP scope) — blocks R3. (**A1**, the 16 checks + citations, was resolved 2026-06-08 and no longer blocks.)
 2. **B1** + **B2** (gate prompts + 3 jurisdictional letters) — engineering needs v1 drafts back to ship R3
