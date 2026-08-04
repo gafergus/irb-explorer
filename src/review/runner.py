@@ -55,13 +55,15 @@ from db.models import (
 )
 from db.session import SessionLocal
 from llm import client as llm_client
+from llm.client import CallContext
 from llm.parsing import try_parse_payload
 from llm.prompts.check_shared import CHECK_PROMPTS
+from llm.prompts.house_style import render_style_block, style_version
 from llm.providers import Provider, ProviderName
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
 from review.routing import ROUTING, ReviewRunnerError, checks_for
 from review.schemas import ReviewCheckPayload
-from settings.models import LLMSettings
+from settings.models import LLMSettings, StyleSettings
 from settings.store import SettingsGroup, get_group
 from submission_text import assemble_submission_text
 from telemetry.catalog import load_catalog
@@ -136,6 +138,7 @@ def run_review(
 
         corpus_version = current_corpus_version()
         llm_settings = cast(LLMSettings, get_group(SettingsGroup.LLM))
+        style_settings = cast(StyleSettings, get_group(SettingsGroup.STYLE))
         catalog_version = load_catalog().version
 
         failed: list[str] = []
@@ -146,6 +149,7 @@ def run_review(
                 submission_text=submission_text,
                 corpus_version=corpus_version,
                 llm_settings=llm_settings,
+                style_settings=style_settings,
                 catalog_version=catalog_version,
                 provider_factory=provider_factory,
             )
@@ -278,6 +282,7 @@ def _run_one_check(
     submission_text: str,
     corpus_version: str,
     llm_settings: LLMSettings,
+    style_settings: StyleSettings,
     catalog_version: str,
     provider_factory: Callable[[ProviderName], Provider] | None,
 ) -> bool:
@@ -289,6 +294,11 @@ def _run_one_check(
     """
     module = CHECK_PROMPTS[check_id]
     sections, regulation_text = _load_regulation_block(check_id)
+    # House voice: shapes finding_text, which flows onward into stipulations
+    # and letters. PROMPT_VERSION names the template (which has the slot);
+    # house_style_version names what filled it on this call.
+    house_style = render_style_block(style_settings.institution_addendum)
+    house_style_version = style_version(style_settings.institution_addendum)
     payload: ReviewCheckPayload | None = None
     llm_call_id: str | None = None
     model: str | None = None
@@ -298,6 +308,7 @@ def _run_one_check(
                 submission_text=submission_text,
                 regulation_text=regulation_text,
                 corpus_version=corpus_version,
+                house_style=house_style,
                 strict=strict,
             )
             result = llm_client.call(
@@ -309,6 +320,7 @@ def _run_one_check(
                 messages=[{"role": "user", "content": rendered}],
                 submission_id=submission_id,
                 sections_referenced=sections,
+                context=CallContext(house_style_version=house_style_version),
                 max_tokens=_CHECK_MAX_TOKENS,
                 provider_factory=provider_factory,
             )

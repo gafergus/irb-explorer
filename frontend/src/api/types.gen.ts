@@ -446,6 +446,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/audit/export-capability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Capability */
+        get: operations["export_capability_api_admin_audit_export_capability_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/audit/verify": {
         parameters: {
             query?: never;
@@ -1102,57 +1119,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/desktop/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Status */
-        get: operations["status_api_desktop_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/desktop/setup-admin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Setup Admin */
-        post: operations["setup_admin_api_desktop_setup_admin_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/desktop/configure": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Configure */
-        post: operations["configure_api_desktop_configure_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/docs": {
         parameters: {
             query?: never;
@@ -1375,6 +1341,8 @@ export interface components {
             outcome: string | null;
             /** Rationale */
             rationale: string | null;
+            /** Rationale Lint Flags */
+            rationale_lint_flags?: components["schemas"]["LintFlagOut"][];
             /** Decided At */
             decided_at: string | null;
             /** Stage Applicability */
@@ -1486,6 +1454,25 @@ export interface components {
             /** Suggestions */
             suggestions: components["schemas"]["SuggestionAggregate"][];
         };
+        /**
+         * ExportCapability
+         * @description Pre-flight for the export controls.
+         *
+         *     The export controls are plain navigation links (`<a download>`) because
+         *     the response is a streamed file, so a non-200 cannot be caught in JS —
+         *     the browser simply navigates and the operator sees a raw error page, or
+         *     on the packaged desktop app, nothing at all. Everything that could make
+         *     an export fail must therefore be knowable *before* the click.
+         *
+         *     ``pdf_max_events`` is served rather than duplicated in the frontend so
+         *     the cap the UI quotes is the cap the renderer enforces.
+         */
+        ExportCapability: {
+            full: components["schemas"]["ModeCapability"];
+            redacted: components["schemas"]["ModeCapability"];
+            /** Pdf Max Events */
+            pdf_max_events: number;
+        };
         /** ExtractRequest */
         ExtractRequest: {
             /**
@@ -1565,6 +1552,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Lint Flags */
+            lint_flags?: components["schemas"]["LintFlagOut"][];
         };
         /** GateDecisionIn */
         GateDecisionIn: {
@@ -1722,12 +1711,47 @@ export interface components {
             /** Created At */
             created_at: string | null;
         };
+        /**
+         * LintFlagOut
+         * @description One vocabulary/register flag, anchored to a span of the linted text.
+         *
+         *     ``start``/``end`` index the string the caller passed in, so the frontend can
+         *     highlight without re-running anything. ``matched`` is echoed back for the
+         *     hover card — it is the analyst's own (or the model's own) text being shown
+         *     to them, not new content.
+         */
+        LintFlagOut: {
+            /** Code */
+            code: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Matched */
+            matched: string;
+            /** Suggestion */
+            suggestion: string;
+            /** Rationale */
+            rationale: string;
+            /** Severity */
+            severity: string;
+        };
         /** LocalLoginRequest */
         LocalLoginRequest: {
             /** Username */
             username: string;
             /** Password */
             password: string;
+        };
+        /**
+         * ModeCapability
+         * @description Whether one redaction mode can be served, and why not if it cannot.
+         */
+        ModeCapability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason?: string | null;
         };
         /**
          * PackState
@@ -1972,6 +1996,8 @@ export interface components {
             citation_section_id?: string | null;
             /** Adequacy */
             adequacy?: string | null;
+            /** Lint Flags */
+            lint_flags?: components["schemas"]["LintFlagOut"][];
         };
         /** StipulationsIn */
         StipulationsIn: {
@@ -3430,6 +3456,39 @@ export interface operations {
             };
         };
     };
+    export_capability_api_admin_audit_export_capability_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportCapability"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     verify_api_admin_audit_verify_get: {
         parameters: {
             query?: never;
@@ -4737,98 +4796,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
-                };
-            };
-        };
-    };
-    status_api_desktop_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    setup_admin_api_desktop_setup_admin_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    configure_api_desktop_configure_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

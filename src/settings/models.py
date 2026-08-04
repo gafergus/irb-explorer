@@ -148,3 +148,30 @@ class AuditSettings(BaseModel):
     instance and meaningless across instances."""
 
     hmac_salt: str = ""
+
+
+class StyleSettings(BaseModel):
+    """House voice: the register generated prose is written in, plus the
+    vocabulary lint that backstops it.
+
+    ``institution_addendum`` is appended to the base house-style block in
+    ``llm.prompts.house_style`` — an institution can ADD conventions ("we write
+    'the IRB determined', not 'we determined'") but cannot remove base rules,
+    because the base includes the controlled vocabulary, which is CLAUDE.md
+    hard constraint #5 rather than a preference. It is layer (a) content per
+    ``docs/strategy/signal-and-moat.md``: it never leaves the instance, and only
+    its hash reaches an audit row (``llm_calls.house_style_version``).
+
+    ``lint_blocking`` defaults False — advisory. The lint is regex over natural
+    language and will false-positive, so it flags and the analyst decides. If it
+    is ever turned on, it blocks at ``confirm_letter`` and never at draft, so
+    hard constraint #6 (letters are drafts until confirmed) is untouched.
+
+    # OPEN: SME asks HV1-HV6 — see SME_ASKS.md §HV. The base register block is
+    # engineering's best guess until an IRB analyst reviews it, and whether
+    # lint_blocking should ever be True is HV5.
+    """
+
+    institution_addendum: str = ""
+    lint_enabled: bool = True
+    lint_blocking: bool = False

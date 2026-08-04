@@ -14,7 +14,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_vulnerable_populations_protections"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 CHECK_ID = "vulnerable_populations_protections"
 CITATION_IDS = ["45_CFR_46.111(b)"]
 

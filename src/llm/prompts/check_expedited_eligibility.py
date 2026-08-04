@@ -19,7 +19,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_expedited_eligibility"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 CHECK_ID = "expedited_eligibility"
 CITATION_IDS = ["45_CFR_46.110"]
 

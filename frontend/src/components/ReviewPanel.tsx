@@ -41,6 +41,7 @@ import {
   useDisposeFinding,
 } from "@/hooks/useReview";
 import type { components } from "@/api/types.gen";
+import { LintBadge, LintFlagList, LintMarkedText } from "@/components/LintFlags";
 import { ConfidenceBadge, ReasonCodeSelect } from "@/components/review-shared";
 
 type ReviewState = components["schemas"]["ReviewState"];
@@ -474,6 +475,7 @@ function FindingBlock({ finding, submissionId, studyId }: FindingBlockProps) {
   const displayText = isModified
     ? finding.modified_text ?? finding.finding_text
     : finding.finding_text;
+  const lintFlags = finding.lint_flags ?? [];
   // Pending and needs_pi_clarification findings are still actionable; the
   // three terminal statuses (accepted / modified / rejected) are read-only.
   const actionable =
@@ -488,16 +490,24 @@ function FindingBlock({ finding, submissionId, studyId }: FindingBlockProps) {
         </span>
         <SeverityBadge severity={finding.severity} />
         <FindingStatusBadge status={finding.status} />
+        <LintBadge flags={lintFlags} />
       </div>
 
       <div>
-        <p className="text-sm text-foreground">{displayText}</p>
+        {/* Flag spans index `displayText` exactly — the server lints the
+            analyst's replacement when one exists, otherwise the model's. */}
+        <p className="text-sm text-foreground">
+          <LintMarkedText text={displayText} flags={lintFlags} />
+        </p>
         {isModified && (
           <p className="mt-1 text-xs italic text-muted-foreground">
             edited by analyst
           </p>
         )}
       </div>
+
+      {/* Advisory: the analyst decides. Nothing here rewrites the finding. */}
+      <LintFlagList flags={lintFlags} />
 
       {finding.evidence_excerpt && (
         <blockquote className="border-l-4 border-border pl-4 text-sm italic text-muted-foreground">

@@ -14,7 +14,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_risks_minimized"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 CHECK_ID = "risks_minimized"
 # v2 (2026-08-02): dropped the stray "45_CFR_46.111(a)(2)". (a)(2) is the
 # risk/benefit criterion and belongs to `risks_reasonable_to_benefits`;

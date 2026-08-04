@@ -14,7 +14,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_risks_reasonable_to_benefits"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 CHECK_ID = "risks_reasonable_to_benefits"
 CITATION_IDS = ["45_CFR_46.111(a)(2)"]
 

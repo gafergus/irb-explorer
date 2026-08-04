@@ -56,12 +56,21 @@ def test_get_prompt_unknown_raises():
 
 
 # Expected PROMPT_VERSION per check. Pinned so a version bump is a deliberate
-# edit here, not an accident. The three v2 entries are the 2026-08-02
+# edit here, not an accident.
+#
+# Every check moved up one on 2026-08-04: the shared user template gained the
+# house-style / examples / KB / prior-output / steer slots and the REGULATIONS
+# fence is now labelled AUTHORITATIVE, so the rendered user prompt changed for
+# all ten. The three now-v3 entries additionally carry the 2026-08-02
 # SME-reported .111 criteria corrections (see the regression tests below).
+#
+# Note what a bump does NOT cover: which register filled the house-style slot
+# on a given call. PROMPT_VERSION names the template; the filled value is on
+# llm_calls.house_style_version.
 EXPECTED_PROMPT_VERSIONS = {
-    "risks_minimized": "v2",
-    "risks_reasonable_to_benefits": "v2",
-    "exempt_eligibility": "v2",
+    "risks_minimized": "v3",
+    "risks_reasonable_to_benefits": "v3",
+    "exempt_eligibility": "v3",
 }
 
 
@@ -69,7 +78,7 @@ EXPECTED_PROMPT_VERSIONS = {
 def test_module_has_required_attributes(check_id):
     mod = check_shared.get_prompt(check_id)
     assert mod.PROMPT_ID == f"check_{check_id}"
-    assert mod.PROMPT_VERSION == EXPECTED_PROMPT_VERSIONS.get(check_id, "v1")
+    assert mod.PROMPT_VERSION == EXPECTED_PROMPT_VERSIONS.get(check_id, "v2")
     assert mod.CHECK_ID == check_id
     assert isinstance(mod.CITATION_IDS, list) and mod.CITATION_IDS
     assert isinstance(mod.SYSTEM, str) and mod.SYSTEM
