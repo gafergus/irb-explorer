@@ -22,6 +22,41 @@ Human-readable report for SME review:
   required-documents check shape. Cases live in
   `evals/document_requirements/cases.yaml`.
 
+- **head_to_head** — the same synthetic submission through IRB Explorer,
+  raw Claude, and raw ChatGPT, scored against SME ground truth. This is
+  the answer to "why not just paste it into ChatGPT?", expressed as
+  measurements rather than assertions.
+
+      # replay recorded calls: free, offline, what CI runs
+      PYTHONPATH=src .venv/bin/python -m evals.head_to_head.run
+
+      # the real comparison (needs API keys)
+      PYTHONPATH=src .venv/bin/python -m evals.head_to_head.run \
+          --mode=record --max-cost-usd=5 --report=evals/head_to_head/report.md
+
+  **No comparison has been recorded yet**, and nothing here fabricates
+  what a competitor model said — see `head_to_head/RECORDED.md`. The CI
+  gate skips with that reason; the *scoring* is fully tested on every
+  push against hand-built runs, so a metrics bug fails immediately.
+
+  Eight metrics. Two design decisions worth knowing:
+
+  - **Precision and recall are never collapsed into F1.** A system that
+    fires on every criterion scores well on recall and badly on
+    precision, and that gap is the whole argument. One number hides it.
+  - **Auditability is five checkable 0/1 properties, not a judgement**:
+    evidence is a verbatim substring of the submission; citations
+    resolve against the pinned corpus; an `llm_calls` row exists; a
+    linked audit event exists; the run is reproducible. The baselines
+    score 1 on the middle two *because this harness forces them through
+    the same audit-logged gateway* — denying them that and then counting
+    it against them would be dishonest. The separation is in the first
+    two, and a more capable model does not acquire a pinned corpus.
+
+  Ground truth lives in `head_to_head/cases.yaml` and is the SME-reviewable
+  artifact. `forbidden_findings` is the false-positive set; promoted
+  `false_positive` calibration candidates (Wave 4) export straight into it.
+
 - **letters** — renders each determination outcome through the real
   generator (`src/letters/generator.py`) and compares byte-for-byte
   against `evals/letters/golden/*.md`. **No LLM in the path**: letters

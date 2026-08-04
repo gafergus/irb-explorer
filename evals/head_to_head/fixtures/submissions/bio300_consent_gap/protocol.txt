@@ -1,0 +1,28 @@
+PROTOCOL — BIO-300 Phase 1 Dose Escalation
+
+1. Background and Rationale
+BIO-300 is an investigational small molecule under IND. This first-in-human
+study evaluates safety and tolerability across four escalating dose cohorts.
+
+2. Design
+Open-label, single-centre, 3+3 dose escalation. Twenty-four adult participants
+with advanced solid tumours refractory to standard therapy.
+
+3. Procedures
+Screening, then a 28-day dose-limiting-toxicity observation window per cohort.
+Weekly clinic visits, serial pharmacokinetic sampling, and tumour imaging at
+day 56.
+
+4. Risks
+Anticipated toxicities include nausea, fatigue, and transient neutropenia.
+Dose-limiting toxicity halts escalation for that cohort.
+
+5. Data and Safety Monitoring
+An independent Data and Safety Monitoring Board reviews cumulative safety data
+after each cohort completes its observation window. The DSMB charter is
+attached to this submission as Appendix C and specifies stopping rules,
+membership, and meeting cadence.
+
+6. Confidentiality
+Study records are held on institutional encrypted storage. Participants are
+identified by study number in all analysis datasets.
