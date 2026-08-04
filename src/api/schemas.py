@@ -128,6 +128,10 @@ class ReviewCheckOut(BaseModel):
     confidence: Literal["low", "medium", "high"] | None
     citation_section_id: str | None
     prompt_version: str | None
+    # Exposed so an analyst can open the "what was this check given?"
+    # view. Null for the deterministic required_docs row, which made no
+    # LLM call.
+    llm_call_id: str | None
     created_at: datetime
 
 

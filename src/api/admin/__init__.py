@@ -11,6 +11,8 @@ from auth.dependency import require_admin
 
 from .audit import router as audit_router
 from .environment import router as environment_router
+from .kb import context_router as kb_context_router
+from .kb import router as kb_router
 from .mlpacks import router as mlpacks_router
 from .retention import router as retention_router
 from .settings import router as settings_router
@@ -29,5 +31,7 @@ router.include_router(signal_router)
 router.include_router(mlpacks_router)
 router.include_router(environment_router)
 router.include_router(audit_router)
+router.include_router(kb_router)
+router.include_router(kb_context_router)
 
 __all__ = ["router"]

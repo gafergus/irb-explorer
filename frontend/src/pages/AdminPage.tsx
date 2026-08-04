@@ -23,6 +23,7 @@ import type {
   StorageSettings,
 } from "@/api/admin";
 import { AuditPanel } from "@/components/audit/AuditPanel";
+import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -130,6 +131,7 @@ export default function AdminPage() {
           <TabsTrigger value="users">Users</TabsTrigger>
           <TabsTrigger value="signal">Signal</TabsTrigger>
           <TabsTrigger value="components">Components</TabsTrigger>
+          <TabsTrigger value="kb">Knowledge Base</TabsTrigger>
           <TabsTrigger value="audit">Audit</TabsTrigger>
         </TabsList>
 
@@ -157,6 +159,10 @@ export default function AdminPage() {
         <TabsContent value="components">
           <ComponentsPanel />
         </TabsContent>
+        <TabsContent value="kb">
+          <KnowledgeBaseTab />
+        </TabsContent>
+
         <TabsContent value="audit">
           <AuditPanel />
         </TabsContent>

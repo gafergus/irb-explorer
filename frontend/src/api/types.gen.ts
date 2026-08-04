@@ -500,6 +500,153 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/kb/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Documents */
+        get: operations["list_documents_api_admin_kb_documents_get"];
+        put?: never;
+        /**
+         * Upload Document
+         * @description Accept an institution document and ingest it in the background.
+         *
+         *     Every kind goes through the same parse + de-identification path. The kind
+         *     is descriptive, not a permission — see kb/ingest.py for why there is no
+         *     "SOPs aren't PHI" shortcut.
+         */
+        post: operations["upload_document_api_admin_kb_documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Document */
+        get: operations["get_document_api_admin_kb_documents__document_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Document */
+        delete: operations["delete_document_api_admin_kb_documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/documents/{document_id}/supersede": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Supersede Document
+         * @description Mark a document replaced by a newer one.
+         *
+         *     Supersede rather than delete: a determination made under the old SOP is
+         *     still correctly explained by it, and ``llm_calls.kb_chunks_referenced``
+         *     pins content hashes so past calls stay provable.
+         */
+        post: operations["supersede_document_api_admin_kb_documents__document_id__supersede_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reindex
+         * @description Embed every chunk still missing a vector — e.g. after installing the pack.
+         */
+        post: operations["reindex_api_admin_kb_reindex_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/capability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Capability
+         * @description Whether retrieval can return anything, and how much is indexed.
+         */
+        get: operations["capability_api_admin_kb_capability_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search
+         * @description Preview retrieval: exactly what a check would be given for this query.
+         *
+         *     Runs against the ``review`` stage settings, which is what an admin is
+         *     actually asking about.
+         */
+        get: operations["search_api_admin_kb_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/llm-calls/{llm_call_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Call Context */
+        get: operations["call_context_api_admin_llm_calls__llm_call_id__context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/submissions/{submission_id}": {
         parameters: {
             query?: never;
@@ -1368,6 +1515,46 @@ export interface components {
             /** Audio */
             audio: string;
         };
+        /** Body_upload_document_api_admin_kb_documents_post */
+        Body_upload_document_api_admin_kb_documents_post: {
+            /** File */
+            file: string;
+            /** Title */
+            title: string;
+            /** @default sop */
+            kind: components["schemas"]["KBDocumentKind"];
+            /** Effective Date */
+            effective_date?: string | null;
+        };
+        /**
+         * CallContextOut
+         * @description Everything that went into one LLM call besides the submission itself.
+         *
+         *     This is the endpoint that makes `llm_calls.kb_chunks_referenced` mean
+         *     something. A column recording chunk ids is a promise; being able to resolve
+         *     them back to text, with a hash check proving the text has not changed, is a
+         *     capability.
+         */
+        CallContextOut: {
+            /** Llm Call Id */
+            llm_call_id: string;
+            /** Prompt Id */
+            prompt_id: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** House Style Version */
+            house_style_version: string | null;
+            /** Steer Hash */
+            steer_hash: string | null;
+            /** Steer Round */
+            steer_round: number | null;
+            /** Example Set Version */
+            example_set_version: string | null;
+            /** Sections */
+            sections: components["schemas"]["ResolvedSection"][];
+            /** Kb Chunks */
+            kb_chunks: components["schemas"]["ResolvedChunk"][];
+        };
         /** CapabilitiesOut */
         CapabilitiesOut: {
             /** Dictation Available */
@@ -1890,6 +2077,167 @@ export interface components {
             /** Outcome Preview */
             outcome_preview: string | null;
         };
+        /** KBCapabilityOut */
+        KBCapabilityOut: {
+            /** Retrieval Available */
+            retrieval_available: boolean;
+            /** Reason */
+            reason: string;
+            /** Model */
+            model?: string | null;
+            /** Total Chunks */
+            total_chunks: number;
+            /** Embedded Chunks */
+            embedded_chunks: number;
+            /** Awaiting Embedding */
+            awaiting_embedding: number;
+        };
+        /** KBChunkOut */
+        KBChunkOut: {
+            /** Id */
+            id: string;
+            /** Seq */
+            seq: number;
+            /** Heading */
+            heading: string | null;
+            /** Page */
+            page: number | null;
+            /** Text */
+            text: string;
+            /** Char Count */
+            char_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /**
+             * Embedded
+             * @default false
+             */
+            embedded: boolean;
+        };
+        /** KBDocumentDetail */
+        KBDocumentDetail: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Kind */
+            kind: string;
+            /** Filename */
+            filename: string;
+            /** Parse Status */
+            parse_status: string;
+            /** Parse Error */
+            parse_error: string | null;
+            /** Deid Status */
+            deid_status: string;
+            /** Deid Error */
+            deid_error: string | null;
+            /** Effective Date */
+            effective_date: string | null;
+            /** Superseded By Id */
+            superseded_by_id: string | null;
+            /** Active */
+            active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Chunk Count
+             * @default 0
+             */
+            chunk_count: number;
+            /**
+             * Embedded Count
+             * @default 0
+             */
+            embedded_count: number;
+            /**
+             * Chunks
+             * @default []
+             */
+            chunks: components["schemas"]["KBChunkOut"][];
+        };
+        /**
+         * KBDocumentKind
+         * @description What an institution knowledge-base document is.
+         *
+         *     The kind is descriptive, not a permission: everything here goes through
+         *     the same parse + de-identification pipeline regardless. See
+         *     ``kb.ingest`` for why there is no "SOPs aren't PHI" carve-out.
+         * @enum {string}
+         */
+        KBDocumentKind: "sop" | "past_determination" | "precedent" | "board_convention" | "other";
+        /** KBDocumentOut */
+        KBDocumentOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Kind */
+            kind: string;
+            /** Filename */
+            filename: string;
+            /** Parse Status */
+            parse_status: string;
+            /** Parse Error */
+            parse_error: string | null;
+            /** Deid Status */
+            deid_status: string;
+            /** Deid Error */
+            deid_error: string | null;
+            /** Effective Date */
+            effective_date: string | null;
+            /** Superseded By Id */
+            superseded_by_id: string | null;
+            /** Active */
+            active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Chunk Count
+             * @default 0
+             */
+            chunk_count: number;
+            /**
+             * Embedded Count
+             * @default 0
+             */
+            embedded_count: number;
+        };
+        /** KBSearchHit */
+        KBSearchHit: {
+            /** Chunk Id */
+            chunk_id: string;
+            /** Kb Document Id */
+            kb_document_id: string;
+            /** Doc Title */
+            doc_title: string;
+            /** Heading */
+            heading: string | null;
+            /** Page */
+            page: number | null;
+            /** Score */
+            score: number;
+            /** Text */
+            text: string;
+        };
+        /**
+         * KBSearchOut
+         * @description What a check would actually receive, verbatim.
+         */
+        KBSearchOut: {
+            /** Query */
+            query: string;
+            /** Hits */
+            hits: components["schemas"]["KBSearchHit"][];
+            /** Injected Block */
+            injected_block: string;
+        };
         /**
          * LLMSettings
          * @description Default LLM provider + model used by the gateway.
@@ -2078,6 +2426,39 @@ export interface components {
             /** Not Applicable */
             not_applicable: string[];
         };
+        /** ResolvedChunk */
+        ResolvedChunk: {
+            /** Chunk Id */
+            chunk_id: string;
+            /** Kb Document Id */
+            kb_document_id: string;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Score */
+            score?: number | null;
+            /** Doc Title */
+            doc_title?: string | null;
+            /** Heading */
+            heading?: string | null;
+            /** Text */
+            text?: string | null;
+            /**
+             * Verifiable
+             * @default true
+             */
+            verifiable: boolean;
+            /** Note */
+            note?: string | null;
+        };
+        /** ResolvedSection */
+        ResolvedSection: {
+            /** Section Id */
+            section_id: string;
+            /** Citation */
+            citation: string;
+            /** Body */
+            body: string;
+        };
         /**
          * RetentionSettings
          * @description Blob purge windows in days, measured **post-closure** — i.e. from
@@ -2140,6 +2521,8 @@ export interface components {
             citation_section_id: string | null;
             /** Prompt Version */
             prompt_version: string | null;
+            /** Llm Call Id */
+            llm_call_id: string | null;
             /**
              * Created At
              * Format: date-time
@@ -2480,6 +2863,11 @@ export interface components {
             by_day: components["schemas"]["DayCount"][];
             /** Distinct Submissions */
             distinct_submissions: number;
+        };
+        /** SupersedeIn */
+        SupersedeIn: {
+            /** Superseded By Id */
+            superseded_by_id: string;
         };
         /** SweepResult */
         SweepResult: {
@@ -3815,6 +4203,323 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_documents_api_admin_kb_documents_get: {
+        parameters: {
+            query?: {
+                include_inactive?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBDocumentOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_document_api_admin_kb_documents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_document_api_admin_kb_documents_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBDocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_api_admin_kb_documents__document_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBDocumentDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_document_api_admin_kb_documents__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    supersede_document_api_admin_kb_documents__document_id__supersede_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupersedeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBDocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reindex_api_admin_kb_reindex_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capability_api_admin_kb_capability_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBCapabilityOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_api_admin_kb_search_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBSearchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    call_context_api_admin_llm_calls__llm_call_id__context_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                llm_call_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallContextOut"];
                 };
             };
             /** @description Validation Error */

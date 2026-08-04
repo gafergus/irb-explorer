@@ -48,6 +48,7 @@ import {
   SteeredBadge,
 } from "@/components/ElementFeedback";
 import { useElementHistory } from "@/hooks/useFeedback";
+import { ContextDisclosure } from "@/components/ContextDisclosure";
 import { ConfidenceBadge, ReasonCodeSelect } from "@/components/review-shared";
 
 type ReviewState = components["schemas"]["ReviewState"];
@@ -621,6 +622,9 @@ function CheckCard({ check, finding, submissionId, studyId }: CheckCardProps) {
             elementType="review_check"
             elementId={check.id}
           />
+          {/* Institutional context is inspectable but never leads: the
+              analyst reads the proposal on its own terms first. */}
+          <ContextDisclosure llmCallId={check.llm_call_id ?? null} />
         </div>
       </CardContent>
     </Card>
