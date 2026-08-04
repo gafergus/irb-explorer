@@ -19,6 +19,30 @@ dev:
 test:
 	PYTHONPATH=src $(PYTEST)
 
+# Run the SAME suite against Postgres. Both backends are supported and both
+# must stay green: SQLite ships in the desktop app, Postgres in the Docker
+# deployment. Until 2026-08 only SQLite was ever exercised, which hid four real
+# bugs — see docs/postgres.md.
+PG_TEST_URL ?= postgresql+psycopg://irb:irbtest@localhost:55432/irb_test
+
+pg-up:
+	docker run -d --rm --name irb-pg-test 		-e POSTGRES_PASSWORD=irbtest -e POSTGRES_USER=irb -e POSTGRES_DB=irb_test 		-p 55432:5432 postgres:17-alpine
+	@echo "waiting for postgres…"
+	@for i in $$(seq 1 30); do 		docker exec irb-pg-test pg_isready -U irb -d irb_test >/dev/null 2>&1 && break; 		sleep 1; 	done
+	@echo "postgres ready on :55432"
+
+pg-down:
+	-docker stop irb-pg-test
+
+test-pg:
+	PYTHONPATH=src TEST_DATABASE_URL=$(PG_TEST_URL) $(PYTEST)
+
+# One command: bring Postgres up, run the suite, tear it down either way.
+test-pg-docker: pg-up
+	@$(MAKE) test-pg; status=$$?; $(MAKE) pg-down; exit $$status
+
+test-both: test test-pg
+
 fixtures:
 	$(PY) scripts/fetch_fixtures.py
 

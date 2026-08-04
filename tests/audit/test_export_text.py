@@ -12,11 +12,13 @@ from audit.log import record_event
 from audit.query import AuditFilter
 from audit.redact import MANIFEST_SAFE_FILTER_FIELDS
 from db.session import SessionLocal
+from conftest import ensure_submissions
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 
 
 def _seed() -> None:
+    ensure_submissions("sub-1")
     record_event(event_type="study.created", submission_id="sub-1", user_id="a@x.org")
     record_event(event_type="llm.call", payload={"model": "opus"})
 
@@ -36,6 +38,7 @@ def _leaky_filter() -> AuditFilter:
 
 
 def _seed_for_leaky_filter() -> None:
+    ensure_submissions("sub-9")
     record_event(
         event_type="study.document_attached",
         submission_id="sub-9",

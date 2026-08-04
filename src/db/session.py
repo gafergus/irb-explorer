@@ -84,6 +84,17 @@ def _build_engine() -> Engine:
             # See _enable_wal.
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA busy_timeout=10000")
+            # SQLite defaults foreign-key enforcement OFF, and it is
+            # per-connection state, so it has to be set here. Without it the
+            # desktop build — the shipping artifact — silently accepts orphan
+            # rows that the Postgres deployment rejects, and every FK in
+            # models.py is documentation rather than a constraint.
+            #
+            # Found on 2026-08-04 by running the suite against Postgres for
+            # the first time: tests inserting audit_events with invented
+            # submission ids passed on SQLite for months and failed instantly
+            # on PG. The two backends now enforce the same integrity.
+            cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
 
         # After the listener is registered, so the conversion's own connection

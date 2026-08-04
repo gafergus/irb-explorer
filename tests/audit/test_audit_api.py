@@ -13,6 +13,7 @@ from audit.export import PDF_MAX_EVENTS
 from audit.log import record_event
 from db.models import AuditEvent, User
 from db.session import SessionLocal
+from conftest import ensure_submissions
 from settings.store import reset_fernet_cache
 
 # A real Fernet key, for the tests that toggle the settings-store key on and
@@ -35,6 +36,7 @@ def client(monkeypatch):
 
 
 def _seed(n: int = 5) -> None:
+    ensure_submissions("sub-0", "sub-1")
     for i in range(n):
         record_event(event_type="llm.call", submission_id=f"sub-{i % 2}", payload={"n": i})
 
@@ -342,15 +344,27 @@ def test_oversized_cursor_is_a_422_not_a_500(client):
     assert r.status_code == 422
 
 
-def test_max_18_digit_cursor_still_a_422_boundary_holds(client):
-    """18 digits is the documented ceiling — comfortably inside int64 range
-    (max is 19 digits) and far beyond any real `seq`. A same-length numeric
-    cursor that simply doesn't match any row is still a normal 200 with an
-    empty page, not a validation error."""
+def test_cursor_boundary_is_the_columns_real_domain(client):
+    """The ceiling is INT4 max, because that is what `audit_events.seq` IS.
+
+    This test used to assert an 18-digit cursor returned 200, on the reasoning
+    that 18 digits sits comfortably inside int64. That reasoning was
+    SQLite-specific: `seq` is `sa.Integer()`, which is int64 on SQLite but
+    INT4 on Postgres, where comparing against 999999999999999999 raises
+    NumericValueOutOfRange — a 500 from a hand-edited URL, which is the exact
+    failure class this family of tests exists to prevent.
+
+    Behaviour change, deliberate: an over-range cursor is now 422 on BOTH
+    backends rather than 200 on one and 500 on the other.
+    """
     _seed(2)
-    r = client.get("/api/admin/audit/events?cursor=" + "9" * 18)
+    # In range: a cursor that matches nothing is a normal empty page.
+    r = client.get("/api/admin/audit/events?cursor=2147483647")
     assert r.status_code == 200
-    r = client.get("/api/admin/audit/events?cursor=" + "9" * 19)
+    # One past the column's domain.
+    r = client.get("/api/admin/audit/events?cursor=2147483648")
+    assert r.status_code == 422
+    r = client.get("/api/admin/audit/events?cursor=" + "9" * 18)
     assert r.status_code == 422
 
 

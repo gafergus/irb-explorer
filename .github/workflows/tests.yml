@@ -1,0 +1,78 @@
+name: tests
+
+# The suite runs against BOTH supported databases on every push.
+#
+# SQLite ships inside the signed desktop app; Postgres backs the Docker
+# deployment. Until 2026-08-04 only SQLite was ever exercised, and "Postgres is
+# ready but unproven" turned out to be hiding four real defects — including one
+# that would have failed every review of a submission missing a conditional
+# document, and one that returned a 500 from a hand-edited URL. See
+# docs/postgres.md.
+#
+# A green SQLite run is therefore not evidence the product works. Both jobs are
+# required.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sqlite:
+    name: pytest (SQLite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Run suite
+        env:
+          PYTHONPATH: src
+        run: pytest -q
+
+  postgres:
+    name: pytest (Postgres 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: irb
+          POSTGRES_PASSWORD: irbtest
+          POSTGRES_DB: irb_test
+        ports:
+          - 5432:5432
+        # Without this the suite can start before the server accepts
+        # connections and fail as an infrastructure flake rather than a real
+        # result — which is worse than no Postgres job at all, because a flaky
+        # required check gets ignored.
+        options: >-
+          --health-cmd "pg_isready -U irb -d irb_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Run suite against Postgres
+        env:
+          PYTHONPATH: src
+          TEST_DATABASE_URL: postgresql+psycopg://irb:irbtest@localhost:5432/irb_test
+        run: pytest -q
