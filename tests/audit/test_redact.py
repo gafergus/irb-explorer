@@ -281,7 +281,14 @@ def test_salt_is_generated_once_and_reused():
 # Prose must never be a payload key at all
 # ---------------------------------------------------------------------------
 
-PROSE_KEY_NAMES = ("feedback_text", "transcript", "chunk_text", "steer_text")
+PROSE_KEY_NAMES = (
+    "feedback_text",
+    "transcript",
+    "chunk_text",
+    "steer_text",
+    "situation",
+    "correct_behavior",
+)
 
 
 @pytest.mark.parametrize("name", PROSE_KEY_NAMES)

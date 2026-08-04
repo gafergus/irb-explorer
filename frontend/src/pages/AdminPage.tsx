@@ -24,6 +24,7 @@ import type {
 } from "@/api/admin";
 import { AuditPanel } from "@/components/audit/AuditPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
+import LearningTab from "@/pages/admin/LearningTab";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -132,6 +133,7 @@ export default function AdminPage() {
           <TabsTrigger value="signal">Signal</TabsTrigger>
           <TabsTrigger value="components">Components</TabsTrigger>
           <TabsTrigger value="kb">Knowledge Base</TabsTrigger>
+          <TabsTrigger value="calibration">Calibration</TabsTrigger>
           <TabsTrigger value="audit">Audit</TabsTrigger>
         </TabsList>
 
@@ -161,6 +163,10 @@ export default function AdminPage() {
         </TabsContent>
         <TabsContent value="kb">
           <KnowledgeBaseTab />
+        </TabsContent>
+
+        <TabsContent value="calibration">
+          <LearningTab />
         </TabsContent>
 
         <TabsContent value="audit">

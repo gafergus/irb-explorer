@@ -1179,3 +1179,138 @@ class KBChunk(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     document: Mapped["KBDocument"] = relationship(back_populates="chunks")
+
+
+class CandidateStatus(StrEnum):
+    """Lifecycle of a proposed calibration example."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
+
+
+class CandidateKind(StrEnum):
+    """What an analyst was correcting when this candidate was proposed.
+
+    ``KB_GAP`` is the odd one out: it means the model lacked institutional
+    context rather than reasoned badly, so the right remedy is a knowledge-base
+    document, not a prompt example.
+    """
+
+    FALSE_POSITIVE = "false_positive"
+    FALSE_NEGATIVE = "false_negative"
+    SEVERITY = "severity"
+    STYLE = "style"
+    KB_GAP = "kb_gap"
+
+
+class ExampleCandidate(Base):
+    """A proposed calibration example, awaiting review.
+
+    ``situation`` and ``correct_behavior`` are prose that — IF promoted — is
+    injected into every future prompt for this check. That makes this table the
+    only place where one submission's local record can cross into all future
+    ones, and it is why:
+
+    - nothing lands here automatically (the analyst opts in explicitly, and the
+      checkbox defaults off);
+    - ``phi_gate_passed`` must be True before a set can be published from it;
+    - the text stored after promotion is the DE-IDENTIFIED text, not what the
+      analyst typed.
+
+    Layer (a) in ``docs/strategy/signal-and-moat.md`` terms: institution-
+    specific, never crosses the boundary. Only the promotion COUNT per check is
+    (c)-eligible.
+    """
+
+    __tablename__ = "example_candidates"
+    __table_args__ = (
+        Index("ix_example_candidates_status", "status", "check_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    source_feedback_id: Mapped[str | None] = mapped_column(
+        ForeignKey("element_feedback.id"), nullable=True
+    )
+    check_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    element_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    situation: Mapped[str] = mapped_column(Text, nullable=False)
+    correct_behavior: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=CandidateStatus.PENDING
+    )
+    phi_gate_passed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    phi_gate_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    review_reason_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    promoted_to: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    promoted_ref_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ExampleSet(Base):
+    """A published, versioned set of calibration examples for one check.
+
+    ``rendered_block`` is the exact text injected into the prompt, FROZEN at
+    publish. If the renderer changed later, an old
+    ``llm_calls.example_set_hash`` would stop corresponding to reproducible
+    text and the audit claim would quietly become false — the same reasoning
+    that froze the hashing in migration 0018. ``content_sha256`` is over this
+    frozen text, not over the candidate rows.
+
+    Exactly one set per check may be ``active``.
+    """
+
+    __tablename__ = "example_sets"
+    __table_args__ = (
+        UniqueConstraint("check_id", "version", name="uq_example_sets_version"),
+        Index("ix_example_sets_active", "check_id", "active"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    check_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    rendered_block: Mapped[str] = mapped_column(Text, nullable=False)
+    example_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    published_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    members: Mapped[list["ExampleSetMember"]] = relationship(
+        back_populates="example_set", cascade="all, delete-orphan"
+    )
+
+
+class ExampleSetMember(Base):
+    """Which candidates a published set was built from, and in what order."""
+
+    __tablename__ = "example_set_members"
+    __table_args__ = (
+        UniqueConstraint("example_set_id", "seq", name="uq_example_set_members_seq"),
+        Index("ix_example_set_members_set", "example_set_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    example_set_id: Mapped[str] = mapped_column(
+        ForeignKey("example_sets.id"), nullable=False
+    )
+    candidate_id: Mapped[str] = mapped_column(
+        ForeignKey("example_candidates.id"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    example_set: Mapped["ExampleSet"] = relationship(back_populates="members")

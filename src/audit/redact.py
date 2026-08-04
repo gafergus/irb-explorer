@@ -84,6 +84,18 @@ PII_KEYS = frozenset(
 #: `char_count` is the LENGTH of a transcript, never its content — how much
 #: was dictated, not what was said.
 #:
+#: --- learning-loop keys (2026-08-04) ----------------------------------------
+#: `example_set_version` is an integer rendered as a string; `example_set_hash`
+#: is a SHA-256 over the frozen prompt block — irreversible, and the thing that
+#: makes "which examples did this call see" answerable. `from_feedback` is a
+#: bool recording whether a candidate was derived from analyst feedback or
+#: hand-written, which says nothing about either.
+#:
+#: NOT payload keys anywhere, and asserted so by the negative test below:
+#: `situation` and `correct_behavior`. Candidate prose lives in
+#: example_candidates and reaches an audit payload never — the same posture as
+#: feedback_text and chunk_text.
+#:
 #: --- knowledge-base keys (2026-08-04) ---------------------------------------
 #: `kb_document_id` / `superseded_by_id` are internal UUIDs for INSTITUTION
 #: documents — SOPs and past decisions the institution itself uploaded. Same
@@ -123,7 +135,10 @@ REVIEWED_SAFE_KEYS = frozenset(
         "document_id",
         "entered_at",
         "fields_changed",
+        "example_set_hash",
+        "example_set_version",
         "format",
+        "from_feedback",
         "from_role",
         "gate",
         "group",

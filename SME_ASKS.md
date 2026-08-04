@@ -1867,6 +1867,160 @@ disclosure is collapsed by default and never auto-opens.
 
 ---
 
+## LL. The Learning Loop — what the system is taught (cross-cutting; NEW 2026-08-04)
+
+**What shipped.** When an analyst corrects the model (§SP), that correction can
+be proposed as a *calibration example*. A reviewer approves or rejects it.
+Approved examples are frozen into a versioned block that is injected into every
+future prompt for that check.
+
+```
+analyst feedback  →  candidate (review queue)  →  published example set  →  every future prompt
+     explicit            explicit                       explicit
+```
+
+**Nothing is automatic at any step.** The analyst opts in with a checkbox that
+defaults off; a reviewer approves; publishing is a third act. Auto-drafting a
+candidate from every piece of feedback would create a queue nobody reads, and a
+queue nobody reads is where a PHI-bearing correction eventually gets approved
+because it was item 400.
+
+**The gate that matters.** Promotion is the single point where prose written
+about ONE submission enters EVERY future prompt. Analyst feedback is *not*
+de-identified when written — the analyst typed or dictated it, possibly quoting
+the protocol. So approval runs it through the same Presidio + LLM verification
+pipeline uploaded documents go through, **stores the redacted text rather than
+what was typed**, and **refuses outright** if verification is inconclusive. A
+maybe is a no. A refusal is itself audit-logged.
+
+**The line this must not cross.** `docs/strategy/signal-and-moat.md` §6: *"any
+feature that nudges an analyst toward 'the cohort approves these' before their
+own review crosses the line the whole product stands on."* Calibration examples
+are inputs to the **model**. They are never shown to an analyst as a
+recommendation, and no cohort or benchmark figure appears in any review screen.
+A test enforces that no analyst-facing component even calls those endpoints.
+
+---
+
+### LL1. Are calibration examples something this office wants at all? 🔴
+
+**Status:** OPEN — shipped switched off (no candidates exist until someone proposes one)
+**Files:** `src/learning/`, `src/llm/prompts/check_shared.py` (`institution_examples` slot)
+
+#### LL1.1 — The honest framing
+
+This mechanism makes the system learn *your office's* calibration — what you
+consider a genuine deficiency versus a false positive. That is valuable and it
+is also a commitment: an approved example shapes every future review of that
+check until someone retires it.
+
+There is a real argument against. A published example is a standing instruction
+derived from one case. If the case was unusual, or the reviewer who approved it
+was wrong, the error is now systematic rather than isolated — and it is much
+harder to notice than a single bad finding, because it never appears on screen.
+
+#### LL1.2 — Specific questions
+
+1. Do you want this at all, or would you rather corrections stayed per-case and
+   the prompts stayed the same for everyone?
+2. If yes: should an example expire, or require periodic re-confirmation? Right
+   now a published set stands until replaced.
+3. How many examples per check is sensible before they start crowding out the
+   regulation itself? Engineering has set no limit and has no basis to.
+4. Should a published set be reviewable by someone who did *not* approve its
+   candidates?
+
+---
+
+### LL2. Who is the reviewer? 🔴
+
+**Status:** OPEN — gated on `admin` as a stopgap
+**Files:** `src/api/admin/learning.py`, `src/db/models.py` (`UserRole`)
+
+`UserRole` is `user | admin`. **There is no SME role.** So today the person who
+administers the software is also the person who decides what the model is
+taught, and those are not the same person at an IRB.
+
+This is the third feature to hit the same gap (HV6 for the house-voice
+addendum, KB2 for knowledge-base uploads, LL2 here). One answer unblocks all
+three.
+
+#### LL2.1 — Specific questions
+
+1. Who should approve a calibration example — the IRB Director, the Chair, a
+   designated senior analyst?
+2. Should the system grow a distinct **reviewer role** separate from system
+   administrator? Engineering recommends yes, and would rather build it once
+   for all three surfaces than three times.
+3. May an analyst approve their *own* proposed example, or must it be a
+   different person? (Engineering has not enforced a separation, because
+   guessing at your staffing would be worse than leaving it open.)
+
+---
+
+### LL3. Does D1 Q4 still need answering? (Yes — confirming why) 🔴
+
+**Status:** OPEN — D1 Q4 remains open and this mechanism must not close it
+**Files:** all ten `src/llm/prompts/check_*.py`
+
+Every check prompt now carries a note distinguishing two things that look
+similar:
+
+| | D1 Q4 | This mechanism |
+|---|---|---|
+| What | false-positive guidance in the prompt itself | local calibration examples |
+| Layer | **(b) portable** — ships to every institution | **(a) local** — never leaves |
+| How it lands | a `PROMPT_VERSION` bump | a published example set |
+| Who benefits | everyone | this office |
+
+If every institution independently reinvents false-positive guidance through
+the example mechanism, **the shipped product never improves** and D1 Q4 quietly
+dies unanswered. The mechanism is a supplement, not a substitute. A test
+asserts the note stays in the prompt modules.
+
+#### LL3.1 — Specific question
+
+1. Confirm D1 Q4 is still wanted as a portable answer. If your false-positive
+   guidance is genuinely institution-specific, say so — then D1 Q4 closes as
+   "local only" and we stop tracking it as a shipping blocker.
+
+---
+
+### LL4. The signal export grew, so the consent clause must too 🔴
+
+**Status:** OPEN — pinned to clause version **v2**; the v2 clause TEXT does not exist yet
+**Files:** `src/telemetry/export.py`, `tests/telemetry/test_export.py`, and G7
+
+The content-free export bundle gained four fields, all aggregate counts:
+
+- `feedback_count` — how often analysts gave feedback on this suggestion
+- `steer_count` — how often they asked the model to reconsider
+- `steer_round_counts` — how many rounds it took
+- `input_mode_counts` — typed vs dictated vs dictated-then-edited
+
+These are the most valuable signal the product produces and they carry no
+protocol content: *"on `review.check.data_monitoring`, 41% of surfaced findings
+receive an analyst steer, versus a 6% cohort median."* That says a great deal
+about the check and nothing about any study.
+
+**But adding fields changes what the operator consented to.** The bundle's
+field set is now pinned to the clause version by a test, so a future field
+cannot ship without someone re-reading the clause. That makes G7 concrete:
+the v2 clause text has to describe these four fields.
+
+#### LL4.1 — Specific questions (SMEs + counsel)
+
+1. Draft the v2 clause text covering the four new fields.
+2. Does a clause bump require **re-consent** before the next export, or does
+   the recorded consent carry forward? Engineering has not decided this; the
+   version is recorded either way.
+3. `input_mode_counts` reveals how often analysts dictate and how often they
+   then edit the transcript. That is a genuine quality measure (it answers
+   VD2 without a recording) — but it is also, faintly, a measure of how
+   analysts work. Is that acceptable to include?
+
+---
+
 ## H. R8 — Deploy (after R6/R7)
 
 ### H1. Hosting decision
