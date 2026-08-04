@@ -36,9 +36,9 @@ const OUTCOME_LABEL: Record<Outcome, string> = {
 };
 
 const OUTCOME_TONE: Record<string, string> = {
-  approved: "bg-emerald-500/10 text-emerald-700",
-  contingent: "bg-amber-500/10 text-amber-700",
-  deferred: "bg-slate-200 text-slate-700",
+  approved: "bg-success/10 text-success",
+  contingent: "bg-warning/10 text-warning",
+  deferred: "bg-muted text-muted-foreground",
   disapproved: "bg-destructive/10 text-destructive",
 };
 
@@ -298,8 +298,8 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                       className={cn(
                         "rounded-full px-2 py-0.5 text-xs font-medium",
                         letter.confirmed_at
-                          ? "bg-emerald-500/10 text-emerald-700"
-                          : "bg-amber-500/10 text-amber-700",
+                          ? "bg-success/10 text-success"
+                          : "bg-warning/10 text-warning",
                       )}
                     >
                       {letter.confirmed_at ? "Issued" : "Draft"}
@@ -385,7 +385,7 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                               "rounded-md border px-2 py-1 text-xs capitalize",
                               s.adequacy === a
                                 ? a === "adequate"
-                                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-700"
+                                  ? "border-success bg-success/10 text-success"
                                   : "border-destructive bg-destructive/10 text-destructive"
                                 : "border-border text-muted-foreground hover:bg-accent",
                             )}

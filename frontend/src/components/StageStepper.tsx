@@ -60,7 +60,7 @@ export function StageStepper({ stages, currentStage, onStageClick }: Props) {
                 <span
                   className={cn(
                     "flex h-6 w-6 items-center justify-center rounded-full border text-xs font-medium",
-                    complete && "border-emerald-500 bg-emerald-500 text-white",
+                    complete && "border-success bg-success text-success-foreground",
                     skipped && "border-muted-foreground bg-muted text-muted-foreground",
                     isCurrent &&
                       !complete &&

@@ -63,9 +63,9 @@ function InstitutionalBlock({
   note: string | null;
 }) {
   return (
-    <div className="rounded-md border-2 border-dashed border-amber-500/50 bg-amber-500/5 p-3">
+    <div className="rounded-md border-2 border-dashed border-warning/50 bg-warning/5 p-3">
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-amber-800">
+        <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-warning">
           Institutional practice — not regulation
         </span>
         <span className="text-xs text-muted-foreground">

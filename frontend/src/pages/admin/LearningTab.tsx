@@ -41,9 +41,9 @@ function StatusPill({ status }: { status: string }) {
     <span
       className={cn(
         "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-        status === "approved" && "bg-emerald-500/10 text-emerald-700",
+        status === "approved" && "bg-success/10 text-success",
         status === "rejected" && "bg-muted text-muted-foreground",
-        status === "pending" && "bg-amber-500/10 text-amber-700",
+        status === "pending" && "bg-warning/10 text-warning",
         status === "superseded" && "bg-muted text-muted-foreground",
       )}
     >
@@ -93,7 +93,7 @@ function CandidateCard({ candidate }: { candidate: CandidateOut }) {
           </code>
         )}
         {candidate.phi_gate_passed && (
-          <span className="text-xs text-emerald-700">de-identified</span>
+          <span className="text-xs text-success">de-identified</span>
         )}
       </div>
 
@@ -354,7 +354,7 @@ export default function LearningTab() {
                   {s.content_sha256.slice(0, 8)}
                 </code>
                 {s.active && (
-                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                  <span className="rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
                     active
                   </span>
                 )}

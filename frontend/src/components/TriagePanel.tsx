@@ -97,10 +97,10 @@ function ReviewTypeBadge({ type }: { type: ReviewType }) {
     <span
       className={cn(
         "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold",
-        isExempt && "bg-emerald-500/10 text-emerald-700",
+        isExempt && "bg-success/10 text-success",
         !isExempt &&
           !isConvened &&
-          "bg-amber-500/10 text-amber-700",
+          "bg-warning/10 text-warning",
         isConvened &&
           "bg-destructive/10 text-destructive",
       )}
@@ -131,17 +131,17 @@ function SubpartChips({
   return (
     <div className="flex flex-wrap gap-1.5">
       {subpart_b === true && (
-        <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-amber-500/10 text-amber-700">
+        <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-warning/10 text-warning">
           Subpart B applies
         </span>
       )}
       {subpart_c === true && (
-        <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-amber-500/10 text-amber-700">
+        <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-warning/10 text-warning">
           Subpart C applies
         </span>
       )}
       {subpart_d === true && (
-        <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-amber-500/10 text-amber-700">
+        <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-warning/10 text-warning">
           Subpart D applies
         </span>
       )}
@@ -250,13 +250,13 @@ function RequirementsCard({
         {/* Missing conditional */}
         {hasMissingConditional && (
           <div>
-            <p className="text-xs font-medium text-amber-700 uppercase tracking-wide mb-1">
+            <p className="text-xs font-medium text-warning uppercase tracking-wide mb-1">
               Missing conditional
             </p>
             <ul className="space-y-1">
               {requirements.missing_conditional.map((kind) => (
-                <li key={kind} className="flex items-center gap-2 text-sm text-amber-700">
-                  <span className="flex-shrink-0 w-3.5 h-3.5 rounded-full border-2 border-amber-500" />
+                <li key={kind} className="flex items-center gap-2 text-sm text-warning">
+                  <span className="flex-shrink-0 w-3.5 h-3.5 rounded-full border-2 border-warning" />
                   {kindLabel(kind)}
                 </li>
               ))}
@@ -273,7 +273,7 @@ function RequirementsCard({
         )}
 
         {!hasMissingRequired && !hasMissingConditional && (
-          <p className="text-sm text-emerald-700">
+          <p className="text-sm text-success">
             All required and conditional documents are present.
           </p>
         )}
@@ -467,8 +467,8 @@ function ConfirmedDisplay({
       </div>
 
       {/* Completion banner */}
-      <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
-        <p className="text-sm font-medium text-emerald-700">
+      <div className="rounded-md border border-success/30 bg-success/10 px-4 py-3">
+        <p className="text-sm font-medium text-success">
           Triage confirmed — submission proceeds to Review (Stage 4).
         </p>
       </div>
@@ -535,7 +535,7 @@ export function TriagePanel({ submissionId, studyId, triageApplicable }: Props) 
           className={cn(
             "rounded-full px-2.5 py-0.5 text-xs font-medium",
             state.stage_applicability === "applicable" &&
-              "bg-emerald-500/10 text-emerald-700",
+              "bg-success/10 text-success",
             (state.stage_applicability === "not_applicable" ||
               state.stage_applicability === "pending" ||
               state.stage_applicability === "skipped") &&

@@ -283,7 +283,15 @@ def test_get_state_required_docs_missing_required_serializes(
 
     body = client.get(f"/api/submissions/{sub_id}/review").json()
     assert body["required_docs"]["outcome"] == "missing_required"
-    assert "missing_required" in body["required_docs"]["reasoning"]
+    # The reasoning is rendered verbatim on the review screen, so it must name
+    # the missing document in prose rather than echo a Python repr. It used to
+    # read `missing_required=['complete_application']; missing_conditional=[]`
+    # — developer output leaking into a regulatory workflow, caught by
+    # screenshotting the redesigned UI for SME review.
+    reasoning = body["required_docs"]["reasoning"]
+    assert "complete application" in reasoning
+    assert "=[" not in reasoning and "']" not in reasoning
+    assert "does not block" in reasoning
     # required_docs is NOT in the LLM checks list.
     assert all(c["check_id"] != REQUIRED_DOCS_CHECK_ID for c in body["checks"])
 

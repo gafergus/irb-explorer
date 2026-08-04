@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/app-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** App Info */
+        get: operations["app_info_api_app_info_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/me": {
         parameters: {
             query?: never;
@@ -1522,6 +1539,21 @@ export interface components {
         AnthropicKeyRequest: {
             /** Api Key */
             api_key: string;
+        };
+        /**
+         * AppInfo
+         * @description What the app shell shows in its top bar, on every screen.
+         *
+         *     The corpus version is here because it is this product's thesis: every
+         *     citation resolves against a PINNED copy of the regulation, not against a
+         *     model's memory of it. An analyst should be able to see which copy without
+         *     going looking, and an auditor should be able to read it off a screenshot.
+         */
+        AppInfo: {
+            /** Corpus Version */
+            corpus_version: string;
+            /** Corpus Pinned At */
+            corpus_pinned_at?: string | null;
         };
         /**
          * AuditEventOut
@@ -3301,6 +3333,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    app_info_api_app_info_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppInfo"];
+                };
+            };
+        };
+    };
     me_api_auth_me_get: {
         parameters: {
             query?: never;

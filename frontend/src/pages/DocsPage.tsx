@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PageHeader } from "@/components/AppShell";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
@@ -57,16 +58,12 @@ export default function DocsPage() {
   });
 
   return (
-    <div className="mx-auto max-w-6xl p-8">
+    <div>
       <style>{MD_STYLES}</style>
-      <header className="mb-6 flex items-baseline justify-between">
-        <div>
-          <Link to="/" className="text-xs text-muted-foreground hover:underline">
-            ← Dashboard
-          </Link>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">Documentation</h1>
-        </div>
-      </header>
+      <PageHeader
+        title="Documentation"
+        description="Design notes, conventions, and the regulatory scope this system covers."
+      />
 
       <div className="flex flex-col gap-6 md:flex-row">
         <nav className="w-full shrink-0 space-y-1 md:w-56">

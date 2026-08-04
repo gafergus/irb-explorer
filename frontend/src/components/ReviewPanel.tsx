@@ -49,6 +49,7 @@ import {
 } from "@/components/ElementFeedback";
 import { useElementHistory } from "@/hooks/useFeedback";
 import { ContextDisclosure } from "@/components/ContextDisclosure";
+import { CitedBlock, EvidenceQuote } from "@/components/CitedBlock";
 import { ConfidenceBadge, ReasonCodeSelect } from "@/components/review-shared";
 
 type ReviewState = components["schemas"]["ReviewState"];
@@ -80,6 +81,12 @@ const CHECK_LABELS: Record<string, string> = {
   expedited_eligibility: "Expedited eligibility (§46.110)",
 };
 
+/** "45_CFR_46.111(a)(4)" → "§46.111(a)(4)" for the margin. */
+function humanCitation(sectionId: string | null | undefined): string | null {
+  if (!sectionId) return null;
+  return "§" + sectionId.replace(/^45_CFR_/, "").replace(/_/g, " ");
+}
+
 function checkLabel(checkId: string): string {
   return CHECK_LABELS[checkId] ?? checkId.replace(/_/g, " ");
 }
@@ -98,9 +105,9 @@ function OutcomeBadge({ outcome }: { outcome: CheckOutcome }) {
     <span
       className={cn(
         "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold",
-        outcome === "pass" && "bg-emerald-500/10 text-emerald-700",
+        outcome === "pass" && "bg-success/10 text-success",
         outcome === "fail_major" && "bg-destructive/10 text-destructive",
-        outcome === "fail_minor" && "bg-amber-500/10 text-amber-700",
+        outcome === "fail_minor" && "bg-warning/10 text-warning",
         outcome === "not_applicable" && "bg-muted text-muted-foreground",
       )}
     >
@@ -115,7 +122,7 @@ function SeverityBadge({ severity }: { severity: Severity }) {
       className={cn(
         "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold",
         severity === "major" && "bg-destructive/10 text-destructive",
-        severity === "minor" && "bg-amber-500/10 text-amber-700",
+        severity === "minor" && "bg-warning/10 text-warning",
       )}
     >
       {severity === "major" ? "Major" : "Minor"}
@@ -141,9 +148,9 @@ function FindingStatusBadge({ status }: { status: FindingOut["status"] }) {
     <span
       className={cn(
         "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-        resolvedFavorably && "bg-emerald-500/10 text-emerald-700",
+        resolvedFavorably && "bg-success/10 text-success",
         status === "rejected" && "bg-muted text-muted-foreground",
-        status === "needs_pi_clarification" && "bg-amber-500/10 text-amber-700",
+        status === "needs_pi_clarification" && "bg-warning/10 text-warning",
         status === "pending" && "bg-muted text-muted-foreground",
       )}
     >
@@ -174,11 +181,11 @@ function RequiredDocsCard({ docs }: { docs: RequiredDocsOut }) {
           <span
             className={cn(
               "inline-flex flex-shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-semibold",
-              docs.outcome === "complete" && "bg-emerald-500/10 text-emerald-700",
+              docs.outcome === "complete" && "bg-success/10 text-success",
               docs.outcome === "missing_required" &&
                 "bg-destructive/10 text-destructive",
               docs.outcome === "missing_conditional" &&
-                "bg-amber-500/10 text-amber-700",
+                "bg-warning/10 text-warning",
             )}
           >
             {REQUIRED_DOCS_LABEL[docs.outcome]}
@@ -524,10 +531,9 @@ function FindingBlock({ finding, submissionId, studyId }: FindingBlockProps) {
 
       {finding.citation_section_id && (
         <p className="text-xs text-muted-foreground">
-          Citation:{" "}
-          <code className="rounded bg-muted px-1 py-0.5">
-            {finding.citation_section_id}
-          </code>
+          {/* The human form. `45_CFR_46.116` is a corpus lookup key and must
+              not be what an analyst — or a PI, downstream — reads. */}
+          Citation: <code>{humanCitation(finding.citation_section_id)}</code>
         </p>
       )}
 
@@ -562,41 +568,33 @@ function CheckCard({ check, finding, submissionId, studyId }: CheckCardProps) {
 
   return (
     <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-start justify-between gap-3">
-          <CardTitle className="text-base">{checkLabel(check.check_id)}</CardTitle>
-          <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2">
-            <SteeredBadge revision={steerRound} />
-            <OutcomeBadge outcome={check.outcome} />
-            <ConfidenceBadge confidence={check.confidence} />
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {check.evidence_excerpt && (
-          <blockquote className="border-l-4 border-border pl-4 text-sm italic text-muted-foreground">
-            {check.evidence_excerpt}
-          </blockquote>
-        )}
-        {check.citation_section_id && (
-          <p className="text-xs text-muted-foreground">
-            Citation:{" "}
-            <code className="rounded bg-muted px-1 py-0.5">
-              {check.citation_section_id}
-            </code>
-          </p>
-        )}
-        {check.reasoning && (
-          <p className="text-sm text-foreground">{check.reasoning}</p>
-        )}
-        {check.prompt_version && (
-          <p className="text-xs text-muted-foreground">
-            Prompt version:{" "}
-            <code className="rounded bg-muted px-1 py-0.5">
-              {check.prompt_version}
-            </code>
-          </p>
-        )}
+      <CardContent className="pt-6">
+        {/* The citation margin rule: the claim sits beside its source, the way
+            an annotated statute is set. The gutter is also where provenance
+            lives, so KB/steer/example chips have a home rather than being
+            bolted on beneath. */}
+        <CitedBlock
+          citation={humanCitation(check.citation_section_id)}
+          title={checkLabel(check.check_id)}
+          margin={
+            <>
+              <OutcomeBadge outcome={check.outcome} />
+              <ConfidenceBadge confidence={check.confidence} />
+              <SteeredBadge revision={steerRound} />
+              {check.prompt_version && (
+                <code className="text-[11px] text-muted-foreground">
+                  {check.prompt_version}
+                </code>
+              )}
+            </>
+          }
+        >
+          {check.reasoning && (
+            <p className="text-sm text-foreground">{check.reasoning}</p>
+          )}
+          {check.evidence_excerpt && (
+            <EvidenceQuote>{check.evidence_excerpt}</EvidenceQuote>
+          )}
 
         {/* The finding paired with this check (matched by check_id). */}
         {finding && (
@@ -625,7 +623,8 @@ function CheckCard({ check, finding, submissionId, studyId }: CheckCardProps) {
           {/* Institutional context is inspectable but never leads: the
               analyst reads the proposal on its own terms first. */}
           <ContextDisclosure llmCallId={check.llm_call_id ?? null} />
-        </div>
+          </div>
+        </CitedBlock>
       </CardContent>
     </Card>
   );
@@ -646,8 +645,8 @@ function CompletionBanner({
 
   if (completion.checks_missing > 0) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-        <p className="text-sm font-medium text-amber-700">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/30 bg-warning/10 px-4 py-3">
+        <p className="text-sm font-medium text-warning">
           {completion.checks_missing} of {completion.checks_expected} checks did
           not run — re-run review.
         </p>
@@ -665,8 +664,8 @@ function CompletionBanner({
 
   if (completion.complete) {
     return (
-      <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
-        <p className="text-sm font-medium text-emerald-700">
+      <div className="rounded-md border border-success/30 bg-success/10 px-4 py-3">
+        <p className="text-sm font-medium text-success">
           Review complete — submission proceeds to Determination (Stage 5).
         </p>
       </div>
@@ -761,7 +760,7 @@ export function ReviewPanel({
           className={cn(
             "rounded-full px-2.5 py-0.5 text-xs font-medium",
             state.stage_applicability === "applicable" &&
-              "bg-emerald-500/10 text-emerald-700",
+              "bg-success/10 text-success",
             state.stage_applicability !== "applicable" &&
               "bg-muted text-muted-foreground",
           )}

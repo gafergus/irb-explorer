@@ -212,7 +212,7 @@ function Pill({
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full px-2 py-1 font-medium",
         failed && "bg-destructive/10 text-destructive",
-        !failed && done && "bg-emerald-500/10 text-emerald-700",
+        !failed && done && "bg-success/10 text-success",
         !failed && !done && "bg-muted text-muted-foreground",
       )}
     >

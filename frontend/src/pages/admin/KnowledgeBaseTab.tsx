@@ -65,9 +65,9 @@ function StatusPill({ status }: { status: string }) {
       className={cn(
         "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
         failed && "bg-destructive/10 text-destructive",
-        attention && "bg-amber-500/10 text-amber-700",
+        attention && "bg-warning/10 text-warning",
         working && "bg-muted text-muted-foreground",
-        !failed && !working && !attention && "bg-emerald-500/10 text-emerald-700",
+        !failed && !working && !attention && "bg-success/10 text-success",
       )}
     >
       {status.replace(/_/g, " ")}
@@ -92,8 +92,8 @@ function CapabilityBanner() {
       className={cn(
         "rounded-md border p-4 text-sm",
         retrieval_available
-          ? "border-emerald-500/30 bg-emerald-500/10"
-          : "border-amber-500/30 bg-amber-500/10",
+          ? "border-success/30 bg-success/10"
+          : "border-warning/30 bg-warning/10",
       )}
     >
       <p className="font-medium">
@@ -237,7 +237,7 @@ function DocumentRow({ doc }: { doc: KBDocumentOut }) {
             ` (${doc.embedded_count} indexed)`}
         </p>
         {doc.deid_status === "needs_human_review" && (
-          <p className="mt-1 text-xs text-amber-700">
+          <p className="mt-1 text-xs text-warning">
             De-identification flagged this for review. It is not searchable
             until someone clears it.
           </p>
