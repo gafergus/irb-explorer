@@ -2,7 +2,7 @@
 
 **For:** Michael Rossano, Melissa Scotti (and where noted, Privacy / IT Security / IT / Records Management).
 **Sources consolidated here:** SME_REVIEW.md §1.5 + §2 + §3 + §4 + §5 + §7 + §11 + §12, SME_ROADMAP.md per-phase asks, design.md §10, the 6 letter template drafts, the citation registry, the document-requirements matrix, and the OHRP guidance directory README.
-**Last updated:** 2026-06-11. Source-doc versions inlined here: SME_REVIEW v0.4.1, SME_ROADMAP v0.4.2. New this update: C2 and C3 marked RESOLVED (06.08.26 answer packet; both encoded in the triage classifier prompt v1), and a note under G4 — the closure re-anchor shipped with R4; G4 sub-questions 2–5 remain the open part. Previous update (2026-06-10): B3.3 (proposed reason-code enums from `corpus/suggestion_catalog.yaml`) and G7 (signal consent-clause wording) — both tied to the cross-institutional signal subsystem, design.md §21.
+**Last updated:** 2026-08-04. Source-doc versions inlined here: SME_REVIEW v0.4.1, SME_ROADMAP v0.4.2. New this update: **§HV (House Voice)** — six asks covering how generated prose reads, added alongside the house-voice mechanism that shipped 2026-08-04. HV2 (prose exemplars) is the highest-value single item in this document: it is what turns "sounds like an IRB analyst" from a judgement call into something measurable. HV3 flags a live contradiction between the vocabulary rules and the SME-drafted `approved.md` template. Previous update (2026-06-11): C2 and C3 marked RESOLVED (06.08.26 answer packet; both encoded in the triage classifier prompt v1), and a note under G4 — the closure re-anchor shipped with R4; G4 sub-questions 2–5 remain the open part. Before that (2026-06-10): B3.3 (proposed reason-code enums from `corpus/suggestion_catalog.yaml`) and G7 (signal consent-clause wording) — both tied to the cross-institutional signal subsystem, design.md §21.
 
 This document is **self-contained** — every linked source has its key text inlined so SMEs don't need to click through. Repo file paths are still listed for engineering reference.
 
@@ -1309,6 +1309,228 @@ cadence) remain the open part; defaults are documented in design.md
 1. **Clause wording.** Draft the data-rights consent language presented in the admin panel's Signal tab. The technically accurate framing engineering can stand behind: "content-free — your protocols, determinations, and PHI never leave the instance; here is exactly what is collected" (the export bundle schema is inspectable and enforced in code).
 2. **Clause versioning.** The consent record pins a `clause_version`. Who owns bumping it, and does a bump require re-consent before the next export?
 3. **Reference rights.** Should reference/citation rights be negotiated in the same clause or kept separate from the data-rights clause?
+
+---
+
+## HV. House Voice — how generated prose reads (cross-cutting; NEW 2026-08-04)
+
+**Why this section exists.** Every piece of prose the system generates —
+finding text, stipulation wording, determination rationale, letter body — is
+read by an investigator who must act on it, or by an analyst who must sign it.
+The founder's requirement is blunt and correct: *"I just want it to sound like
+an IRB Analyst, not a tech person."*
+
+That is a **register** problem, and register cannot be fixed after the fact.
+It has to be specified where the words are produced. What shipped on
+2026-08-04 is a two-layer mechanism:
+
+| Layer | File | Owner | What it does |
+|---|---|---|---|
+| Register | `src/llm/prompts/house_style.py` | **SME (this section)** | A versioned style block injected into every generative prompt. Shapes how the model writes. |
+| Vocabulary floor | `src/style/vocabulary.py` | SME content, engineering mechanism | 25 deterministic rules that **flag** banned terms and tech register after the fact. Never rewrites. |
+| Institution addendum | `StyleSettings.institution_addendum` | Local admin | Additive-only local conventions. Cannot delete a base rule. |
+
+**The problem: the register layer is engineering's guess.** The base block was
+assembled from the vocabulary rules in CLAUDE.md plus the voice of the six
+SME-drafted letter templates. **No practising IRB analyst has read it.** It is
+marked `# OPEN: SME asks HV1–HV6` in the source and every line is provisional
+until HV1 comes back.
+
+**What "bulletproof" requires**, in dependency order: HV2 (real exemplars) is
+the highest-value input and unblocks measurement; HV1 and HV4 make the rules
+authoritative; HV3 resolves a live contradiction already in shipped copy; HV5
+and HV6 are governance. Without HV2 there is no way to *prove* the register
+improved — only to assert it.
+
+---
+
+### HV1. Read the house style block 🔴
+
+**Status:** OPEN
+**Blocks:** treating any generated prose as house-accurate; the register metric in the head-to-head eval
+**Files:** `src/llm/prompts/house_style.py` (`STYLE_BLOCK`)
+
+#### HV1.1 — What to review
+
+The block is ~40 lines of plain English in one file, split into **Vocabulary**
+(terms of art) and **Register** (how to phrase things). Read it as you would
+read a new analyst's onboarding memo: *is this what I would tell them?*
+
+#### HV1.2 — Specific questions
+
+1. **Line by line: is anything wrong?** Not merely stylistically different —
+   wrong for an IRB office. Mark those; they are the priority.
+2. **What is missing?** What would you tell a new analyst about how to write a
+   finding that is not in there?
+3. **Is anything over-specified?** A rule that is really one analyst's
+   preference will make every institution's output sound like this office. Say
+   so, and it moves to the institution addendum instead of the base block.
+4. **Directness.** The block says to address the investigator directly and
+   state what must happen ("Revise the consent form to describe X" over "It is
+   recommended that consideration be given to…"). Is that your house register,
+   or is your office more deferential?
+5. **Tone on deficiencies.** The block says a deficiency is neutral and
+   factual — not a failure on the investigator's part, and not softened. Right?
+
+---
+
+### HV2. Prose exemplars — good and bad 🔴
+
+**Status:** OPEN
+**Blocks:** register measurement (eval metric #6), any future calibration examples, HV1 verification
+**Files:** would seed `evals/head_to_head/` register scoring and `src/llm/prompts/house_style.py`
+
+**This is the single most useful thing you can send us.** A style rule
+describes; an exemplar demonstrates. With exemplars we can *measure* whether
+generated prose reads right instead of arguing about it.
+
+#### HV2.1 — What we need
+
+1. **5–10 pieces of prose that read exactly right.** De-identified. Any mix of:
+   a finding/deficiency paragraph, a stipulation, a determination rationale, a
+   paragraph from a real letter. Short is fine — one paragraph each.
+2. **3–5 that read wrong**, with one line on *why* each is wrong. These are
+   worth as much as the good ones: they name the failure modes.
+3. For each, whether it is **house-specific** (this office's habit) or
+   **general IRB practice** (any IRB would write it that way). That distinction
+   decides whether it belongs in the shipped base block or the local addendum —
+   see `docs/strategy/signal-and-moat.md` §1.
+
+#### HV2.2 — What we will do with them
+
+Good exemplars become the register scoring set: generated prose is compared
+against them, and "sounds like an IRB analyst" becomes a number that moves
+rather than a judgement call. They are **not** pasted into prompts as few-shot
+examples without a separate conversation — that is the R6/Wave-4 calibration
+mechanism and it carries its own PHI gate.
+
+---
+
+### HV3. "Adverse event" vs. RNI — a live contradiction 🔴
+
+**Status:** OPEN
+**Blocks:** removing a recorded exception from the CI gate
+**Files:** `src/letters/templates/approved.md`, `tests/style/test_templates_conform.py` (`BASELINE`), `evals/letters/cases.yaml`
+
+#### HV3.1 — The contradiction, concretely
+
+CLAUDE.md and the vocabulary rules ban *Adverse Event* in favour of **RNI**
+(Reportable New Information). But the SME-drafted `approved.md` template tells
+every PI to report *"unanticipated problems … **serious adverse events** … and
+any new information."*
+
+Engineering did **not** edit it — letter copy is yours. It is recorded as a
+known exception in two places so CI does not fail, and so this question does
+not get lost. **You overrule us here; we just need to know which way.**
+
+#### HV3.2 — Specific questions
+
+1. Does your office use **RNI** as the umbrella reporting category, with
+   "adverse event" retired? Or do both terms live side by side?
+2. Is there a context where "adverse event" is **correct** and RNI would be
+   wrong — an FDA-regulated drug or device study, a sponsor-required safety
+   report, an IND annual report?
+3. If both are correct in different contexts, the lint rule needs to know how
+   to tell them apart. What is the distinguishing signal?
+4. The exact sentence in `approved.md`: keep as written, or replace "serious
+   adverse events" with RNI language you supply?
+
+---
+
+### HV4. Contested vocabulary — pick a side 🔴
+
+**Status:** OPEN
+**Blocks:** rules currently shipped at engineering's guess
+**Files:** `src/style/vocabulary.py`
+
+Each of these is currently decided by us. Each is a one-line change once you
+answer. Where a rule is **wrong**, it produces false flags on correct prose,
+which is the fastest way to make analysts ignore the whole feature.
+
+#### HV4.1 — Specific questions
+
+1. **"subject" vs "participant".** 45 CFR 46 says *subject*; many offices have
+   moved to *participant*. Which does NYSPI use in PI-facing letters? Are they
+   interchangeable, or is one wrong?
+2. **"convened" vs "full board".** The block says the pathway is *convened*.
+   Is "full board" acceptable in a letter, or is it internal-only shorthand?
+3. **"low risk."** We currently flag it as an error alongside "no risk" and
+   "high risk", reasoning that the only categories are minimal / greater than
+   minimal. Is that right, or is "low risk" used acceptably in some context?
+4. **Naming a deficiency.** Finding? Deficiency? Contingency? Stipulation?
+   Which word appears in PI-facing prose, and which are internal?
+5. **Voice for the Board.** "The IRB determined", "the Board determined", or
+   "we determined"? Is first-person plural ever used to a PI?
+6. **Terms that will false-positive.** Our rules are regular expressions over
+   natural language; they *will* flag correct prose. Which legitimate IRB
+   phrases contain the strings we ban? (For example: does "no risk of bias"
+   appear in your methodology discussions? Do you write "high risk population"
+   in a subpart-B/C context where it is a clinical term rather than a risk
+   determination?)
+
+---
+
+### HV5. Should the lint ever block? 🔴
+
+**Status:** OPEN — shipped advisory-only pending this answer
+**Files:** `src/settings/models.py` (`StyleSettings.lint_blocking`, default `False`)
+
+#### HV5.1 — What ships today
+
+Flags appear inline with a suggested replacement. The analyst may apply it or
+ignore it. **Nothing is ever rewritten automatically**, because the rules are
+regexes over natural language and silently changing an analyst's words to
+satisfy a regex is worse than showing a suggestion they can decline.
+
+#### HV5.2 — Specific questions
+
+1. Should a **banned term block letter confirmation** — i.e. an analyst cannot
+   issue a letter containing "high risk" without clearing or overriding it?
+   Engineering's recommendation is **advisory at pilot**: an analyst blocked by
+   a false positive on a letter they need to send today will lose confidence in
+   the whole system.
+2. If it should ever block, confirm it blocks at **confirmation**, never at
+   draft. Letters are drafts until confirmed (hard constraint #6) and drafting
+   must stay frictionless.
+3. If an analyst overrides a flag, should that override be recorded in the
+   audit trail as an explicit act, or is it noise?
+4. Is there a subset of rules severe enough to block while the rest stay
+   advisory — and if so, which?
+
+---
+
+### HV6. Who owns the institution addendum? 🔴
+
+**Status:** OPEN
+**Files:** `src/settings/models.py` (`StyleSettings.institution_addendum`), `src/db/models.py` (`UserRole`)
+
+#### HV6.1 — Why this needs an owner
+
+The addendum is free text that is appended to the style block on **every
+generative call**. It is the one local setting that changes how all generated
+prose reads. It cannot delete a base rule (the base carries the controlled
+vocabulary, which is a hard constraint, not a preference) — but it can
+otherwise say anything.
+
+Today it is editable by anyone with the `admin` role, because **the system has
+no SME role**: `UserRole` is `user | admin` only. At an IRB, "the person who
+administers the software" and "the person who owns how letters read" are not
+the same person.
+
+#### HV6.2 — Specific questions
+
+1. Who at NYSPI should be able to edit the house-voice addendum? The IRB
+   Director? The Chair? A designated analyst?
+2. Should the system grow a distinct **SME / reviewer role** separate from
+   system administrator? (This also gates the Wave-4 calibration-example
+   review queue, so an answer here unblocks two features.)
+3. Should an addendum change be **audit-logged as a content change** — i.e.
+   does the audit trail need to show *what* the addendum said at the time a
+   letter was drafted? Today only its hash is recorded on the LLM call
+   (`llm_calls.house_style_version` = `v1+<sha8>`), which proves *which*
+   register was in force without storing the text.
+4. Does the addendum need review/approval before taking effect, or is it a
+   direct edit?
 
 ---
 

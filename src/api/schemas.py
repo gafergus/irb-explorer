@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from style.api import LintFlagOut
+
 
 class JurisdictionalCheckOut(BaseModel):
     """Wire shape of one gate's LLM result + analyst decision."""
@@ -164,6 +166,13 @@ class FindingOut(BaseModel):
     analyst_reason_code: str | None
     analyst_decided_at: datetime | None
     created_at: datetime
+
+    # House-voice lint over the text the analyst actually reads: the analyst's
+    # own replacement when one exists, otherwise the model's. Computed on read
+    # (see style/api.py) — advisory, never blocking, never stored.
+    # `evidence_excerpt` is deliberately NOT linted: it is a verbatim quote from
+    # the submission, and the PI's words are not ours to correct.
+    lint_flags: list[LintFlagOut] = Field(default_factory=list)
 
 
 class ReviewCompletionOut(BaseModel):

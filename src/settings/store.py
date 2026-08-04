@@ -32,6 +32,7 @@ from .models import (
     ParsingSettings,
     RetentionSettings,
     StorageSettings,
+    StyleSettings,
     TelemetrySettings,
 )
 
@@ -48,6 +49,7 @@ class SettingsGroup(StrEnum):
     ENVIRONMENT = "environment"
     PARSING = "parsing"
     AUDIT = "audit"
+    STYLE = "style"
 
 
 _GROUP_MODELS: dict[SettingsGroup, type[BaseModel]] = {
@@ -59,6 +61,7 @@ _GROUP_MODELS: dict[SettingsGroup, type[BaseModel]] = {
     SettingsGroup.ENVIRONMENT: EnvironmentSettings,
     SettingsGroup.PARSING: ParsingSettings,
     SettingsGroup.AUDIT: AuditSettings,
+    SettingsGroup.STYLE: StyleSettings,
 }
 
 # Fields the admin API must mask on read. Encryption is uniform regardless;

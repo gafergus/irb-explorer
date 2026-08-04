@@ -15,7 +15,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_informed_consent"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 CHECK_ID = "informed_consent"
 CITATION_IDS = ["45_CFR_46.111(a)(4)", "45_CFR_46.116"]
 

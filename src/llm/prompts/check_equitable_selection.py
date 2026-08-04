@@ -14,7 +14,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_equitable_selection"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 CHECK_ID = "equitable_selection"
 CITATION_IDS = ["45_CFR_46.111(a)(3)"]
 
