@@ -60,6 +60,7 @@ from llm.parsing import try_parse_payload
 from llm.prompts.check_shared import CHECK_PROMPTS
 from llm.prompts.house_style import render_style_block, style_version
 from kb.retrieve import render_kb_block, retrieve_for_check
+from learning.sets import active_example_block
 from llm.providers import Provider, ProviderName
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
 from review.routing import ROUTING, ReviewRunnerError, checks_for
@@ -317,6 +318,18 @@ def _run_one_check(
         )
     kb_context = render_kb_block(kb_chunks)
     kb_references = [c.as_reference() for c in kb_chunks] or None
+
+    # Institution calibration examples: analyst corrections that a reviewer
+    # approved and published. The block was frozen at publish, so what goes in
+    # here is byte-identical to what example_set_hash names.
+    #
+    # This slot is where SME ask D1 Q4 (false-positive guidance) would ALSO
+    # land — but as a PROMPT_VERSION bump, portable to every institution. This
+    # mechanism is local-only. It supplements D1 Q4; it does not answer it.
+    with SessionLocal() as ex_session:
+        examples, example_version, example_hash = active_example_block(
+            ex_session, check_id
+        )
     payload: ReviewCheckPayload | None = None
     llm_call_id: str | None = None
     model: str | None = None
@@ -328,6 +341,7 @@ def _run_one_check(
                 corpus_version=corpus_version,
                 house_style=house_style,
                 kb_context=kb_context,
+                institution_examples=examples,
                 strict=strict,
             )
             result = llm_client.call(
@@ -342,6 +356,8 @@ def _run_one_check(
                 context=CallContext(
                     house_style_version=house_style_version,
                     kb_chunks_referenced=kb_references,
+                    example_set_version=example_version,
+                    example_set_hash=example_hash,
                 ),
                 max_tokens=_CHECK_MAX_TOKENS,
                 provider_factory=provider_factory,

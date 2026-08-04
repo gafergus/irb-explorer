@@ -647,6 +647,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/learning/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Candidates */
+        get: operations["list_candidates_api_admin_learning_candidates_get"];
+        put?: never;
+        /** Post Candidate */
+        post: operations["post_candidate_api_admin_learning_candidates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/candidates/{candidate_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve
+         * @description Approve a candidate. Runs the PHI gate and REPLACES the stored text
+         *     with the de-identified version — what the analyst typed is not what gets
+         *     promoted. A 422 means the text could not be cleared; rewrite and retry.
+         */
+        post: operations["approve_api_admin_learning_candidates__candidate_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/candidates/{candidate_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject */
+        post: operations["reject_api_admin_learning_candidates__candidate_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sets */
+        get: operations["list_sets_api_admin_learning_sets_get"];
+        put?: never;
+        /**
+         * Publish
+         * @description Freeze approved candidates into the block injected at prompt time.
+         */
+        post: operations["publish_api_admin_learning_sets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/sets/{check_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview
+         * @description The exact text this check is currently given, and its identifiers.
+         *
+         *     Same purpose as the KB search preview: a reviewer can read what the model
+         *     actually receives rather than trusting that publishing did the right thing.
+         */
+        get: operations["preview_api_admin_learning_sets__check_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/submissions/{submission_id}": {
         parameters: {
             query?: never;
@@ -1555,6 +1656,63 @@ export interface components {
             /** Kb Chunks */
             kb_chunks: components["schemas"]["ResolvedChunk"][];
         };
+        /** CandidateIn */
+        CandidateIn: {
+            element_type: components["schemas"]["ElementType"];
+            kind: components["schemas"]["CandidateKind"];
+            /** Situation */
+            situation: string;
+            /** Correct Behavior */
+            correct_behavior: string;
+            /** Check Id */
+            check_id?: string | null;
+            /** Source Feedback Id */
+            source_feedback_id?: string | null;
+        };
+        /**
+         * CandidateKind
+         * @description What an analyst was correcting when this candidate was proposed.
+         *
+         *     ``KB_GAP`` is the odd one out: it means the model lacked institutional
+         *     context rather than reasoned badly, so the right remedy is a knowledge-base
+         *     document, not a prompt example.
+         * @enum {string}
+         */
+        CandidateKind: "false_positive" | "false_negative" | "severity" | "style" | "kb_gap";
+        /** CandidateOut */
+        CandidateOut: {
+            /** Id */
+            id: string;
+            /** Check Id */
+            check_id: string | null;
+            /** Element Type */
+            element_type: string;
+            /** Kind */
+            kind: string;
+            /** Situation */
+            situation: string;
+            /** Correct Behavior */
+            correct_behavior: string;
+            /** Status */
+            status: string;
+            /** Phi Gate Passed */
+            phi_gate_passed: boolean;
+            /** Phi Gate Note */
+            phi_gate_note: string | null;
+            /** Review Reason Code */
+            review_reason_code: string | null;
+            /** Promoted To */
+            promoted_to: string | null;
+            /** Source Feedback Id */
+            source_feedback_id: string | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** CapabilitiesOut */
         CapabilitiesOut: {
             /** Dictation Available */
@@ -1808,6 +1966,30 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ExampleSetOut */
+        ExampleSetOut: {
+            /** Id */
+            id: string;
+            /** Check Id */
+            check_id: string;
+            /** Version */
+            version: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Rendered Block */
+            rendered_block: string;
+            /** Example Count */
+            example_count: number;
+            /** Active */
+            active: boolean;
+            /** Published At */
+            published_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /**
          * ExportBundle
          * @description Content-free telemetry export bundle.
@@ -1834,6 +2016,8 @@ export interface components {
             period_end: string;
             /** Suggestions */
             suggestions: components["schemas"]["SuggestionAggregate"][];
+            /** Consent Clause Version */
+            consent_clause_version?: string | null;
         };
         /**
          * ExportCapability
@@ -2390,6 +2574,34 @@ export interface components {
             progress?: number | null;
         };
         /**
+         * PreviewOut
+         * @description Exactly what a check would be given, and how it is identified.
+         */
+        PreviewOut: {
+            /** Check Id */
+            check_id: string;
+            /** Has Active Set */
+            has_active_set: boolean;
+            /** Example Set Version */
+            example_set_version: string | null;
+            /** Example Set Hash */
+            example_set_hash: string | null;
+            /** Rendered Block */
+            rendered_block: string;
+        };
+        /** PublishIn */
+        PublishIn: {
+            /** Check Id */
+            check_id: string;
+            /** Candidate Ids */
+            candidate_ids: string[];
+        };
+        /** RejectIn */
+        RejectIn: {
+            /** Reason Code */
+            reason_code: string;
+        };
+        /**
          * RequiredDocsOut
          * @description Wire shape of the deterministic ``required_docs`` check.
          *
@@ -2848,6 +3060,24 @@ export interface components {
             };
             /** Reason Code Counts */
             reason_code_counts: {
+                [key: string]: number;
+            };
+            /**
+             * Feedback Count
+             * @default 0
+             */
+            feedback_count: number;
+            /**
+             * Steer Count
+             * @default 0
+             */
+            steer_count: number;
+            /** Steer Round Counts */
+            steer_round_counts?: {
+                [key: string]: number;
+            };
+            /** Input Mode Counts */
+            input_mode_counts?: {
                 [key: string]: number;
             };
         };
@@ -4520,6 +4750,261 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CallContextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_candidates_api_admin_learning_candidates_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                check_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_candidate_api_admin_learning_candidates_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CandidateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_api_admin_learning_candidates__candidate_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                candidate_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_api_admin_learning_candidates__candidate_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                candidate_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sets_api_admin_learning_sets_get: {
+        parameters: {
+            query?: {
+                check_id?: string | null;
+                active_only?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExampleSetOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_api_admin_learning_sets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExampleSetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_api_admin_learning_sets__check_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                check_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
                 };
             };
             /** @description Validation Error */

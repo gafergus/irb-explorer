@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,13 @@ from telemetry.catalog import load_catalog
 from telemetry.instance import get_instance_id
 
 _SIGNAL_SUGGESTION_PREFIX = "signal.suggestion"
+
+#: All signal events are considered. `signal.element_feedback_recorded` does
+#: NOT match the narrower `signal.suggestion` prefix, and `signal.
+#: consent_recorded` carries no suggestion_id and is skipped by the loop below.
+#: Widened deliberately rather than by adding a second prefix, so a future
+#: signal.* event is included by default and has to be excluded on purpose.
+_SIGNAL_PREFIX = "signal."
 
 
 class SuggestionAggregate(BaseModel):
@@ -44,6 +51,26 @@ class SuggestionAggregate(BaseModel):
     action_counts: dict[str, int]
     # Keys are reason_code strings; values are counts.
     reason_code_counts: dict[str, int]
+
+    # --- element feedback (added 2026-08-04, clause version v2) -------------
+    #
+    # THE most valuable signal this product produces, and it is content-free by
+    # construction: "on review.check.data_monitoring, 41% of surfaced findings
+    # receive an analyst steer, versus a 6% cohort median" says a great deal
+    # about the check and nothing whatsoever about any protocol.
+    #
+    # None of these carry prose. `feedback_count` and `steer_count` are
+    # integers; the histograms are keyed by closed enum vocabularies
+    # (db.models.InputMode, and integer round numbers rendered as strings for
+    # JSON). The analyst's words have no field here and no path to one.
+    feedback_count: int = 0
+    steer_count: int = 0
+    # Keys are steer round numbers as strings ("0", "1", "2"); values are counts.
+    steer_round_counts: dict[str, int] = Field(default_factory=dict)
+    # Keys are InputMode strings; values are counts. Reports dictation uptake
+    # and how often a transcript needed editing — which is a direct measure of
+    # speech-model quality (SME ask VD2) carrying none of what was said.
+    input_mode_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class ExportBundle(BaseModel):
@@ -62,6 +89,12 @@ class ExportBundle(BaseModel):
     period_start: date
     period_end: date
     suggestions: list[SuggestionAggregate]
+
+    #: Which consent clause the operator agreed to. Pinned INTO the bundle
+    #: because the bundle's field set is what consent is about: adding a field
+    #: changes what the customer said yes to. A test pins the two together, so
+    #: a new field cannot ship without a clause bump. See SME ask G7.
+    consent_clause_version: str | None = None
 
 
 def _month_start(d: date) -> date:
@@ -85,7 +118,7 @@ def build_export_bundle(session: Session) -> ExportBundle:
     """
     rows = session.scalars(
         select(AuditEvent).where(
-            AuditEvent.event_type.startswith(_SIGNAL_SUGGESTION_PREFIX)
+            AuditEvent.event_type.startswith(_SIGNAL_PREFIX)
         )
     ).all()
 
@@ -94,6 +127,10 @@ def build_export_bundle(session: Session) -> ExportBundle:
     outcome_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     action_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     reason_code_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    feedback_counts: dict[str, int] = defaultdict(int)
+    steer_counts: dict[str, int] = defaultdict(int)
+    steer_round_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    input_mode_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 
     event_dates: list[date] = []
 
@@ -126,6 +163,18 @@ def build_export_bundle(session: Session) -> ExportBundle:
             if reason:
                 reason_code_counts[sid][reason] += 1
 
+        elif row.event_type == "signal.element_feedback_recorded":
+            feedback_counts[sid] += 1
+            if payload.get("steer_given"):
+                steer_counts[sid] += 1
+            steer_round_counts[sid][str(payload.get("steer_round", 0))] += 1
+            mode = payload.get("input_mode")
+            if mode:
+                input_mode_counts[sid][mode] += 1
+            for code in payload.get("reason_codes") or []:
+                if isinstance(code, str):
+                    reason_code_counts[sid][code] += 1
+
     # Determine period bounds.
     today = datetime.now(tz=timezone.utc).date()
     if event_dates:
@@ -141,6 +190,10 @@ def build_export_bundle(session: Session) -> ExportBundle:
         | set(outcome_counts)
         | set(action_counts)
         | set(reason_code_counts)
+        | set(feedback_counts)
+        | set(steer_counts)
+        | set(steer_round_counts)
+        | set(input_mode_counts)
     )
     aggregates = [
         SuggestionAggregate(
@@ -149,6 +202,10 @@ def build_export_bundle(session: Session) -> ExportBundle:
             outcome_counts=dict(outcome_counts.get(sid, {})),
             action_counts=dict(action_counts.get(sid, {})),
             reason_code_counts=dict(reason_code_counts.get(sid, {})),
+            feedback_count=feedback_counts.get(sid, 0),
+            steer_count=steer_counts.get(sid, 0),
+            steer_round_counts=dict(steer_round_counts.get(sid, {})),
+            input_mode_counts=dict(input_mode_counts.get(sid, {})),
         )
         for sid in sorted(all_sids)
     ]
@@ -160,4 +217,15 @@ def build_export_bundle(session: Session) -> ExportBundle:
         period_start=period_start,
         period_end=period_end,
         suggestions=aggregates,
+        consent_clause_version=_recorded_clause_version(),
     )
+
+
+def _recorded_clause_version() -> str | None:
+    """The clause the operator consented to, pinned into the bundle."""
+    from settings.models import TelemetrySettings
+    from settings.store import SettingsGroup, get_group
+
+    settings = get_group(SettingsGroup.TELEMETRY)
+    assert isinstance(settings, TelemetrySettings)
+    return settings.consent_clause_version
