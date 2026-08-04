@@ -544,6 +544,43 @@ def _sync_finding(
     session.flush()
 
 
+def _humanise_kind(kind: str) -> str:
+    """`ifu_user_manual` -> `IFU / user manual`, for a human-facing sentence."""
+    special = {
+        "ifu_user_manual": "IFU / user manual",
+        "hipaa_auth": "HIPAA authorization",
+        "ib_drug_label": "investigator brochure / drug label",
+        "fda_510k_pma_order": "FDA 510(k) / PMA order",
+        "fda_ind_ide_letter": "FDA IND / IDE letter",
+    }
+    return special.get(kind, kind.replace("_", " "))
+
+
+def _join(kinds: list[str]) -> str:
+    names = [_humanise_kind(k) for k in kinds]
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + f" and {names[-1]}"
+
+
+def _describe_gaps(gaps) -> str:
+    """One or two plain sentences an analyst can act on."""
+    parts: list[str] = []
+    if gaps.missing_required:
+        parts.append(
+            f"Missing required: {_join(gaps.missing_required)}."
+        )
+    if gaps.missing_conditional:
+        parts.append(
+            f"May be required depending on the study: "
+            f"{_join(gaps.missing_conditional)}."
+        )
+    if not parts:
+        return "All documents required for this review type are attached."
+    parts.append("Advisory — this does not block the review.")
+    return " ".join(parts)
+
+
 def _run_required_docs_check(
     *,
     submission_id: str,
@@ -572,10 +609,10 @@ def _run_required_docs_check(
         outcome = "missing_conditional"
     else:
         outcome = "complete"
-    reasoning = (
-        f"missing_required={gaps.missing_required}; "
-        f"missing_conditional={gaps.missing_conditional}"
-    )
+    # Written for the analyst who reads it, not for a log. This string is
+    # rendered verbatim on the review screen; a Python repr of a list is
+    # developer output leaking into a regulatory workflow.
+    reasoning = _describe_gaps(gaps)
     with SessionLocal() as session:
         row = (
             session.query(ReviewCheck)

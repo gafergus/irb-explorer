@@ -85,11 +85,11 @@ function ResultBadge({ result }: { result: GateResult }) {
       className={cn(
         "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold",
         result === "yes" &&
-          "bg-emerald-500/10 text-emerald-700",
+          "bg-success/10 text-success",
         result === "no" &&
           "bg-destructive/10 text-destructive",
         result === "needs_review" &&
-          "bg-amber-500/10 text-amber-700",
+          "bg-warning/10 text-warning",
       )}
     >
       {result === "yes"
@@ -339,7 +339,7 @@ function DecidedDisplay({ check }: { check: JurisdictionalCheckOut }) {
       </div>
       {/* If gate was decided as needs_review, show re-run affordance note */}
       {check.analyst_decision === "needs_review" && (
-        <p className="text-xs text-amber-700 bg-amber-500/10 rounded px-2 py-1 mt-1">
+        <p className="text-xs text-warning bg-warning/10 rounded px-2 py-1 mt-1">
           This gate is marked "needs review." Gates can be re-run while no
           final (yes/no) decision has been recorded.
         </p>
@@ -485,7 +485,7 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
           className={cn(
             "rounded-full px-2.5 py-0.5 text-xs font-medium",
             state.stage_applicability === "applicable" &&
-              "bg-emerald-500/10 text-emerald-700",
+              "bg-success/10 text-success",
             state.stage_applicability === "not_applicable" &&
               "bg-muted text-muted-foreground",
             state.stage_applicability === "pending" &&
@@ -500,13 +500,13 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
 
       {/* Short-circuit banner */}
       {isShortCircuited && (
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-          <p className="text-sm font-medium text-amber-800">
+        <div className="rounded-md border border-warning/30 bg-warning/10 px-4 py-3">
+          <p className="text-sm font-medium text-warning">
             This submission does not require full IRB review — Stages 3
             (Triage), 4 (Review) and 6 (Post-Approval) are not applicable.
           </p>
           {state.outcome_preview && (
-            <p className="mt-1 text-sm text-amber-700">
+            <p className="mt-1 text-sm text-warning">
               Determination outcome preview:{" "}
               <span className="font-semibold">
                 {OUTCOME_DISPLAY[state.outcome_preview] ??
@@ -520,8 +520,8 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
 
       {/* Completion banner */}
       {isStageComplete && (
-        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
-          <p className="text-sm font-medium text-emerald-700">
+        <div className="rounded-md border border-success/30 bg-success/10 px-4 py-3">
+          <p className="text-sm font-medium text-success">
             Jurisdictional review complete — submission proceeds to Triage.
           </p>
         </div>
@@ -542,7 +542,7 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
           <CardContent>
             <div className="flex flex-col gap-3">
               {!intakeComplete && (
-                <p className="text-xs text-amber-700 bg-amber-500/10 rounded px-2 py-1">
+                <p className="text-xs text-warning bg-warning/10 rounded px-2 py-1">
                   Intake must be complete before jurisdictional gates can run.
                 </p>
               )}

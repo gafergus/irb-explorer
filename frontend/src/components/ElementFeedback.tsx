@@ -49,7 +49,7 @@ export function SteeredBadge({ revision }: { revision: number }) {
   if (revision < 1) return null;
   return (
     <span
-      className="inline-flex items-center rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700"
+      className="inline-flex items-center rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning"
       title="An analyst told the model what it got wrong and the check ran again. The wording below is the model's, after that correction."
     >
       revised after analyst steer · round {revision}
@@ -414,7 +414,7 @@ export function RevisionCompare({
                     {r.revision === 0 ? (
                       "Original"
                     ) : (
-                      <span className="text-amber-700">
+                      <span className="text-warning">
                         After steer · round {r.revision}
                       </span>
                     )}
@@ -439,7 +439,7 @@ export function RevisionCompare({
                         key={r.id}
                         className={cn(
                           "py-2 pr-3",
-                          changed && "bg-amber-500/10 font-medium",
+                          changed && "bg-warning/10 font-medium",
                         )}
                       >
                         {value}

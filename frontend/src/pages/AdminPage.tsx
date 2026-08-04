@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { PageHeader } from "@/components/AppShell";
 
 import { cn } from "@/lib/utils";
 import { Link } from "react-router-dom";
@@ -73,21 +74,21 @@ export default function AdminPage() {
 
   if (me.isLoading) {
     return (
-      <div className="mx-auto max-w-5xl p-8 text-sm text-muted-foreground">
+      <div className="text-sm text-muted-foreground">
         Loading…
       </div>
     );
   }
   if (me.error || !me.data) {
     return (
-      <div className="mx-auto max-w-5xl p-8 text-sm text-destructive">
+      <div className="text-sm text-danger">
         {String(me.error ?? "Sign-in required")}
       </div>
     );
   }
   if (me.data.role !== "admin") {
     return (
-      <div className="mx-auto max-w-5xl p-8">
+      <div className="">
         <Card>
           <CardHeader>
             <CardTitle>Admin only</CardTitle>
@@ -102,25 +103,16 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl p-8">
-      <header className="mb-8 flex items-baseline justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Admin Settings
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Signed in as {me.data.email}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+    <div>
+      <PageHeader
+        title="Administration"
+        description={`Signed in as ${me.data.email}`}
+        actions={
           <Button asChild variant="outline">
             <Link to="/admin/brand">Branding setup</Link>
           </Button>
-          <Button asChild variant="outline">
-            <Link to="/">Back to dashboard</Link>
-          </Button>
-        </div>
-      </header>
+        }
+      />
 
       <Tabs defaultValue="auth">
         <TabsList>
@@ -502,7 +494,7 @@ function EnvironmentPanel() {
             <div className="text-sm">
               Status:{" "}
               {env.has_anthropic_key ? (
-                <span className="font-medium text-emerald-600">key set</span>
+                <span className="font-medium text-success">key set</span>
               ) : env.offline ? (
                 <span className="font-medium text-muted-foreground">
                   offline mode
@@ -750,7 +742,7 @@ function UsersPanel() {
                     <span
                       className={
                         u.role === "admin"
-                          ? "rounded bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-700"
+                          ? "rounded bg-success/10 px-2 py-0.5 text-xs text-success"
                           : "rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
                       }
                     >
@@ -870,11 +862,11 @@ function SignalPanel() {
           <h3 className="font-medium">Status</h3>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-muted-foreground">
             <span>Export enabled</span>
-            <span className={cfg.export_enabled ? "text-emerald-700 font-medium" : ""}>
+            <span className={cfg.export_enabled ? "text-success font-medium" : ""}>
               {cfg.export_enabled ? "Yes" : "No"}
             </span>
             <span>Data-rights consent</span>
-            <span className={consentRecorded ? "text-emerald-700 font-medium" : ""}>
+            <span className={consentRecorded ? "text-success font-medium" : ""}>
               {consentRecorded ? "Recorded" : "Not recorded"}
             </span>
             {consentRecorded && (
@@ -1052,8 +1044,8 @@ export const PACK_FILE_ACCEPT = [
 ].join(",");
 
 const PACK_STATUS_TONE: Record<string, string> = {
-  installed: "bg-emerald-500/10 text-emerald-700",
-  downloading: "bg-amber-500/10 text-amber-700",
+  installed: "bg-success/10 text-success",
+  downloading: "bg-warning/10 text-warning",
   error: "bg-destructive/10 text-destructive",
   available: "bg-muted text-muted-foreground",
 };

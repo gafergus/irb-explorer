@@ -1,5 +1,7 @@
 import { Link } from "react-router-dom";
 
+import { PageHeader } from "@/components/AppShell";
+import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -8,43 +10,48 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Alert } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useStudies } from "@/hooks/useStudies";
-import { cn } from "@/lib/utils";
 
-const STATUS_TONE: Record<string, string> = {
-  draft: "bg-muted text-muted-foreground",
-  active: "bg-emerald-500/10 text-emerald-700",
-  closed: "bg-slate-200 text-slate-700",
+/** Study status → semantic badge. Never a raw colour: see tailwind.config.ts. */
+const STATUS_VARIANT: Record<string, BadgeVariant> = {
+  draft: "neutral",
+  active: "pass",
+  closed: "info",
 };
+
+function StudyRowSkeleton() {
+  return (
+    <li className="flex items-center justify-between gap-4 p-4">
+      <div className="w-full space-y-2">
+        <Skeleton className="h-4 w-1/3" />
+        <Skeleton className="h-3 w-2/3" />
+      </div>
+      <Skeleton className="h-6 w-16 shrink-0 rounded-full" />
+    </li>
+  );
+}
 
 export default function DashboardPage() {
   const studies = useStudies();
 
   return (
-    <div className="mx-auto max-w-5xl p-8">
-      <header className="mb-8 flex items-baseline justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">IRB Explorer</h1>
-          <p className="text-sm text-muted-foreground">
-            6-stage advisory pipeline · v0.3
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button asChild variant="outline">
-            <Link to="/docs">Docs</Link>
-          </Button>
-          <Button asChild variant="outline">
-            <Link to="/admin">Admin</Link>
-          </Button>
+    <>
+      <PageHeader
+        title="Studies"
+        description="Every submission under review, and the stage it has reached."
+        actions={
           <Button asChild>
-            <Link to="/studies/new">New Study</Link>
+            <Link to="/studies/new">New study</Link>
           </Button>
-        </div>
-      </header>
+        }
+      />
 
       <Card>
         <CardHeader>
-          <CardTitle>Studies</CardTitle>
+          <CardTitle>All studies</CardTitle>
           <CardDescription>
             {studies.data
               ? `${studies.data.length} total · refreshing every 5s`
@@ -53,12 +60,29 @@ export default function DashboardPage() {
         </CardHeader>
         <CardContent className="p-0">
           {studies.error ? (
-            <div className="p-6 text-sm text-destructive">
-              {String(studies.error)}
+            <div className="p-6">
+              <Alert tone="fail" title="Could not load studies">
+                {String(studies.error)}. Check that the backend is running, then
+                reload.
+              </Alert>
             </div>
+          ) : studies.isLoading ? (
+            <ul className="divide-y divide-border">
+              <StudyRowSkeleton />
+              <StudyRowSkeleton />
+              <StudyRowSkeleton />
+            </ul>
           ) : !studies.data || studies.data.length === 0 ? (
-            <div className="p-6 text-sm text-muted-foreground">
-              No studies yet. Click <strong>New Study</strong> to begin.
+            <div className="p-6">
+              <EmptyState
+                title="No studies yet"
+                description="Start one to begin intake — upload the application and protocol, and the pipeline picks it up from there."
+                action={
+                  <Button asChild>
+                    <Link to="/studies/new">New study</Link>
+                  </Button>
+                }
+              />
             </div>
           ) : (
             <ul className="divide-y divide-border">
@@ -66,32 +90,26 @@ export default function DashboardPage() {
                 <li key={s.id}>
                   <Link
                     to={`/studies/${s.id}`}
-                    className={cn(
-                      "flex items-center justify-between gap-4 p-4 hover:bg-accent",
-                    )}
+                    className="flex items-center justify-between gap-4 p-4 transition-colors hover:bg-muted/60"
                   >
-                    <div>
-                      <div className="text-base font-medium">{s.title}</div>
+                    <div className="min-w-0">
+                      <div className="truncate text-base font-medium">
+                        {s.title}
+                      </div>
                       <div className="mt-1 text-xs text-muted-foreground">
-                        {s.pi_name} ·{" "}
-                        <span className="font-mono">{s.id.slice(0, 8)}</span> ·{" "}
+                        {s.pi_name} · <code>{s.id.slice(0, 8)}</code> ·{" "}
                         {s.document_count} document
                         {s.document_count === 1 ? "" : "s"} ·{" "}
                         {new Date(s.created_at).toLocaleString()}
                       </div>
                     </div>
-                    <div className="flex gap-2 text-xs">
-                      <span
-                        className={cn(
-                          "rounded-full px-2 py-1 font-medium",
-                          STATUS_TONE[s.status] ?? STATUS_TONE.draft,
-                        )}
-                      >
+                    <div className="flex shrink-0 gap-2">
+                      <Badge variant={STATUS_VARIANT[s.status] ?? "neutral"}>
                         {s.status}
-                      </span>
-                      <span className="rounded-full border border-border px-2 py-1">
-                        stage: {s.current_stage ?? "—"}
-                      </span>
+                      </Badge>
+                      <Badge variant="outline">
+                        {s.current_stage ?? "not started"}
+                      </Badge>
                     </div>
                   </Link>
                 </li>
@@ -100,6 +118,6 @@ export default function DashboardPage() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </>
   );
 }

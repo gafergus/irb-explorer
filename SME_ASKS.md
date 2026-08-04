@@ -2021,6 +2021,204 @@ the v2 clause text has to describe these four fields.
 
 ---
 
+## UI. The Redesigned Console — say whether it works (cross-cutting; NEW 2026-08-04)
+
+**This section is different from the rest of the document.** Everywhere else
+asks you to supply regulatory knowledge. This one asks you to look at
+screenshots and say whether the thing is usable — which is a judgement only
+someone who reviews protocols all day can make.
+
+Screenshots are real captures of the running application with demo data, taken
+at 1440×950. Both themes, because the app now has both. The study is invented.
+
+---
+
+### UI0. First impression — splash and sign-in
+
+**Status:** OPEN
+**Files:** `docs/ui/00-landing-{light,dark}.png`, `docs/ui/00-signin-{light,dark}.png`
+
+![Landing page](docs/ui/00-landing-light.png)
+
+![Sign-in](docs/ui/00-signin-dark.png)
+
+The background pattern is a **guilloché** — the engraved interference pattern
+used on banknotes, share certificates, and diplomas. It is the visual language
+of documents that have to be trusted and cannot be casually reproduced. On the
+sign-in screen it draws itself in, the way a rose engine cuts one, then turns
+once every two minutes.
+
+It is generated in the browser rather than being a photograph, because the
+desktop build runs offline and a hero image fetched from a CDN would 404 inside
+the shipped application.
+
+#### UI0.1 — Specific questions
+
+1. Does this look like something a psychiatric research institute would put in
+   front of its IRB office, or does it look like a startup?
+2. The headline is *"Pre-review that shows its working."* Is that the right
+   claim to lead with? The alternative is leading with time saved, which is
+   true but is what every vendor says.
+3. The three guarantees on the page are the actual hard constraints in the
+   code. Are they the three you would want a sceptical board member to read?
+4. Do you need a sign-in screen at all, or will this run single-user on a
+   desktop where it is friction?
+
+---
+
+### UI1. The review screen — the one that matters 🔴
+
+**Status:** OPEN
+**Files:** `docs/ui/02-study-light.png`, `docs/ui/02-study-dark.png`
+
+This is where an analyst spends their day. Everything else on this list is
+secondary to whether this screen works.
+
+![Study review screen, light theme](docs/ui/02-study-light.png)
+
+<details>
+<summary>Same screen, dark theme</summary>
+
+![Study review screen, dark theme](docs/ui/02-study-dark.png)
+
+</details>
+
+#### UI1.1 — What you are looking at
+
+The finding is set the way an **annotated statute** is set: a narrow left
+column carrying the citation, the outcome, and the confidence, then a hairline
+rule, then the claim and the verbatim quote it rests on.
+
+```
+ §46.110      │  Expedited eligibility
+ ─────────────┼──────────────────────────────────────────────
+ Fail (major) │  The withdrawal statement establishes the right
+ high conf    │  to withdraw but is silent on the disposition
+ v2           │  of data already collected.
+              │
+              │  ▍ "Taking part is voluntary. You may withdraw
+              │     at any time without giving a reason."
+```
+
+That gutter is also where provenance appears as the AI features are switched
+on — whether institutional context informed the finding, whether an analyst
+steered it and how many times. It is a place for those things to live rather
+than a decoration.
+
+#### UI1.2 — Specific questions
+
+1. **Is the citation-beside-the-claim layout right**, or would you rather have
+   the finding text lead and the citation sit underneath, as most systems do?
+2. **Is the evidence quote prominent enough?** It is the thing that makes a
+   finding checkable, and right now it is quiet — indented, italic, grey.
+3. The disposition buttons (Accept / Modify / Reject / Needs PI clarification)
+   sit inside the finding. Right place, or should they be one decision bar for
+   the whole review?
+4. **Is anything missing that you need on screen to disposition a finding?**
+   Today you would open the source document separately.
+5. Six stages across the top with ticks and "pending" — useful, or noise once
+   you know the workflow?
+
+---
+
+### UI2. Density — is this too airy for a working day?
+
+**Status:** OPEN
+**Files:** `docs/ui/01-dashboard-light.png`
+
+![Studies list](docs/ui/01-dashboard-light.png)
+
+Engineering has erred toward space and legibility. That is the right default
+for a regulatory tool a new analyst has to learn — and it is the wrong default
+if you are working through fifteen submissions before lunch and want more on
+screen at once.
+
+We genuinely do not know which you are. It is a two-hour change either way,
+and much cheaper to make now than after you have used it for six months.
+
+#### UI2.1 — Specific questions
+
+1. Too airy, about right, or too dense?
+2. Would a compact mode earn its keep, or is one well-chosen density better
+   than two mediocre ones?
+3. The studies list shows title, PI, id, document count, date, status, stage.
+   What is missing, and what would you drop?
+
+---
+
+### UI3. Dark mode — will anyone use it?
+
+**Status:** OPEN — shipped, following the OS by default
+**Files:** `docs/ui/01-dashboard-dark.png`, `docs/ui/03-admin-dark.png`
+
+![Dark theme](docs/ui/01-dashboard-dark.png)
+
+Built because reading 40-page protocols on a bright white screen is tiring, and
+analysts do that for hours.
+
+**One caveat you should know about**: the brand-kit wizard checks colour
+contrast against the *light* palette. An institution's brand colour is carried
+through into dark mode without being re-verified. If dark mode matters to you,
+that check needs extending; if nobody will use it, it does not.
+
+#### UI3.1 — Specific questions
+
+1. Would your analysts use it?
+2. Should it follow the operating system, or is a per-user setting expected?
+3. Does an IRB office have a house expectation about screenshots in records —
+   would a dark-theme screenshot in a file look wrong?
+
+---
+
+### UI4. The two defects these screenshots already caught
+
+Worth recording, because it argues for doing this again rather than trusting
+prose descriptions of a UI.
+
+Taking the first screenshots exposed two things no test had:
+
+1. **`Citation: 45_CFR_46.110`** was shown to the analyst. That is the internal
+   lookup key for the corpus file, not a citation. It now reads `§46.110`. The
+   same class of bug was caught in letters last week by the golden files.
+2. **Document completeness rendered a Python list literal:**
+   `missing_required=['complete_application']; missing_conditional=['lab_manual', 'survey', 'recruitment_material']`.
+   It now reads: *"Missing required: complete application. May be required
+   depending on the study: lab manual, survey and recruitment material.
+   Advisory — this does not block the review."*
+
+Both were visible in one screenshot and invisible in the test suite, because
+tests assert what a value *is*, not what it *looks like to a person*.
+
+#### UI4.1 — Specific question
+
+1. **Is the new document-completeness wording right?** It is engineering's
+   phrasing of a regulatory statement, which is exactly the kind of thing §HV
+   exists to stop us doing alone.
+
+---
+
+### UI5. What has NOT been designed yet
+
+Stated plainly so it is not mistaken for an oversight:
+
+- **No print or PDF stylesheet.** A determination letter exports as a PDF
+  through the letter generator, but the review screen itself prints badly. If
+  analysts print for a convened meeting, say so — it is a real gap.
+- **No keyboard shortcuts.** Everything is reachable by tab and the focus ring
+  is visible, but there is no "next finding" key. Worth it?
+- **No bulk actions.** Findings are dispositioned one at a time, deliberately —
+  hard constraint #3 makes each one a recorded human decision. If accepting
+  eight clean findings at once is the normal case, that tension needs an SME
+  answer rather than an engineering one.
+- **Text size is adjustable** (the `A- 100% A+` control in the top bar), which
+  scales the type without scaling the chrome. Browser zoom makes everything
+  bigger; this fits more readable text on screen. Worth having, or clutter?
+- **No mobile layout beyond "it does not break."** The nav collapses and the
+  margin rule stacks. Nobody should review a protocol on a phone, but nothing
+  stops them looking.
+
+---
+
 ## H. R8 — Deploy (after R6/R7)
 
 ### H1. Hosting decision

@@ -32,8 +32,8 @@ export function ConfidenceBadge({
     <span
       className={cn(
         "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-        confidence === "high" && "bg-emerald-500/10 text-emerald-700",
-        confidence === "medium" && "bg-amber-500/10 text-amber-700",
+        confidence === "high" && "bg-success/10 text-success",
+        confidence === "medium" && "bg-warning/10 text-warning",
         confidence === "low" && "bg-destructive/10 text-destructive",
       )}
     >

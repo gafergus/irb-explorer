@@ -38,7 +38,7 @@ export function LintBadge({ flags }: { flags: LintFlagOut[] }) {
         "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
         errors > 0
           ? "bg-destructive/10 text-destructive"
-          : "bg-amber-500/10 text-amber-700",
+          : "bg-warning/10 text-warning",
       )}
       title={
         errors > 0
@@ -87,7 +87,7 @@ export function LintMarkedText({
             "bg-transparent underline decoration-dotted decoration-2 underline-offset-2",
             flag.severity === "error"
               ? "decoration-destructive text-inherit"
-              : "decoration-amber-600 text-inherit",
+              : "decoration-warning text-inherit",
           )}
         >
           {text.slice(flag.start, flag.end)}
@@ -120,7 +120,7 @@ export function LintFlagList({
                 "font-medium",
                 flag.severity === "error"
                   ? "text-destructive"
-                  : "text-amber-700",
+                  : "text-warning",
               )}
             >
               “{flag.matched}”
