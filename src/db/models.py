@@ -90,6 +90,56 @@ class UserRole(StrEnum):
     ADMIN = "admin"
 
 
+class ElementType(StrEnum):
+    """Every surface an analyst can attach feedback to.
+
+    Steer-and-rerun is available only where a ``(prompt_id, prompt_version,
+    llm_call_id)`` triple exists — the four genuinely AI-produced surfaces
+    (jurisdictional check, triage classification, review check, finding).
+    ``DETERMINATION`` is a deterministic suggestion, ``STIPULATION`` is
+    analyst-authored, and ``LETTER_SECTION`` is a Jinja render; those are
+    capture-only. You cannot re-run a template with a steer, and a button that
+    pretends otherwise lies.
+
+    Defined here rather than in ``telemetry.models`` on purpose: the
+    auto-discovery test there collects only ``BaseModel`` subclasses whose
+    ``__module__`` is ``telemetry.models``, so importing this StrEnum into a
+    signal event is safe and the structural walker admits it as a leaf.
+    """
+
+    JURISDICTIONAL_CHECK = "jurisdictional_check"
+    TRIAGE_CLASSIFICATION = "triage_classification"
+    REVIEW_CHECK = "review_check"
+    FINDING = "finding"
+    DETERMINATION = "determination"
+    STIPULATION = "stipulation"
+    LETTER_SECTION = "letter_section"
+
+
+#: The subset of ``ElementType`` for which a steer-and-rerun is meaningful.
+RERUNNABLE_ELEMENT_TYPES: frozenset[ElementType] = frozenset(
+    {
+        ElementType.JURISDICTIONAL_CHECK,
+        ElementType.TRIAGE_CLASSIFICATION,
+        ElementType.REVIEW_CHECK,
+        ElementType.FINDING,
+    }
+)
+
+
+class InputMode(StrEnum):
+    """How the analyst entered feedback text.
+
+    Recorded so the signal stream can report dictation uptake without carrying
+    any of what was said. ``DICTATED_EDITED`` means the transcript was changed
+    before submission — the analyst owns the final words either way.
+    """
+
+    TYPED = "typed"
+    DICTATED = "dictated"
+    DICTATED_EDITED = "dictated_edited"
+
+
 class StageName(StrEnum):
     INTAKE = "intake"
     JURISDICTIONAL = "jurisdictional"
@@ -222,6 +272,18 @@ class LLMCall(Base):
     retention_purged_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
+
+    # --- per-call context provenance (migration 0019) ---
+    # What else was in the prompt besides the pinned sections above. The full
+    # text of each is already in the input blob; these columns exist so a
+    # reviewer can correlate without reading blobs, and so purging the blob
+    # does not destroy the linkage. NULL means "did not exist at call time".
+    kb_chunks_referenced: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    steer_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    steer_round: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    example_set_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    example_set_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    house_style_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class AuditEvent(Base):
