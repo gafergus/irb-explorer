@@ -93,6 +93,59 @@ def test_no_undeclared_tokens_in_body() -> None:
         )
 
 
+#: Optional tokens that ``letters.generator.build_tokens`` populates
+#: unconditionally, so they can appear unguarded in a body without ever
+#: rendering blank. Each entry is a promise about build_tokens — if that
+#: function stops setting one, this list is wrong and the letter grows a hole.
+ALWAYS_POPULATED_OPTIONAL_TOKENS = {
+    "irb_number",  # build_tokens: f"IRB-{sub.id[:8]}"
+    "approved_documents",  # build_tokens: "the submitted study materials"
+}
+
+#: Tokens guarded by an outcome branch rather than by their own name, e.g.
+#: ``{% if outcome == 'deferred' %}``. They are always set within that branch.
+OUTCOME_BRANCH_TOKENS = {"resubmission_due_date", "reconsideration_window_days"}
+
+_IF_NAME_RE = re.compile(r"\{%-?\s*if\s+([a-z_][a-z0-9_]*)")
+
+
+def test_optional_tokens_are_guarded_or_always_populated() -> None:
+    """No template may render an unset token as a blank line.
+
+    A bare ``{{ pi_address }}`` on its own line renders an empty paragraph in
+    every letter when no address exists — which is exactly what shipped until
+    the golden files made it visible. An optional token must therefore be
+    wrapped in an ``{% if %}`` that tests it, or be one of the tokens
+    build_tokens always sets.
+    """
+    for name in sorted(EXPECTED_TEMPLATES):
+        path = TEMPLATES_DIR / name
+        fm, body = _parse_template(path)
+        optional = set(fm.get("optional_tokens") or [])
+        used = set(_TOKEN_RE.findall(body))
+        guarded = set(_IF_NAME_RE.findall(body))
+        exempt = ALWAYS_POPULATED_OPTIONAL_TOKENS | OUTCOME_BRANCH_TOKENS
+
+        unguarded = (used & optional) - guarded - exempt
+        assert not unguarded, (
+            f"{name}: optional token(s) {sorted(unguarded)} appear unguarded in "
+            "the body and will render blank when unset. Wrap them in "
+            "`{% if <token> %}…{% endif %}` (slot syntax is engineering's to "
+            "edit; the prose is the SME's), or add to "
+            "ALWAYS_POPULATED_OPTIONAL_TOKENS if build_tokens always sets them."
+        )
+
+
+def test_always_populated_list_has_no_stale_entries() -> None:
+    """Every exempt token must still be referenced by some template."""
+    referenced: set[str] = set()
+    for name in EXPECTED_TEMPLATES:
+        _fm, body = _parse_template(TEMPLATES_DIR / name)
+        referenced |= set(_TOKEN_RE.findall(body))
+    stale = (ALWAYS_POPULATED_OPTIONAL_TOKENS | OUTCOME_BRANCH_TOKENS) - referenced
+    assert not stale, f"exemption list names unused token(s): {sorted(stale)}"
+
+
 def test_vocabulary_discipline() -> None:
     """CLAUDE.md hard rule: never `no risk` / `high risk` in any letter."""
     banned = (r"\bno risk\b", r"\bhigh risk\b")

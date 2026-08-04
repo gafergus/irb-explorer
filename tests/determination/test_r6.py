@@ -214,7 +214,11 @@ def test_contingent_letter_renders_stipulations() -> None:
         letter = generate_letter(s, det)
         s.commit()
         assert "Revise the consent form" in letter.rendered_markdown
-        assert "45_CFR_46.116" in letter.rendered_markdown
+        # The PI reads the human citation. The underscore form is a corpus
+        # lookup key and must never reach a letter — this assertion used to
+        # require the opposite, pinning the defect in place.
+        assert "45 CFR 46.116" in letter.rendered_markdown
+        assert "45_CFR_46.116" not in letter.rendered_markdown
         assert "1 stipulations" in letter.rendered_markdown  # count token, not char len
 
 

@@ -10,8 +10,9 @@ that are permitted to be str-typed. The invariant test in
 — any future str field fails CI until consciously added here WITH a justification
 comment confirming it carries only a catalog ID or opaque identifier.
 
-``PROSE_FIELD_NAMES`` is the set of field names that are unconditionally
-forbidden regardless of type.
+``PROSE_FIELD_NAMES`` plus ``PROSE_FIELD_SUFFIXES`` are the field names that are
+unconditionally forbidden regardless of type — check them via
+:func:`is_prose_field_name`, which covers both.
 """
 
 from __future__ import annotations
@@ -143,6 +144,12 @@ ALLOWED_STR_FIELDS: dict[type, frozenset[str]] = {
 
 #: Field names that are unconditionally forbidden on any event model because
 #: they suggest free-text prose content.
+#:
+#: Exact-name matching alone is not enough: a field called ``feedback_text`` or
+#: ``chunk_text`` reads as prose to any human but matched none of these names,
+#: and was stopped only by the ``ALLOWED_STR_FIELDS`` walker — a weaker
+#: guarantee than this module's docstring claims for itself. Use
+#: :func:`is_prose_field_name`, which also rejects the suffixes below.
 PROSE_FIELD_NAMES: frozenset[str] = frozenset(
     {
         "note",
@@ -159,8 +166,46 @@ PROSE_FIELD_NAMES: frozenset[str] = frozenset(
         "details",
         "summary",
         "narrative",
+        # Added with the element-feedback work: prose surfaces that now exist in
+        # the product and must never acquire a signal-event counterpart.
+        "transcript",
+        "dictation",
+        "prose",
+        "feedback",
+        "situation",
+        "correct_behavior",
+        "steer",
     }
 )
+
+#: Field-name suffixes that are forbidden regardless of the stem. ``*_text`` is
+#: the one that matters — it is how prose fields are actually named in this
+#: codebase (``modified_text``, ``finding_text``, ``feedback_text``).
+PROSE_FIELD_SUFFIXES: tuple[str, ...] = (
+    "_text",
+    "_note",
+    "_notes",
+    "_prose",
+    "_comment",
+    "_comments",
+    "_excerpt",
+    "_rationale",
+    "_narrative",
+    "_transcript",
+)
+
+
+def is_prose_field_name(field_name: str) -> bool:
+    """True when a field name reads as free-text prose and is therefore banned.
+
+    Name-based, deliberately: it fires before the type walker and independently
+    of it, so a prose field is rejected even if someone types it as ``int`` or
+    hides it inside a nested model.
+    """
+    lowered = field_name.lower()
+    if lowered in PROSE_FIELD_NAMES:
+        return True
+    return lowered.endswith(PROSE_FIELD_SUFFIXES)
 
 # ---------------------------------------------------------------------------
 # Structural type walker for the content-free invariant test

@@ -25,7 +25,9 @@ sme_review_status: draft_pending_review
 **IRB Number:** {{ irb_number }}
 
 **To:** {{ pi_name }}
+{%- if pi_address %}
 {{ pi_address }}
+{%- endif %}
 
 **Re:** {{ study_title }}
 

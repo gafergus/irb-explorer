@@ -39,6 +39,32 @@ from .providers import (
 
 
 @dataclass(slots=True, frozen=True)
+class CallContext:
+    """What went into the prompt besides the pinned regulation sections.
+
+    ``sections_referenced`` on :func:`call` covers the pinned corpus, which is
+    keyed and deterministic. Everything here is the *variable* context — the
+    institution knowledge base, calibration examples, the house-voice block, and
+    any analyst steer on a re-run — and it lands one-column-per-fact on
+    ``llm_calls`` so a reviewer can prove what the model saw.
+
+    Invariant this exists to protect: ``prompt_version`` identifies the
+    **template**. Per-call variable content (submission text, regulation text,
+    and everything here) is identified by ``input_hash`` plus these columns. A
+    steer must therefore never change ``prompt_version``, and must never be
+    placed in the ``system`` prompt — ``system`` is what ``prompt_version``
+    names.
+    """
+
+    kb_chunks_referenced: list[dict[str, Any]] | None = None
+    steer_hash: str | None = None
+    steer_round: int | None = None
+    example_set_version: str | None = None
+    example_set_hash: str | None = None
+    house_style_version: str | None = None
+
+
+@dataclass(slots=True, frozen=True)
 class LLMResult:
     text: str
     model: str
@@ -83,6 +109,7 @@ def call(
     messages: list[dict[str, Any]],
     submission_id: str | None = None,
     sections_referenced: list[str] | None = None,
+    context: CallContext | None = None,
     max_tokens: int = 1024,
     provider_factory: Callable[[ProviderName], Provider] | None = None,
 ) -> LLMResult:
@@ -90,7 +117,11 @@ def call(
 
     Persists full input/output text to STORAGE_DIR/llm/{hash}.txt and writes a
     row to llm_calls (provider + hashes + tokens + latency + status).
+
+    ``context`` records the non-pinned prompt content (KB chunks, calibration
+    examples, house style, analyst steer) — see :class:`CallContext`.
     """
+    ctx = context or CallContext()
     factory = provider_factory or _default_provider_factory
     adapter = factory(provider)
 
@@ -137,6 +168,12 @@ def call(
             output_tokens=output_tokens,
             status=status,
             error_message=str(api_error)[:1000] if api_error else None,
+            kb_chunks_referenced=ctx.kb_chunks_referenced,
+            steer_hash=ctx.steer_hash,
+            steer_round=ctx.steer_round,
+            example_set_version=ctx.example_set_version,
+            example_set_hash=ctx.example_set_hash,
+            house_style_version=ctx.house_style_version,
         )
         session.add(row)
         session.flush()

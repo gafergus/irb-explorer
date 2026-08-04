@@ -7,12 +7,47 @@ import pytest
 import corpus.loader as _loader_mod
 from corpus.loader import (
     SectionNotFound,
+    citation_label,
     clear_cache,
     list_sections,
     load_section,
     parent_section_id,
     section_id_to_filename,
 )
+
+
+def test_citation_label_returns_the_short_cfr_form() -> None:
+    """The part before the em dash is what belongs in a parenthetical."""
+    assert citation_label("45_CFR_46.116") == "45 CFR 46.116"
+    assert citation_label("45_CFR_46.404") == "45 CFR 46.404"
+
+
+def test_citation_label_never_returns_the_internal_id() -> None:
+    """The underscore form is a lookup key and must never reach a reader."""
+    for section_id in list_sections():
+        label = citation_label(section_id)
+        assert "_" not in label or section_id.startswith("OHRP_GUIDANCE_"), (
+            f"{section_id}: label {label!r} looks like an internal ID"
+        )
+        assert label.strip() == label
+        assert label
+
+
+def test_citation_label_keeps_ohrp_titles_whole() -> None:
+    """OHRP guidance has no em dash and no shorter form."""
+    label = citation_label("OHRP_GUIDANCE_engagement")
+    assert label.startswith("OHRP Guidance:")
+    assert "Engagement of Institutions" in label
+
+
+def test_citation_label_resolves_subsections_to_the_parent() -> None:
+    assert citation_label("45_CFR_46.111(a)(1)") == citation_label("45_CFR_46.111")
+
+
+def test_citation_label_raises_on_unknown_section() -> None:
+    """An unresolvable citation is hard constraint #1's problem, not a fallback."""
+    with pytest.raises(SectionNotFound):
+        citation_label("45_CFR_99.999")
 
 
 def test_load_known_section_returns_real_text() -> None:
