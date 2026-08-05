@@ -147,14 +147,37 @@ def test_delete_removes_the_document_and_its_chunks(client: TestClient) -> None:
 def test_capability_reports_awaiting_embedding_without_the_pack(
     client: TestClient,
 ) -> None:
-    """The honest state for most installs: content stored, not yet searchable."""
+    """The honest state for most installs: content stored, not yet searchable.
+
+    The counts hold on every platform. The *reason* does not: the embedding
+    pack is published for macOS only, so a Linux host is told the pack does not
+    support this platform rather than being pointed at Admin → Components. This
+    test asserted the macOS wording unconditionally and so passed only on a Mac.
+    See `docs/postgres.md` — the Docker deployment is Linux, and today it cannot
+    embed at all.
+    """
     _seed_doc()
     body = client.get("/api/admin/kb/capability").json()
     assert body["retrieval_available"] is False
     assert body["total_chunks"] == 1
     assert body["embedded_chunks"] == 0
     assert body["awaiting_embedding"] == 1
-    assert "Components" in body["reason"]
+
+    # Whatever the platform, the operator must be told why — never a blank.
+    assert body["reason"].strip()
+    if embedding_capability_has_pack_for_this_platform():
+        assert "Components" in body["reason"]
+    else:
+        assert "platform" in body["reason"].lower()
+
+
+def embedding_capability_has_pack_for_this_platform() -> bool:
+    """Whether a publishable embedding pack exists for the running platform."""
+    from kb.embed import EMBED_PACK_ID
+    from mlpacks.catalog import get_spec, platform_matches
+
+    spec = get_spec(EMBED_PACK_ID)
+    return spec is not None and platform_matches(spec)
 
 
 def test_search_returns_nothing_without_an_embedding_pack(

@@ -12,6 +12,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -165,8 +166,13 @@ def test_backfill_chains_preexisting_rows(tmp_path):
     env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}", "PYTHONPATH": "src"}
 
     def alembic(target: str) -> None:
+        # Invoke through the interpreter running the suite, not a hardcoded
+        # `.venv/bin/alembic`. The hardcoded path silently assumed a developer
+        # checkout: CI installs into the system environment and this test was
+        # the only one that cared, so it failed with FileNotFoundError while
+        # every local run stayed green.
         result = subprocess.run(
-            [str(root / ".venv" / "bin" / "alembic"), "upgrade", target],
+            [sys.executable, "-m", "alembic", "upgrade", target],
             cwd=root, env=env, capture_output=True, text=True,
         )
         assert result.returncode == 0, result.stderr
