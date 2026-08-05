@@ -47,7 +47,7 @@ export function AuditExport({ filter, total }: { filter: AuditFilterState; total
       </label>
 
       {redactedReason && (
-        <p className="text-xs text-amber-700 dark:text-amber-500">
+        <p className="text-xs text-warning">
           Redacted export is unavailable: {redactedReason}
         </p>
       )}
@@ -73,7 +73,7 @@ export function AuditExport({ filter, total }: { filter: AuditFilterState; total
       </div>
 
       {overPdfCap && (
-        <p className="text-xs text-amber-700 dark:text-amber-500">
+        <p className="text-xs text-warning">
           PDF is capped at {pdfCap!.toLocaleString()} events and this filter
           matches {total!.toLocaleString()}. Narrow the filter, or use CSV or
           JSONL — neither is capped.

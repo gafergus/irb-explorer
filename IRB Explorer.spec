@@ -145,5 +145,13 @@ app = BUNDLE(
         "NSHighResolutionCapable": True,
         "LSMinimumSystemVersion": "12.0",
         "LSApplicationCategoryType": "public.app-category.medical",
+        # Shown in the macOS permission prompt the first time an analyst uses
+        # the mic button. Required alongside the audio-input entitlement, or
+        # getUserMedia() fails silently in WKWebView.
+        "NSMicrophoneUsageDescription": (
+            "IRB Explorer uses the microphone only when you choose to dictate "
+            "feedback. Speech is transcribed on this machine; no audio is "
+            "stored or sent anywhere."
+        ),
     },
 )

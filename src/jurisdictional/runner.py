@@ -114,10 +114,12 @@ def run_gates(
     attempted, listing which gates failed. Mirrors the catch-record-mark
     pattern in `src/pipeline.py`.
     """
+    submission_found = False
     try:
         with SessionLocal() as session:
             if session.get(Submission, submission_id) is None:
                 raise GateRunnerError(f"submission {submission_id} not found")
+            submission_found = True
             _refuse_decided_gates(session, submission_id)
             submission_text = assemble_submission_text(session, submission_id)
             _mark_jurisdictional_entered(session, submission_id)
@@ -126,7 +128,14 @@ def run_gates(
         with SessionLocal() as session:
             record_event(
                 event_type="juris.run_failed",
-                submission_id=submission_id,
+                # NULL when the submission does not exist. audit_events.
+                # submission_id is a real FK, so referencing an id we just
+                # reported as missing makes the ERROR HANDLER raise an
+                # IntegrityError that masks the original failure. SQLite hid
+                # this for months by not enforcing foreign keys at all; it
+                # surfaced the first time the suite ran against Postgres.
+                # Mirrors review.runner's `_audit_sid` handling.
+                submission_id=submission_id if submission_found else None,
                 payload={"error": str(exc)[:500]},
                 session=session,
             )

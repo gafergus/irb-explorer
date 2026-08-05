@@ -8,10 +8,10 @@ drafts until confirmed). All routes require a session.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
@@ -38,6 +38,9 @@ from determination.workflow import (
     run_determination,
 )
 from letters.generator import LetterError, confirm_letter, generate_letter
+from settings.models import StyleSettings
+from settings.store import SettingsGroup, get_group
+from style.api import LintFlagOut, lint_field
 
 router = APIRouter(
     prefix="/api/submissions",
@@ -61,6 +64,8 @@ class StipulationOut(BaseModel):
     text: str
     citation_section_id: str | None = None
     adequacy: str | None = None
+    # House-voice lint over the stipulation the PI will read. Advisory.
+    lint_flags: list[LintFlagOut] = Field(default_factory=list)
 
 
 class RevisionOut(BaseModel):
@@ -82,6 +87,9 @@ class DeterminationState(BaseModel):
     suggested_outcome: str | None
     outcome: str | None
     rationale: str | None
+    # Lint over the analyst-authored rationale, which becomes the letter's
+    # {{ rationale }} slot. Computed on read; never stored, never blocking.
+    rationale_lint_flags: list[LintFlagOut] = Field(default_factory=list)
     decided_at: datetime | None
     stage_applicability: str
     stage_completed_at: datetime | None
@@ -145,11 +153,18 @@ def build_state(session: Session, submission_id: str) -> DeterminationState:
     stips = (
         sorted(det.stipulations, key=lambda s: s.seq) if det is not None else []
     )
+    # Advisory house-voice lint over the analyst-authored prose that reaches
+    # the PI. Read-time only: an analyst editing a rationale sees flags update
+    # on the next fetch, with no column to go stale.
+    lint_enabled = cast(StyleSettings, get_group(SettingsGroup.STYLE)).lint_enabled
     return DeterminationState(
         submission_id=submission_id,
         suggested_outcome=det.suggested_outcome if det else None,
         outcome=det.outcome if det else None,
         rationale=det.rationale if det else None,
+        rationale_lint_flags=lint_field(
+            det.rationale if det else None, enabled=lint_enabled
+        ),
         decided_at=det.decided_at if det else None,
         stage_applicability=(stage.applicability if stage else "pending"),
         stage_completed_at=(stage.completed_at if stage else None),
@@ -160,6 +175,7 @@ def build_state(session: Session, submission_id: str) -> DeterminationState:
                 text=s.text,
                 citation_section_id=s.citation_section_id,
                 adequacy=s.adequacy,
+                lint_flags=lint_field(s.text, enabled=lint_enabled),
             )
             for s in stips
         ],

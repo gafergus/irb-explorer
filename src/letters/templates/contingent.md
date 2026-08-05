@@ -29,7 +29,9 @@ sme_review_status: draft_pending_review
 **IRB Number:** {{ irb_number }}
 
 **To:** {{ pi_name }}
+{%- if pi_address %}
 {{ pi_address }}
+{%- endif %}
 
 **Re:** {{ study_title }}
 
@@ -75,8 +77,8 @@ adequacy. If the response is satisfactory, the IRB will issue a final
 **Approval** letter and you may begin (or resume) research activities.
 If the response is not satisfactory, the IRB may issue additional
 stipulations or move the submission to a different determination.
+{%- if rationale %}
 
-{% if rationale -%}
 ## Notes
 
 {{ rationale }}

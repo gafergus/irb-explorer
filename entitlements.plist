@@ -14,5 +14,15 @@
     <true/>
     <key>com.apple.security.cs.allow-dyld-environment-variables</key>
     <true/>
+
+    <!-- Microphone access for dictated analyst feedback. Without BOTH this
+         entitlement and NSMicrophoneUsageDescription in the bundle's
+         Info.plist, getUserMedia() fails silently inside the pywebview
+         WKWebView — the feature works under `make dev` in a normal browser
+         and is dead in the signed .app. Audio is transcribed locally by the
+         whisper-small-en pack and is never written to disk or transmitted;
+         see src/feedback/transcribe.py. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
 </dict>
 </plist>

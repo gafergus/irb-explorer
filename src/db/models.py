@@ -90,6 +90,56 @@ class UserRole(StrEnum):
     ADMIN = "admin"
 
 
+class ElementType(StrEnum):
+    """Every surface an analyst can attach feedback to.
+
+    Steer-and-rerun is available only where a ``(prompt_id, prompt_version,
+    llm_call_id)`` triple exists — the four genuinely AI-produced surfaces
+    (jurisdictional check, triage classification, review check, finding).
+    ``DETERMINATION`` is a deterministic suggestion, ``STIPULATION`` is
+    analyst-authored, and ``LETTER_SECTION`` is a Jinja render; those are
+    capture-only. You cannot re-run a template with a steer, and a button that
+    pretends otherwise lies.
+
+    Defined here rather than in ``telemetry.models`` on purpose: the
+    auto-discovery test there collects only ``BaseModel`` subclasses whose
+    ``__module__`` is ``telemetry.models``, so importing this StrEnum into a
+    signal event is safe and the structural walker admits it as a leaf.
+    """
+
+    JURISDICTIONAL_CHECK = "jurisdictional_check"
+    TRIAGE_CLASSIFICATION = "triage_classification"
+    REVIEW_CHECK = "review_check"
+    FINDING = "finding"
+    DETERMINATION = "determination"
+    STIPULATION = "stipulation"
+    LETTER_SECTION = "letter_section"
+
+
+#: The subset of ``ElementType`` for which a steer-and-rerun is meaningful.
+RERUNNABLE_ELEMENT_TYPES: frozenset[ElementType] = frozenset(
+    {
+        ElementType.JURISDICTIONAL_CHECK,
+        ElementType.TRIAGE_CLASSIFICATION,
+        ElementType.REVIEW_CHECK,
+        ElementType.FINDING,
+    }
+)
+
+
+class InputMode(StrEnum):
+    """How the analyst entered feedback text.
+
+    Recorded so the signal stream can report dictation uptake without carrying
+    any of what was said. ``DICTATED_EDITED`` means the transcript was changed
+    before submission — the analyst owns the final words either way.
+    """
+
+    TYPED = "typed"
+    DICTATED = "dictated"
+    DICTATED_EDITED = "dictated_edited"
+
+
 class StageName(StrEnum):
     INTAKE = "intake"
     JURISDICTIONAL = "jurisdictional"
@@ -222,6 +272,18 @@ class LLMCall(Base):
     retention_purged_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
+
+    # --- per-call context provenance (migration 0019) ---
+    # What else was in the prompt besides the pinned sections above. The full
+    # text of each is already in the input blob; these columns exist so a
+    # reviewer can correlate without reading blobs, and so purging the blob
+    # does not destroy the linkage. NULL means "did not exist at call time".
+    kb_chunks_referenced: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    steer_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    steer_round: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    example_set_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    example_set_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    house_style_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class AuditEvent(Base):
@@ -488,8 +550,13 @@ class ReviewCheck(Base):
     # vocabulary (complete | missing_required | missing_conditional) for the
     # single check_id == "required_docs" row. Consumers MUST branch on
     # check_id — never parse `outcome` as a single enum across all rows.
+    # 32, not 16: this column holds BOTH vocabularies (see the DUAL VOCABULARY
+    # note above) and the longest value is "missing_conditional" at 19 chars.
+    # SQLite does not enforce VARCHAR lengths so the old String(16) looked fine
+    # for months; Postgres rejects it, which would have failed every review of
+    # a submission missing a conditional document. Migration 0022.
     outcome: Mapped[str] = mapped_column(
-        String(16), nullable=False
+        String(32), nullable=False
     )  # see DUAL VOCABULARY note above
     evidence_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
     reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -879,3 +946,371 @@ class DeterminationLetter(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     determination: Mapped["Determination"] = relationship(back_populates="letters")
+
+
+class ElementFeedback(Base):
+    """One piece of analyst feedback on one AI-produced element.
+
+    Append-only and multi-row per element: ``round`` 0 is feedback on the
+    original output, 1..N on successive steer-reruns.
+
+    Polymorphic on ``(element_type, element_id)`` — see the 0020 migration for
+    why this is one table rather than a column set per stage. The cost is that
+    there is no DB-level FK on the target; ``feedback.registry`` carries the
+    ``ElementType -> (model, id attr)`` map and a test asserts every enum member
+    has an entry.
+
+    ``feedback_text`` is ANALYST PROSE, and it is product content that stays
+    local — the same posture as ``findings.modified_text`` and
+    ``determinations.rationale``. It never enters the cross-institutional signal
+    stream; ``telemetry.models`` structurally forbids a field that could hold it
+    (CLAUDE.md hard constraint #9). What crosses is the reason codes and an
+    integer round count.
+
+    ``element_locator`` is "" rather than NULL for rows with no sub-locator, so
+    the uniqueness constraint actually bites (SQL treats NULLs as distinct).
+    """
+
+    __tablename__ = "element_feedback"
+    __table_args__ = (
+        UniqueConstraint(
+            "element_type",
+            "element_id",
+            "element_locator",
+            "round",
+            name="uq_element_feedback_round",
+        ),
+        Index("ix_element_feedback_element", "element_type", "element_id"),
+        Index("ix_element_feedback_submission", "submission_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), nullable=False
+    )
+    element_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    element_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    element_locator: Mapped[str] = mapped_column(
+        String(128), nullable=False, default=""
+    )
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reason_codes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    feedback_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feedback_text_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    input_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=InputMode.TYPED
+    )
+    steer_applied: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    supersedes_llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    rerun_llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    analyst_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    retention_purged_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+
+
+class ElementRevision(Base):
+    """One version of an AI-produced element's output.
+
+    Revision 0 is the original proposal; 1..N are post-steer re-runs. The live
+    stage row (``ReviewCheck`` / ``Finding`` / ``TriageClassification`` /
+    ``JurisdictionalCheck``) stays SINGLE and current — it is updated in place —
+    so ``review_completion_state``, ``_sync_finding``, ``suggest_outcome`` and
+    every ``one_or_none()`` downstream are untouched. This table is the history
+    that would otherwise be destroyed by that in-place update.
+
+    ``revision > 0`` is the queryable fact behind the required UI labelling
+    ("revised after analyst steer, round N"). Without it the audit trail would
+    show an AI-proposed finding that an analyst actually argued into existence —
+    hard constraint #3 failing in the inverse direction.
+    """
+
+    __tablename__ = "element_revisions"
+    __table_args__ = (
+        UniqueConstraint(
+            "element_type",
+            "element_id",
+            "element_locator",
+            "revision",
+            name="uq_element_revisions_revision",
+        ),
+        Index(
+            "ix_element_revisions_current", "element_type", "element_id", "is_current"
+        ),
+        Index("ix_element_revisions_submission", "submission_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), nullable=False
+    )
+    element_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    element_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    element_locator: Mapped[str] = mapped_column(
+        String(128), nullable=False, default=""
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    llm_call_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_calls.id"), nullable=True
+    )
+    prompt_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    steer_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    feedback_id: Mapped[str | None] = mapped_column(
+        ForeignKey("element_feedback.id"), nullable=True
+    )
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class KBDocumentKind(StrEnum):
+    """What an institution knowledge-base document is.
+
+    The kind is descriptive, not a permission: everything here goes through
+    the same parse + de-identification pipeline regardless. See
+    ``kb.ingest`` for why there is no "SOPs aren't PHI" carve-out.
+    """
+
+    SOP = "sop"
+    PAST_DETERMINATION = "past_determination"
+    PRECEDENT = "precedent"
+    BOARD_CONVENTION = "board_convention"
+    OTHER = "other"
+
+
+class KBDocument(Base):
+    """One institution-supplied document: an SOP, a past determination, a
+    precedent decision, a board convention.
+
+    Deliberately NOT a ``Document``: that table's ``submission_id`` is NOT
+    NULL and every storage helper keys on it. A KB document belongs to the
+    institution, not to any one submission.
+
+    ``superseded_by_id`` + ``active`` model the real lifecycle — an SOP is
+    replaced, not deleted, and a determination made under the old one is still
+    correctly explained by it. Retrieval reads only ``active`` documents;
+    ``llm_calls.kb_chunks_referenced`` pins content hashes, so a reviewer can
+    still prove what the model saw after a supersession.
+    """
+
+    __tablename__ = "kb_documents"
+    __table_args__ = (Index("ix_kb_documents_active_kind", "active", "kind"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    original_path: Mapped[str] = mapped_column(Text, nullable=False)
+    parsed_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deidentified_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parse_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=ParseStatus.PENDING
+    )
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deid_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default=DeidStatus.PENDING
+    )
+    deid_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    effective_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(
+        ForeignKey("kb_documents.id"), nullable=True
+    )
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    uploaded_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    chunks: Mapped[list["KBChunk"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan"
+    )
+
+
+class KBChunk(Base):
+    """One retrievable passage of a KB document.
+
+    The chunk unit is a parsed ``Section`` — heading plus body — because that
+    is the unit an SOP is actually written in. Splitting only happens when a
+    section exceeds the size budget.
+
+    ``text`` is the DE-IDENTIFIED text; the original is never chunked or
+    embedded, the same rule ``assemble_submission_text`` follows.
+
+    ``content_sha256`` is what makes the audit claim work: a reviewer can prove
+    exactly what the model saw even after the source document is superseded or
+    deleted, because ``llm_calls.kb_chunks_referenced`` pins the hash.
+
+    ``embedding`` is float32 bytes (``np.asarray(v, np.float32).tobytes()``),
+    NULL until an embedding pack is installed. NULL means "not yet indexed",
+    not "not retrievable" — see ``kb.index``.
+    """
+
+    __tablename__ = "kb_chunks"
+    __table_args__ = (
+        UniqueConstraint("kb_document_id", "seq", name="uq_kb_chunks_seq"),
+        Index("ix_kb_chunks_document", "kb_document_id"),
+        Index("ix_kb_chunks_content_sha256", "content_sha256"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    kb_document_id: Mapped[str] = mapped_column(
+        ForeignKey("kb_documents.id"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    heading: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    char_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    embedding_dim: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    embedding_model_version: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    document: Mapped["KBDocument"] = relationship(back_populates="chunks")
+
+
+class CandidateStatus(StrEnum):
+    """Lifecycle of a proposed calibration example."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
+
+
+class CandidateKind(StrEnum):
+    """What an analyst was correcting when this candidate was proposed.
+
+    ``KB_GAP`` is the odd one out: it means the model lacked institutional
+    context rather than reasoned badly, so the right remedy is a knowledge-base
+    document, not a prompt example.
+    """
+
+    FALSE_POSITIVE = "false_positive"
+    FALSE_NEGATIVE = "false_negative"
+    SEVERITY = "severity"
+    STYLE = "style"
+    KB_GAP = "kb_gap"
+
+
+class ExampleCandidate(Base):
+    """A proposed calibration example, awaiting review.
+
+    ``situation`` and ``correct_behavior`` are prose that — IF promoted — is
+    injected into every future prompt for this check. That makes this table the
+    only place where one submission's local record can cross into all future
+    ones, and it is why:
+
+    - nothing lands here automatically (the analyst opts in explicitly, and the
+      checkbox defaults off);
+    - ``phi_gate_passed`` must be True before a set can be published from it;
+    - the text stored after promotion is the DE-IDENTIFIED text, not what the
+      analyst typed.
+
+    Layer (a) in ``docs/strategy/signal-and-moat.md`` terms: institution-
+    specific, never crosses the boundary. Only the promotion COUNT per check is
+    (c)-eligible.
+    """
+
+    __tablename__ = "example_candidates"
+    __table_args__ = (
+        Index("ix_example_candidates_status", "status", "check_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    source_feedback_id: Mapped[str | None] = mapped_column(
+        ForeignKey("element_feedback.id"), nullable=True
+    )
+    check_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    element_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    situation: Mapped[str] = mapped_column(Text, nullable=False)
+    correct_behavior: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=CandidateStatus.PENDING
+    )
+    phi_gate_passed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    phi_gate_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    review_reason_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    promoted_to: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    promoted_ref_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ExampleSet(Base):
+    """A published, versioned set of calibration examples for one check.
+
+    ``rendered_block`` is the exact text injected into the prompt, FROZEN at
+    publish. If the renderer changed later, an old
+    ``llm_calls.example_set_hash`` would stop corresponding to reproducible
+    text and the audit claim would quietly become false — the same reasoning
+    that froze the hashing in migration 0018. ``content_sha256`` is over this
+    frozen text, not over the candidate rows.
+
+    Exactly one set per check may be ``active``.
+    """
+
+    __tablename__ = "example_sets"
+    __table_args__ = (
+        UniqueConstraint("check_id", "version", name="uq_example_sets_version"),
+        Index("ix_example_sets_active", "check_id", "active"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    check_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    rendered_block: Mapped[str] = mapped_column(Text, nullable=False)
+    example_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    published_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    members: Mapped[list["ExampleSetMember"]] = relationship(
+        back_populates="example_set", cascade="all, delete-orphan"
+    )
+
+
+class ExampleSetMember(Base):
+    """Which candidates a published set was built from, and in what order."""
+
+    __tablename__ = "example_set_members"
+    __table_args__ = (
+        UniqueConstraint("example_set_id", "seq", name="uq_example_set_members_seq"),
+        Index("ix_example_set_members_set", "example_set_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    example_set_id: Mapped[str] = mapped_column(
+        ForeignKey("example_sets.id"), nullable=False
+    )
+    candidate_id: Mapped[str] = mapped_column(
+        ForeignKey("example_candidates.id"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    example_set: Mapped["ExampleSet"] = relationship(back_populates="members")

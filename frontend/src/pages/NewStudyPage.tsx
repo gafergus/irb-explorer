@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -22,13 +23,12 @@ export default function NewStudyPage() {
   const canSubmit = title.trim() && piName.trim() && !create.isPending;
 
   return (
-    <div className="mx-auto max-w-2xl p-8">
-      <header className="mb-8">
-        <h1 className="text-2xl font-semibold tracking-tight">New Study</h1>
-        <p className="text-sm text-muted-foreground">
-          Create a draft study. You can attach documents on the next screen.
-        </p>
-      </header>
+    <div className="mx-auto max-w-2xl">
+      <PageHeader
+        title="New study"
+        description="Create a draft. Documents are attached on the next screen."
+        back={{ to: "/", label: "Studies" }}
+      />
 
       <Card>
         <CardHeader>

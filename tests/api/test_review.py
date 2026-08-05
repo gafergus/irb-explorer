@@ -283,7 +283,15 @@ def test_get_state_required_docs_missing_required_serializes(
 
     body = client.get(f"/api/submissions/{sub_id}/review").json()
     assert body["required_docs"]["outcome"] == "missing_required"
-    assert "missing_required" in body["required_docs"]["reasoning"]
+    # The reasoning is rendered verbatim on the review screen, so it must name
+    # the missing document in prose rather than echo a Python repr. It used to
+    # read `missing_required=['complete_application']; missing_conditional=[]`
+    # — developer output leaking into a regulatory workflow, caught by
+    # screenshotting the redesigned UI for SME review.
+    reasoning = body["required_docs"]["reasoning"]
+    assert "complete application" in reasoning
+    assert "=[" not in reasoning and "']" not in reasoning
+    assert "does not block" in reasoning
     # required_docs is NOT in the LLM checks list.
     assert all(c["check_id"] != REQUIRED_DOCS_CHECK_ID for c in body["checks"])
 
@@ -527,3 +535,145 @@ def test_disposition_in_action_literals_match_finding_action_enum() -> None:
     assert _literal_args(review_api.FindingDispositionIn, "action") == {
         e.value for e in FindingAction
     }
+
+
+# ---------------------------------------------------------------------------
+# House-voice lint on findings (read-time, advisory)
+# ---------------------------------------------------------------------------
+
+_FAIL_BAD_VOICE = _payload(
+    "fail_major",
+    finding_text="The system determined this is a high risk study for users.",
+)
+
+
+def _run_one_bad_finding(sub_id: str) -> None:
+    run_review(
+        sub_id,
+        provider_factory=make_factory(_SeqProvider([_FAIL_BAD_VOICE], default=_PASS)),
+    )
+
+
+def test_finding_carries_lint_flags_for_banned_vocabulary(client: TestClient) -> None:
+    sub_id = _seed("exempt", docs=_default_docs())
+    _run_one_bad_finding(sub_id)
+
+    body = client.get(f"/api/submissions/{sub_id}/review").json()
+    finding = body["findings"][0]
+    codes = {f["code"] for f in finding["lint_flags"]}
+    assert "vocab.high_risk" in codes
+    assert "register.the_system" in codes
+
+
+def test_lint_flag_spans_index_the_displayed_text(client: TestClient) -> None:
+    """The frontend highlights with these offsets — they must land exactly."""
+    sub_id = _seed("exempt", docs=_default_docs())
+    _run_one_bad_finding(sub_id)
+
+    finding = client.get(f"/api/submissions/{sub_id}/review").json()["findings"][0]
+    text = finding["modified_text"] or finding["finding_text"]
+    for flag in finding["lint_flags"]:
+        assert text[flag["start"] : flag["end"]] == flag["matched"]
+
+
+def test_clean_finding_has_no_lint_flags(client: TestClient) -> None:
+    sub_id = _seed("exempt", docs=_default_docs())
+    run_review(
+        sub_id,
+        provider_factory=make_factory(_SeqProvider([_FAIL_MAJOR], default=_PASS)),
+    )
+    finding = client.get(f"/api/submissions/{sub_id}/review").json()["findings"][0]
+    assert finding["lint_flags"] == []
+
+
+def test_lint_can_be_disabled(client: TestClient) -> None:
+    from settings.models import StyleSettings
+    from settings.store import SettingsGroup, set_group
+
+    sub_id = _seed("exempt", docs=_default_docs())
+    _run_one_bad_finding(sub_id)
+
+    set_group(SettingsGroup.STYLE, StyleSettings(lint_enabled=False))
+    finding = client.get(f"/api/submissions/{sub_id}/review").json()["findings"][0]
+    assert finding["lint_flags"] == []
+
+
+def test_lint_follows_the_analyst_replacement_not_the_model_text(
+    client: TestClient,
+) -> None:
+    """Once an analyst supplies modified_text, that is what the letter carries.
+
+    Linting the superseded model text would flag words nobody will read.
+    """
+    sub_id = _seed("exempt", docs=_default_docs())
+    _run_one_bad_finding(sub_id)
+    finding_id = _pending_finding_id(sub_id)
+
+    resp = client.post(
+        f"/api/submissions/{sub_id}/review/findings/{finding_id}/disposition",
+        json={
+            "action": "modify",
+            "reason_code": "analyst_judgment",
+            "modified_text": (
+                "The IRB determined the study is greater than minimal risk."
+            ),
+        },
+    )
+    assert resp.status_code == 200
+    # The analyst's replacement is clean, so the model's flags must be gone.
+    assert resp.json()["lint_flags"] == []
+
+    body = client.get(f"/api/submissions/{sub_id}/review").json()
+    assert body["findings"][0]["lint_flags"] == []
+
+
+def test_review_run_records_the_house_style_version_on_the_call(
+    client: TestClient,
+) -> None:
+    """Provenance: the audit row must identify the register that was in force."""
+    from sqlalchemy import select as _select
+
+    from db.models import LLMCall
+    from llm.prompts.house_style import STYLE_VERSION
+
+    sub_id = _seed("exempt", docs=_default_docs())
+    run_review(
+        sub_id, provider_factory=make_factory(_SeqProvider([_PASS], default=_PASS))
+    )
+    with SessionLocal() as s:
+        versions = set(
+            s.scalars(
+                _select(LLMCall.house_style_version).where(
+                    LLMCall.submission_id == sub_id
+                )
+            ).all()
+        )
+    assert versions == {STYLE_VERSION}
+
+
+def test_institution_addendum_changes_the_recorded_version(
+    client: TestClient,
+) -> None:
+    from sqlalchemy import select as _select
+
+    from db.models import LLMCall
+    from llm.prompts.house_style import STYLE_VERSION
+    from settings.models import StyleSettings
+    from settings.store import SettingsGroup, set_group
+
+    set_group(
+        SettingsGroup.STYLE,
+        StyleSettings(institution_addendum="Sign every letter 'IRB Office'."),
+    )
+    sub_id = _seed("exempt", docs=_default_docs())
+    run_review(
+        sub_id, provider_factory=make_factory(_SeqProvider([_PASS], default=_PASS))
+    )
+    with SessionLocal() as s:
+        version = s.scalars(
+            _select(LLMCall.house_style_version).where(
+                LLMCall.submission_id == sub_id
+            )
+        ).first()
+    assert version != STYLE_VERSION
+    assert version.startswith(f"{STYLE_VERSION}+")

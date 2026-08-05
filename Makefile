@@ -8,16 +8,47 @@ UVICORN := $(VENV)/bin/uvicorn
 PYTEST := $(VENV)/bin/pytest
 ALEMBIC := $(VENV)/bin/alembic
 
+# The spaCy model is a real dependency of de-identification, but it is not a
+# pip dependency — it installs via spacy's own downloader. Leaving it out meant
+# a fresh clone failed nine de-id tests with "No spaCy model available", while
+# every machine that had ever run the app looked fine. en_core_web_sm is the
+# floor the shipped app falls back to; en_core_web_lg is the preferred model and
+# is delivered as an optional ML pack, so it is deliberately NOT installed here.
 install:
 	test -d $(VENV) || $(PYTHON) -m venv $(VENV)
 	$(PIP) install --upgrade pip
 	$(PIP) install -e ".[dev]"
+	$(PY) -m spacy download en_core_web_sm
 
 dev:
 	AUTH_ENABLED=false BOOTSTRAP_ADMIN_EMAIL=dev@local $(UVICORN) app:create_app --factory --reload --host 127.0.0.1 --port 8000 --app-dir src
 
 test:
 	PYTHONPATH=src $(PYTEST)
+
+# Run the SAME suite against Postgres. Both backends are supported and both
+# must stay green: SQLite ships in the desktop app, Postgres in the Docker
+# deployment. Until 2026-08 only SQLite was ever exercised, which hid four real
+# bugs — see docs/postgres.md.
+PG_TEST_URL ?= postgresql+psycopg://irb:irbtest@localhost:55432/irb_test
+
+pg-up:
+	docker run -d --rm --name irb-pg-test 		-e POSTGRES_PASSWORD=irbtest -e POSTGRES_USER=irb -e POSTGRES_DB=irb_test 		-p 55432:5432 postgres:17-alpine
+	@echo "waiting for postgres…"
+	@for i in $$(seq 1 30); do 		docker exec irb-pg-test pg_isready -U irb -d irb_test >/dev/null 2>&1 && break; 		sleep 1; 	done
+	@echo "postgres ready on :55432"
+
+pg-down:
+	-docker stop irb-pg-test
+
+test-pg:
+	PYTHONPATH=src TEST_DATABASE_URL=$(PG_TEST_URL) $(PYTEST)
+
+# One command: bring Postgres up, run the suite, tear it down either way.
+test-pg-docker: pg-up
+	@$(MAKE) test-pg; status=$$?; $(MAKE) pg-down; exit $$status
+
+test-both: test test-pg
 
 fixtures:
 	$(PY) scripts/fetch_fixtures.py

@@ -36,7 +36,7 @@ The decisions module only flushes — this router owns the commit.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -69,6 +69,9 @@ from review.decisions import (
     review_completion_state,
 )
 from review.runner import ROUTING, run_review_and_finalize
+from settings.models import StyleSettings
+from settings.store import SettingsGroup, get_group
+from style.api import lint_field
 
 router = APIRouter(
     prefix="/api",
@@ -84,6 +87,21 @@ class FindingDispositionIn(BaseModel):
     reason_code: str | None = None
     modified_text: str | None = None
     modified_severity: Literal["major", "minor"] | None = None
+
+
+def _finding_out(finding: Finding, *, lint_enabled: bool) -> FindingOut:
+    """Wire a finding, linting the text the analyst actually reads.
+
+    When the analyst has supplied ``modified_text`` that is what appears in the
+    letter, so that is what gets linted — linting the superseded model text
+    would flag words nobody will read. ``evidence_excerpt`` is never linted: it
+    is a verbatim quote from the submission, and the PI's words are not ours to
+    correct.
+    """
+    out = FindingOut.model_validate(finding)
+    displayed = finding.modified_text or finding.finding_text
+    out.lint_flags = lint_field(displayed, enabled=lint_enabled)
+    return out
 
 
 def _ordered_check_index(review_type: str | None) -> dict[str, int]:
@@ -124,8 +142,11 @@ def build_review_state(session: Session, submission_id: str) -> ReviewState:
     llm_rows.sort(key=lambda r: (rank.get(r.check_id, len(rank)), r.check_id))
     checks = [ReviewCheckOut.model_validate(r) for r in llm_rows]
 
+    lint_enabled = cast(
+        StyleSettings, get_group(SettingsGroup.STYLE)
+    ).lint_enabled
     findings = [
-        FindingOut.model_validate(f)
+        _finding_out(f, lint_enabled=lint_enabled)
         for f in session.query(Finding)
         .filter_by(submission_id=submission_id)
         .order_by(Finding.created_at, Finding.id)
@@ -272,4 +293,8 @@ def disposition_finding(
     except FindingDecisionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     session.commit()
-    return FindingOut.model_validate(finding)
+    # Re-lint after the disposition: an analyst who supplied modified_text
+    # should see flags on their own replacement immediately, not on the model
+    # text they just superseded.
+    lint_enabled = cast(StyleSettings, get_group(SettingsGroup.STYLE)).lint_enabled
+    return _finding_out(finding, lint_enabled=lint_enabled)

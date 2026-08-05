@@ -17,7 +17,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_exempt_eligibility"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 CHECK_ID = "exempt_eligibility"
 # v2 (2026-08-02): added § 46.111(a)(8). v1 claimed to cover "any required
 # limited IRB review elements" but cited only § 46.104, so the (a)(8)

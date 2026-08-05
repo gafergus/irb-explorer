@@ -15,7 +15,17 @@ import os
 import pytest
 from sqlalchemy import Engine, create_engine, event, text
 
+from conftest import running_on_postgres
 from db.session import _enable_wal, get_engine, reset_engine
+
+#: These assert SQLite-specific engine configuration. On a Postgres run they
+#: are not "failing" — they are inapplicable, and the behaviour they protect
+#: (serialized audit-chain writers) is covered on Postgres by
+#: tests/audit/test_chain_writes.py::test_concurrent_writers_do_not_fork_the_chain,
+#: which exercises the SELECT ... FOR UPDATE branch instead.
+pytestmark = pytest.mark.skipif(
+    running_on_postgres(), reason="SQLite-specific engine pragmas"
+)
 
 
 def test_journal_mode_is_wal():

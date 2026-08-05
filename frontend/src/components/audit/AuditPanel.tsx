@@ -58,7 +58,7 @@ export function AuditPanel() {
           investigate, not a reason to halt an IRB office — and refusing to
           export would deny an investigator the record they need. */}
       {verify.data && verify.data.ok === false && (
-        <div className="rounded-lg border border-red-500 bg-red-50 p-3 text-sm text-red-900">
+        <div className="rounded-lg border border-danger bg-danger/10 p-3 text-sm text-danger">
           <strong>Audit chain integrity check failed.</strong> The record diverges
           at event <code>{verify.data.first_divergent_id}</code>
           {verify.data.first_divergent_at

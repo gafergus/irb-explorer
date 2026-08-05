@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import type { components } from "@/api/types.gen";
+import { LintBadge, LintFlagList, LintMarkedText } from "@/components/LintFlags";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -26,6 +27,7 @@ import { cn } from "@/lib/utils";
 type Outcome = "approved" | "contingent" | "deferred" | "disapproved";
 type StipulationOut = components["schemas"]["StipulationOut"];
 
+
 const OUTCOME_LABEL: Record<Outcome, string> = {
   approved: "Approved",
   contingent: "Contingent (modifications required)",
@@ -34,9 +36,9 @@ const OUTCOME_LABEL: Record<Outcome, string> = {
 };
 
 const OUTCOME_TONE: Record<string, string> = {
-  approved: "bg-emerald-500/10 text-emerald-700",
-  contingent: "bg-amber-500/10 text-amber-700",
-  deferred: "bg-slate-200 text-slate-700",
+  approved: "bg-success/10 text-success",
+  contingent: "bg-warning/10 text-warning",
+  deferred: "bg-muted text-muted-foreground",
   disapproved: "bg-destructive/10 text-destructive",
 };
 
@@ -250,7 +252,10 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                 )}
 
                 <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-medium">Rationale</span>
+                  <span className="flex items-center gap-2 font-medium">
+                    Rationale
+                    <LintBadge flags={state.rationale_lint_flags ?? []} />
+                  </span>
                   <textarea
                     value={rationale}
                     onChange={(e) => setRationale(e.target.value)}
@@ -258,6 +263,10 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                     className="min-h-[80px] rounded-md border border-border bg-background px-2 py-1.5 text-sm"
                   />
                 </label>
+                {/* Flags describe the SAVED rationale, so they lag unsaved
+                    edits by one round trip. Advisory either way — the analyst
+                    decides; nothing here rewrites their words. */}
+                <LintFlagList flags={state.rationale_lint_flags ?? []} />
 
                 <Button
                   disabled={decideM.isPending || stipsM.isPending}
@@ -289,8 +298,8 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                       className={cn(
                         "rounded-full px-2 py-0.5 text-xs font-medium",
                         letter.confirmed_at
-                          ? "bg-emerald-500/10 text-emerald-700"
-                          : "bg-amber-500/10 text-amber-700",
+                          ? "bg-success/10 text-success"
+                          : "bg-warning/10 text-warning",
                       )}
                     >
                       {letter.confirmed_at ? "Issued" : "Draft"}
@@ -364,7 +373,8 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                     {state.stipulations.map((s) => (
                       <div key={s.id} className="flex flex-wrap items-center gap-2 text-sm">
                         <span className="flex-1">
-                          {s.seq}. {s.text}
+                          {s.seq}.{" "}
+                          <LintMarkedText text={s.text} flags={s.lint_flags ?? []} />
                         </span>
                         {(["adequate", "inadequate"] as const).map((a) => (
                           <button
@@ -375,7 +385,7 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                               "rounded-md border px-2 py-1 text-xs capitalize",
                               s.adequacy === a
                                 ? a === "adequate"
-                                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-700"
+                                  ? "border-success bg-success/10 text-success"
                                   : "border-destructive bg-destructive/10 text-destructive"
                                 : "border-border text-muted-foreground hover:bg-accent",
                             )}

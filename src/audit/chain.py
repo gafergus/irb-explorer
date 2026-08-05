@@ -107,13 +107,14 @@ def lock_head(session: Session) -> AuditChainHead:
             .execution_options(populate_existing=True)
         )
     else:
-        # OPEN-PG: this branch is written and reviewed but has NEVER EXECUTED.
-        # tests/conftest.py's isolated_database fixture stands up SQLite only,
-        # so nothing in CI reaches it, and the concurrency test that earns this
-        # whole function runs against the sibling branch. Treat it as ready,
-        # not as proven. Minimum credible coverage before a Postgres deploy: a
-        # postgres service in CI running tests/audit/ plus
-        # test_concurrent_writers_do_not_fork_the_chain.
+        # PROVEN 2026-08-04. This branch was previously marked OPEN-PG —
+        # written, reviewed, and never executed. It now runs on every push:
+        # .github/workflows/tests.yml has a Postgres 17 service job running the
+        # whole suite, and tests/conftest.py switches the fixture to Postgres
+        # when TEST_DATABASE_URL is set. Critically,
+        # test_concurrent_writers_do_not_fork_the_chain — the test that earns
+        # this entire function — passes against Postgres with 20 concurrent
+        # writers and no forked chain. Locally: `make test-pg-docker`.
         stmt = (
             select(AuditChainHead)
             .where(AuditChainHead.id == 1)
@@ -124,9 +125,14 @@ def lock_head(session: Session) -> AuditChainHead:
     head = session.execute(stmt).scalar_one_or_none()
     if head is None:
         # Only reachable on a DB predating migration 0018's seed row.
-        # OPEN-PG: on Postgres this INSERT is unsynchronised — two writers
-        # racing here would both try id=1. Harmless today because migration
-        # 0018 seeds the row, so this path is unreachable on any migrated DB.
+        #
+        # Still unsynchronised on Postgres: two writers racing HERE would both
+        # try id=1, and one would get a duplicate-key error. Left as-is rather
+        # than papered over with ON CONFLICT, because the condition is
+        # unreachable on any migrated database (0018 seeds the row) and a
+        # silent upsert here would hide a genuinely broken migration state.
+        # If this ever fires in production, the right response is to ask why
+        # the seed row is missing, not to create it concurrently.
         head = AuditChainHead(id=1, head_hash=GENESIS_HASH, seq=0)
         session.add(head)
         session.flush()

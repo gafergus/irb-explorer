@@ -1,32 +1,223 @@
+/*
+ * Design tokens.
+ *
+ * ── Typography ───────────────────────────────────────────────────────────────
+ * Three faces, each earning its place:
+ *   Newsreader      display  — page and stage titles only, used with restraint
+ *   IBM Plex Sans   body/UI  — institutional and technical in register
+ *   IBM Plex Mono   data     — section ids, corpus versions, hashes, prompt
+ *                              versions. EARNED mono: these are literal
+ *                              identifiers, not decoration.
+ *
+ * Self-hosted via @fontsource, NOT a Google Fonts <link>. The desktop app runs
+ * offline; a CDN font silently falls back to system sans in the shipped .app
+ * while looking perfect under `make dev`. (The Google <link> path in
+ * lib/applyKit.ts is brand-kit-only and stays as it is.)
+ *
+ * ── Colour ───────────────────────────────────────────────────────────────────
+ * Cool paper neutrals, one ink-navy primary, and status colours that are
+ * DELIBERATELY EXCLUDED from brand injection.
+ *
+ * That exclusion is a design argument, not an oversight: status colour is
+ * regulatory MEANING, not branding. A `fail_major` must look like a
+ * `fail_major` at every institution. src/branding/css.py emits exactly 15
+ * tokens and never touches --success/--warning/--danger/--info. Do not "fix"
+ * that by adding them.
+ *
+ * ── Dark mode ────────────────────────────────────────────────────────────────
+ * Brand kits inject a `<style id="brand-vars">` at RUNTIME, appended to <head>,
+ * so it lands after this file and wins on source order. Dark overrides
+ * therefore use `:root.dark` — specificity (0,2,0) beats `:root` (0,1,0) — so
+ * they win regardless of order.
+ *
+ * Dark mode overrides the NEUTRALS and lets a brand's --primary/--accent carry
+ * through: it changes the paper, not the institution's ink. Caveat worth
+ * knowing: the brand wizard's WCAG-AA check runs against the LIGHT palette, so
+ * a branded primary is not yet contrast-verified on dark.
+ */
+
+@import "@fontsource/newsreader/400.css";
+@import "@fontsource/newsreader/600.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  --background: 0 0% 100%;
-  --foreground: 222 47% 11%;
-  --border: 220 13% 91%;
-  --muted: 210 40% 96%;
-  --muted-foreground: 215 16% 47%;
-  --primary: 222 47% 11%;
+  /* --- the 15 brand-injectable tokens (src/branding/css.py) --------------- */
+  --background: 210 25% 99%;      /* #FBFCFD — very slightly cool paper */
+  --foreground: 213 28% 9%;       /* #10151C — near-black with a blue cast  */
+  --border: 210 22% 89%;          /* #DDE3EA */
+  --muted: 213 27% 96%;           /* #F4F6F9 */
+  --muted-foreground: 213 15% 42%;
+  --primary: 211 55% 20%;         /* #17324F — ink navy */
   --primary-foreground: 0 0% 100%;
-  --secondary: 210 40% 96%;
-  --secondary-foreground: 222 47% 11%;
-  --accent: 210 40% 96%;
-  --accent-foreground: 222 47% 11%;
-  --destructive: 0 84% 60%;
-  --destructive-foreground: 0 0% 100%;
+  --secondary: 213 27% 94%;
+  --secondary-foreground: 211 55% 20%;
+  --accent: 211 40% 92%;
+  --accent-foreground: 211 55% 20%;
   --surface: 0 0% 100%;
-  --surface-alt: 210 40% 98%;
+  --surface-alt: 213 27% 96%;
   --radius: 6px;
-  --font-body: "Inter";
-  --font-heading: "Inter";
+  --font-body: "IBM Plex Sans";
+  --font-heading: "Newsreader";
 
-  font-family: var(--font-body), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  color: hsl(var(--foreground));
-  background-color: hsl(var(--background));
+  /* --- NOT brand-injectable: regulatory meaning, not identity ------------- */
+  --success: 155 56% 28%;         /* #1F6F4A — pass / approved              */
+  --warning: 42 61% 33%;          /* #8A6A21 — brass: minor, draft, needs    */
+  --danger: 4 64% 39%;            /* #A32C24 — fail_major                    */
+  --info: 213 22% 35%;            /* #46596E — not_applicable / advisory     */
+  --success-foreground: 0 0% 100%;
+  --warning-foreground: 0 0% 100%;
+  --danger-foreground: 0 0% 100%;
+  --info-foreground: 0 0% 100%;
+
+  /* shadcn's name for the same red. Kept so vendored primitives keep working;
+     aliased so there is one source of truth. */
+  --destructive: 4 64% 39%;
+  --destructive-foreground: 0 0% 100%;
+
+  --ring: 211 55% 20%;
+
+  /* The citation margin rule — the one place boldness is spent. */
+  --rule: 210 22% 85%;
 }
 
-body { margin: 0; min-height: 100vh; }
+:root.dark {
+  --background: 213 30% 8%;       /* #0E141B */
+  --foreground: 210 25% 91%;      /* #E4EAF0 */
+  --border: 213 24% 20%;          /* #263140 */
+  --muted: 213 26% 12%;
+  --muted-foreground: 212 16% 62%;
+  --surface: 213 26% 12%;         /* #151D26 */
+  --surface-alt: 213 24% 16%;
+  --secondary: 213 24% 18%;
+  --secondary-foreground: 210 25% 91%;
+  --accent: 213 24% 20%;
+  --accent-foreground: 210 25% 91%;
+
+  /* Status hues lifted for a dark ground; same meanings, same order. */
+  --success: 155 45% 55%;
+  --warning: 42 62% 62%;
+  --danger: 4 72% 65%;
+  --info: 213 25% 68%;
+  --success-foreground: 213 30% 8%;
+  --warning-foreground: 213 30% 8%;
+  --danger-foreground: 213 30% 8%;
+  --info-foreground: 213 30% 8%;
+  --destructive: 4 72% 65%;
+  --destructive-foreground: 213 30% 8%;
+
+  --ring: 210 25% 70%;
+  --rule: 213 24% 26%;
+
+  /* Default ink navy, lifted for a dark ground. A branded --primary carries
+     through and is NOT overridden here. */
+  --primary: 210 55% 72%;
+  --primary-foreground: 213 30% 8%;
+}
+
+@layer base {
+  * {
+    border-color: hsl(var(--border));
+  }
+
+  html {
+    font-family: var(--font-body), ui-sans-serif, system-ui, -apple-system,
+      BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color: hsl(var(--foreground));
+    background-color: hsl(var(--background));
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-heading), var(--font-body), Georgia, serif;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  /* Keyboard focus must be visible. A floor, not a preference. */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  /* Identifiers read as identifiers: section ids, hashes, versions. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    font-size: 0.9em;
+  }
+}
+
+/* Motion is deliberate and small. Anyone who has asked the OS for less gets
+   none — a floor, kept next to the animations it governs. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── The landing engraving ──────────────────────────────────────────────────
+ *
+ * A guilloché is cut by a rose engine: one continuous line, traced slowly.
+ * The animation is that, not a fade — the pattern draws itself and then turns
+ * at a rate you notice only if you look for it (one revolution per two
+ * minutes). Reduced-motion strips it via the global rule above.
+ */
+@keyframes guilloche-draw {
+  from {
+    stroke-dasharray: 2600;
+    stroke-dashoffset: 2600;
+  }
+  to {
+    stroke-dasharray: 2600;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes guilloche-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.guilloche-draw {
+  animation: guilloche-draw 2600ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.guilloche-spin {
+  transform-origin: 300px 300px;
+  animation: guilloche-spin 120s linear infinite;
+}
+
+/* A slow travelling highlight along the stage rail — the signal moving
+   through the pipeline. Deliberately one moving element on the page. */
+@keyframes rail-pulse {
+  0%   { left: -12%; opacity: 0; }
+  12%  { opacity: 1; }
+  88%  { opacity: 1; }
+  100% { left: 102%; opacity: 0; }
+}
+
+.rail-pulse {
+  animation: rail-pulse 5.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}

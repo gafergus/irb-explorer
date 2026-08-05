@@ -363,14 +363,40 @@ class TestContentFreeBundle:
         # The walker recurses into dict[str, int] args and checks the str arg
         # against the allowlist using the containing field_name as the key, so
         # all three dict fields must be explicitly listed here.
+        # Justifications, one per str-bearing field:
+        #   ExportBundle.instance_id            — opaque UUID4, no identity
+        #   ExportBundle.corpus_version         — pinned corpus version string
+        #   ExportBundle.catalog_version        — semver catalog pin
+        #   ExportBundle.consent_clause_version — which clause was agreed to;
+        #       a version identifier, and the thing that makes this bundle's
+        #       field set accountable (see the clause-pin test below)
+        #   SuggestionAggregate.suggestion_id        — catalog ID
+        #   SuggestionAggregate.outcome_counts       — dict KEYED by outcome code
+        #   SuggestionAggregate.action_counts        — dict KEYED by action enum
+        #   SuggestionAggregate.reason_code_counts   — dict KEYED by reason code
+        #   SuggestionAggregate.steer_round_counts   — dict KEYED by round number
+        #       rendered as a string ("0", "1", "2") because JSON object keys
+        #       are strings. Integers wearing a coat, not prose.
+        #   SuggestionAggregate.input_mode_counts    — dict KEYED by InputMode
+        #       (typed | dictated | dictated_edited). Reports dictation uptake
+        #       and transcript-correction rate without one word of what was said.
         _EXPORT_ALLOWED: dict[type, frozenset[str]] = {
-            ExportBundle: frozenset({"instance_id", "corpus_version", "catalog_version"}),
+            ExportBundle: frozenset(
+                {
+                    "instance_id",
+                    "corpus_version",
+                    "catalog_version",
+                    "consent_clause_version",
+                }
+            ),
             SuggestionAggregate: frozenset(
                 {
                     "suggestion_id",
                     "outcome_counts",
                     "action_counts",
                     "reason_code_counts",
+                    "steer_round_counts",
+                    "input_mode_counts",
                 }
             ),
         }
@@ -400,3 +426,91 @@ class TestContentFreeBundle:
                     "disallowed type. Add it to _EXPORT_ALLOWED with a "
                     "justification comment, or remove the field."
                 )
+
+
+# ---------------------------------------------------------------------------
+# The consent clause and the bundle's field set are pinned to each other
+# ---------------------------------------------------------------------------
+
+#: Every field the export bundle can carry, as of the clause version below.
+#:
+#: This is the mechanism behind SME ask G7. Consent is not consent to "signal
+#: data" in the abstract — it is consent to a specific, inspectable set of
+#: fields. Adding one changes what the customer agreed to, so the field set is
+#: pinned here and the clause version is pinned with it. A new field fails this
+#: test until someone bumps the clause and re-reads what it now describes.
+#:
+#: v1 → v2 (2026-08-04) added the element-feedback aggregates:
+#:   feedback_count, steer_count, steer_round_counts, input_mode_counts.
+#: These are what let a cohort see "this check draws analyst corrections far
+#: more often than the median" — the most valuable signal the product produces,
+#: and content-free by construction.
+CURRENT_CLAUSE_VERSION = "v2"
+
+EXPECTED_BUNDLE_FIELDS = frozenset(
+    {
+        "instance_id",
+        "corpus_version",
+        "catalog_version",
+        "period_start",
+        "period_end",
+        "suggestions",
+        "consent_clause_version",
+    }
+)
+
+EXPECTED_AGGREGATE_FIELDS = frozenset(
+    {
+        "suggestion_id",
+        "surfaced_count",
+        "outcome_counts",
+        "action_counts",
+        "reason_code_counts",
+        "feedback_count",
+        "steer_count",
+        "steer_round_counts",
+        "input_mode_counts",
+    }
+)
+
+
+def test_bundle_field_set_is_pinned_to_the_consent_clause():
+    """A new export field must not ship without a clause bump.
+
+    If this fails you added (or removed) a field. That is allowed — but it
+    changes what the operator consented to, so update CURRENT_CLAUSE_VERSION,
+    update the clause text the admin UI presents, and confirm with counsel that
+    the new field is described. Then update the sets here.
+    """
+    assert set(ExportBundle.model_fields) == EXPECTED_BUNDLE_FIELDS
+    assert set(SuggestionAggregate.model_fields) == EXPECTED_AGGREGATE_FIELDS
+    assert CURRENT_CLAUSE_VERSION == "v2"
+
+
+def test_new_aggregate_fields_carry_no_prose():
+    """The added fields are integers and enum-keyed histograms.
+
+    Belt and braces alongside the structural walker: this asserts the actual
+    RUNTIME values are ints, not just that the annotations permit ints.
+    """
+    from telemetry.models import ElementFeedbackRecorded  # noqa: F401
+
+    agg = SuggestionAggregate(
+        suggestion_id="review.check.data_monitoring",
+        surfaced_count=3,
+        outcome_counts={"fail_major": 3},
+        action_counts={},
+        reason_code_counts={"false_positive": 2},
+        feedback_count=2,
+        steer_count=1,
+        steer_round_counts={"0": 1, "1": 1},
+        input_mode_counts={"typed": 1, "dictated": 1},
+    )
+    for histogram in (
+        agg.steer_round_counts,
+        agg.input_mode_counts,
+        agg.reason_code_counts,
+    ):
+        assert all(isinstance(v, int) for v in histogram.values())
+    assert isinstance(agg.feedback_count, int)
+    assert isinstance(agg.steer_count, int)

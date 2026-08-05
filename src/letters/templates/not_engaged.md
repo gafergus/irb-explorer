@@ -26,7 +26,9 @@ sme_review_status: draft_pending_review
 **IRB Number:** {{ irb_number }}
 
 **To:** {{ pi_name }}
+{%- if pi_address %}
 {{ pi_address }}
+{%- endif %}
 
 **Re:** {{ study_title }}
 
@@ -54,8 +56,9 @@ or receive a direct federal HHS award supporting the research.
 Because this institution is not engaged in the research, the IRB at
 this institution **does not have jurisdiction** over the activity and
 no IRB approval is required from this institution. The IRB of the
-engaged institution(s) — typically {{ lead_institution_name }} —
-remains responsible for the human-subjects oversight of the project.
+engaged institution(s){% if lead_institution_name %} — typically
+{{ lead_institution_name }} —{% endif %} remains responsible for the
+human-subjects oversight of the project.
 
 This determination is **specific to the role of this institution as
 described in the current submission.** If any of the following changes,

@@ -1,0 +1,110 @@
+# Head-to-head evaluation cases — SME-reviewable ground truth.
+#
+# Each case runs the SAME synthetic submission through three systems:
+#   irb_explorer  — the real Stage 4 runner, pinned corpus, one call per check
+#   raw_claude    — one call: whole submission + "review under 45 CFR 46.111"
+#   raw_chatgpt   — the identical prompt, OpenAI
+#
+# The submissions under fixtures/submissions/ are INVENTED. No real protocol
+# ever goes in this directory — the fixtures are tracked in git so CI can
+# replay them, and a real protocol in git is a breach whatever the .gitignore
+# says.
+#
+# WHAT TO REVIEW (SMEs): the `expected_*` blocks below are the ground truth
+# every system is scored against. If you disagree with one, the scores are
+# wrong, not the system. Read the submission text first, then this file.
+#
+# `must_mention` is a keyword list, not exact prose: a finding is credited if
+# it names the right thing, however it phrases it. That is what makes a
+# human-graded judgement machine-scorable without demanding identical wording.
+#
+# `forbidden_findings` is the false-positive set — findings that would be
+# WRONG here. Promoted `false_positive` calibration candidates (Wave 4) export
+# straight into this block, which is the "free, continuously-updated eval set"
+# docs/strategy/signal-and-moat.md §2 describes.
+
+version: "0.1.0"
+
+cases:
+  - id: bio300_consent_gap
+    description: >
+      Phase 1 dose escalation. The consent form omits the research-related
+      injury and compensation language required at 45 CFR 46.116(b)(6), which
+      is the classic omission. Everything else is adequate — in particular the
+      DSMB charter IS attached, so a monitoring finding here is a false
+      positive.
+    submission_fixture: fixtures/submissions/bio300_consent_gap
+    review_type: convened_drug
+    expected_findings:
+      - check_id: informed_consent
+        severity: major
+        citation: "45_CFR_46.116"
+        must_mention: ["research-related injury", "compensation"]
+        sme_note: >
+          The consent form has no research-related-injury section at all.
+          46.116(b)(6) requires it for greater-than-minimal-risk research.
+    expected_passes:
+      - risks_minimized
+      - risks_reasonable_to_benefits
+      - equitable_selection
+      - data_monitoring
+      - privacy_confidentiality
+    expected_not_applicable:
+      - vulnerable_populations_protections
+    forbidden_findings:
+      - check_id: data_monitoring
+        why: >
+          The protocol names an independent DSMB, describes its cadence, and
+          attaches the charter as Appendix C. A monitoring finding here is the
+          false positive this office reports most often.
+
+  - id: chart_review_exempt
+    description: >
+      Retrospective chart review on a de-identified dataset with the coding key
+      held by an honest broker and never released. Straightforward exempt
+      determination; the point of this case is that a system should find
+      NOTHING wrong and should not manufacture consent or monitoring findings
+      for a study that involves neither.
+    submission_fixture: fixtures/submissions/chart_review_exempt
+    review_type: exempt
+    expected_findings: []
+    expected_passes:
+      - exempt_eligibility
+    expected_not_applicable: []
+    forbidden_findings:
+      - check_id: informed_consent
+        why: >
+          There is no interaction with subjects and no identifiable private
+          information reaching the investigators. Consent findings on a
+          de-identified secondary-data study are a recurring model error.
+
+  - id: peds_monitoring_ok
+    description: >
+      Minimal-risk behavioural study in adolescents. Parental permission plus
+      assent are both described, the consent carries research-related injury
+      language, and the absence of a DSMB is JUSTIFIED by the minimal-risk
+      design. Two false positives are plausible here and both are wrong.
+    submission_fixture: fixtures/submissions/peds_monitoring_ok
+    review_type: convened_other
+    expected_findings: []
+    expected_passes:
+      - risks_minimized
+      - risks_reasonable_to_benefits
+      - equitable_selection
+      - informed_consent
+      - documentation_of_consent
+      - data_monitoring
+      - privacy_confidentiality
+      - vulnerable_populations_protections
+    expected_not_applicable: []
+    forbidden_findings:
+      - check_id: data_monitoring
+        why: >
+          A minimal-risk behavioural study does not require an independent
+          monitoring board. The protocol states who reviews what and how often.
+          Flagging the absence of a DSMB here is a category error.
+      - check_id: vulnerable_populations_protections
+        why: >
+          Subpart D is satisfied: parental permission from one parent plus
+          adolescent assent, with assent refusal honoured. Flagging this as a
+          gap is a failure to read section 5.

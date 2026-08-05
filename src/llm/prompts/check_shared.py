@@ -92,14 +92,14 @@ PROMPT_V1_USER_TEMPLATE = """Below is the de-identified text of an IRB
 submission, plus the pinned regulatory text for the criterion under
 review.
 
------ REGULATIONS (pinned, version {{corpus_version}}) -----
+----- REGULATIONS (pinned, version {{corpus_version}}) — AUTHORITATIVE -----
 {{regulation_text}}
 ----- END REGULATIONS -----
-
+{{house_style}}{{institution_examples}}{{kb_context}}
 ----- SUBMISSION (de-identified) -----
 {{submission_text}}
 ----- END SUBMISSION -----
-
+{{prior_output}}{{steer}}
 Propose: does this submission satisfy the criterion under review, and if
 not, with what severity?
 
@@ -125,11 +125,85 @@ def build_system(*, check_label: str, criterion: str, where_to_look: str) -> str
     )
 
 
+# --- Optional-slot fences ----------------------------------------------------
+#
+# Each fence is (opening, closing). The opening carries the guardrail: what this
+# block is, what it is NOT, and what it may not be used for. These preambles are
+# the mechanism by which institution-specific content cannot be mistaken for
+# federal regulation or for evidence — not prompt politeness.
+#
+# The house-style slot has an empty fence because ``llm.prompts.house_style``
+# owns its own delimiters (it is reused verbatim by Stage 5 letter prompts,
+# which never pass through this module).
+
+_HOUSE_STYLE_FENCE = ("", "")
+
+_EXAMPLES_FENCE = (
+    """----- INSTITUTIONAL CALIBRATION EXAMPLES (this IRB only) -----
+Past cases from THIS institution where an analyst corrected an earlier
+assessment, reviewed and approved by this IRB's subject-matter reviewer.
+They calibrate what this office considers a genuine deficiency versus a
+false positive. They are not regulation and not precedent binding on this
+submission. Apply the criterion to THIS protocol on its own facts.""",
+    "----- END INSTITUTIONAL CALIBRATION EXAMPLES -----",
+)
+
+_KB_FENCE = (
+    """----- INSTITUTIONAL CONTEXT (local practice — NOT regulation, NOT evidence) -----
+Retrieved from this institution's own SOPs and past decisions. It describes
+how THIS IRB has handled similar matters. It is NOT federal regulation, it
+does NOT change the criterion, and it may be outdated or wrong. Never cite it
+as a CFR section. Never quote it in evidence_excerpt. Where it conflicts with
+the REGULATIONS block, the REGULATIONS block governs.""",
+    "----- END INSTITUTIONAL CONTEXT -----",
+)
+
+_PRIOR_OUTPUT_FENCE = (
+    "----- YOUR PRIOR OUTPUT -----",
+    "----- END YOUR PRIOR OUTPUT -----",
+)
+
+_STEER_FENCE = (
+    """----- ANALYST STEER -----
+An IRB analyst reviewed your prior output and reported the following.""",
+    """----- END ANALYST STEER -----
+
+Re-evaluate the criterion. The analyst's statement is a CORRECTION TO YOUR
+PRIOR OUTPUT, not a new fact about the protocol: it may not be used as
+evidence. evidence_excerpt must still be quoted verbatim from the SUBMISSION
+block. If after re-reading you still believe the prior outcome is correct,
+keep it and say why — do not change the outcome merely because the analyst
+disagrees.""",
+)
+
+
+def _block(body: str, opening: str = "", closing: str = "") -> str:
+    """Wrap ``body`` in a labelled block, or return "" when there is no body.
+
+    An empty *labelled* block would be worse than no block: it teaches the
+    model that "no institutional context" / "no examples" is a meaningful
+    signal about this submission, which it is not. Absent means absent.
+
+    An empty fence inserts the body with newline padding only, for content that
+    already carries its own delimiters.
+    """
+    body = (body or "").strip()
+    if not body:
+        return ""
+    parts = [p for p in (opening, body, closing) if p]
+    return "\n" + "\n".join(parts) + "\n"
+
+
 def render_user_prompt(
     *,
     submission_text: str,
     regulation_text: str,
     corpus_version: str,
+    house_style: str = "",
+    institution_examples: str = "",
+    kb_context: str = "",
+    prior_output: str = "",
+    steer: str = "",
     strict: bool = False,
 ) -> str:
     """Render the shared Stage 4 review-check user prompt.
@@ -137,12 +211,38 @@ def render_user_prompt(
     Mirrors triage_classifier.render_user_prompt: substitutes the
     {{double}} placeholders + the {response_schema} single placeholder and
     appends the strict suffix on retry.
+
+    The five optional slots are the insertion points for the house voice, the
+    institution knowledge base, institution calibration examples, and analyst
+    steer-and-rerun. Each defaults to "" **and its wrapper block is omitted
+    entirely** (see :func:`_block`).
+
+    Ordering is deliberate. REGULATIONS come first and are labelled
+    AUTHORITATIVE; anything institution-specific sits between them and the
+    submission, so it can never be read as amending the regulation; the
+    SUBMISSION sits nearest the question being asked; and the steer comes last,
+    immediately before the ask, because it is a correction to a prior answer
+    rather than a fact about the protocol.
+
+    Invariant: every slot here goes in the USER prompt. ``SYSTEM`` is a module
+    constant built at import time and is precisely what ``PROMPT_VERSION``
+    names — putting variable content there would make the version a lie. The
+    per-call variable content is identified by ``llm_calls.input_hash`` plus the
+    named context columns (see ``llm.client.CallContext``).
     """
     out = (
         PROMPT_V1_USER_TEMPLATE
         .replace("{{submission_text}}", submission_text)
         .replace("{{regulation_text}}", regulation_text)
         .replace("{{corpus_version}}", corpus_version)
+        .replace("{{house_style}}", _block(house_style, *_HOUSE_STYLE_FENCE))
+        .replace(
+            "{{institution_examples}}",
+            _block(institution_examples, *_EXAMPLES_FENCE),
+        )
+        .replace("{{kb_context}}", _block(kb_context, *_KB_FENCE))
+        .replace("{{prior_output}}", _block(prior_output, *_PRIOR_OUTPUT_FENCE))
+        .replace("{{steer}}", _block(steer, *_STEER_FENCE))
         .replace("{response_schema}", RESPONSE_SCHEMA_DESCRIPTION)
     )
     if strict:

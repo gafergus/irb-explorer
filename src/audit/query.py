@@ -91,6 +91,13 @@ def count_events(session: Session, filt: AuditFilter) -> int:
     return session.execute(select(func.count()).select_from(inner)).scalar_one()
 
 
+#: ``audit_events.seq`` is a 32-bit INTEGER. Postgres enforces that range and
+#: raises NumericValueOutOfRange — a 500 — for anything larger; SQLite accepts
+#: any integer, which is why an over-range cursor looked harmless for months.
+#: The value is the domain of the column, not a policy choice.
+_MAX_SEQ = 2_147_483_647
+
+
 def parse_cursor(cursor: str | None) -> int | None:
     """Turn an opaque cursor string into a ``seq`` bound, or raise ValueError.
 
@@ -98,13 +105,25 @@ def parse_cursor(cursor: str | None) -> int | None:
     stale or hand-edited one is an ordinary input, not an internal error.
     Raising ValueError here lets the route answer 4xx; a bare ``int(cursor)``
     inside the query builder produced an uncaught 500.
+
+    The range check exists for the same reason as the type check, one backend
+    later: `?cursor=999999999999999999` parses fine as an int and then blows up
+    inside Postgres as an out-of-range comparison against an INT4 column. On
+    SQLite it simply matched nothing. A hand-edited URL must not be able to
+    produce a 500 on either backend.
     """
     if cursor is None or cursor == "":
         return None
     try:
-        return int(cursor)
+        value = int(cursor)
     except ValueError as exc:
         raise ValueError(f"cursor must be an integer seq, got {cursor!r}") from exc
+    if not -_MAX_SEQ - 1 <= value <= _MAX_SEQ:
+        raise ValueError(
+            f"cursor {value} is outside the range of audit_events.seq "
+            f"(max {_MAX_SEQ})"
+        )
+    return value
 
 
 def fetch_page(
