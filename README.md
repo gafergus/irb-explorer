@@ -17,7 +17,10 @@ substrate — the second cross-cutting subsystem alongside branding,
 carrying content-free cross-institutional telemetry.
 See [SME_ROADMAP.md](SME_ROADMAP.md) for the SME-facing rebuild walkthrough
 (Phases R1–R8).
+See [SME_ASKS.md](SME_ASKS.md) for the consolidated open-question packet
+(render it to PDF with `scripts/render_md_pdf.py`).
 See [DEMO.md](DEMO.md) for the demo + video-recording guide.
+See [docs/postgres.md](docs/postgres.md) for the dual-backend test setup.
 
 ## Status
 
@@ -29,11 +32,21 @@ the **adaptive institution branding** cross-cut, and the **v0.5 signal
 substrate** have all shipped. Also shipped: a **standalone signed/notarized
 macOS desktop app** (double-click, embedded SQLite, first-run key setup),
 on-demand **ML packs** (admin Components tab), and an **in-app docs viewer**
-(`/docs`). Only R7 (Stage 6 post-approval) remains. The branding feature
-adds a setup wizard at `/admin/brand` that extracts colors, typography,
-and logo from the institution's website via a hybrid scraper + Claude
-vision pass, WCAG-AA-enforced, then themes the entire UI from the
-confirmed kit.
+(`/docs`). **R7 (Stage 6 post-approval) is the only unbuilt stage.**
+
+Since then the work has been cross-cutting rather than stage-shaped: a
+**house voice** for generated prose, **element-level feedback with
+steer-and-rerun** and local dictation, an **institution knowledge base**
+retrieved into the review prompts, a **learning loop** that turns
+corrections into SME-approved few-shot examples, a **head-to-head eval
+harness** measuring this product against raw Claude and raw ChatGPT, a
+**dual-backend (SQLite + Postgres) test suite**, and a **console
+redesign**. Each is described below.
+
+The branding feature adds a setup wizard at `/admin/brand` that extracts
+colors, typography, and logo from the institution's website via a hybrid
+scraper + Claude vision pass, WCAG-AA-enforced, then themes the entire
+UI from the confirmed kit.
 
 | Phase | What lands | Status |
 |-------|------------|--------|
@@ -51,13 +64,83 @@ confirmed kit.
 | **Desktop app** | Signed/notarized macOS `.app` + `.dmg` (uvicorn + WKWebView, embedded SQLite, first-run key setup) | ✅ shipped |
 | **ML packs** | On-demand install of heavy ML components (admin Components tab; URL or local file) | ✅ shipped |
 | **Docs viewer** | In-app `/docs` page rendering the usage docs | ✅ shipped |
+| **Audit trail** (cross-cut) | Hash-chained `audit_events` + admin browse / verify / export with a chain-head witness | ✅ shipped |
+| **House voice** (Wave 0–1) | Register layer in the prompts + advisory vocabulary lint + letter-template CI gate | ✅ shipped |
+| **Element feedback** (Wave 2) | Per-element checkboxes + free text, steer-and-rerun, local Whisper dictation | ✅ shipped |
+| **Institution KB** (Wave 3) | De-identified SOPs / past determinations retrieved into Stage 4–5 prompts | ✅ shipped |
+| **Postgres** | Dual-backend test suite + CI; four latent bugs fixed | ✅ shipped |
+| **Learning loop** (Wave 4) | Feedback → PHI-gated candidate queue → published few-shot example sets | ✅ shipped |
+| **Head-to-head evals** (Wave 5) | Measured comparison vs raw Claude / raw ChatGPT, replay-by-default | ✅ shipped |
+| **Console redesign** (Wave F) | Token layer, dark mode, splash + sign-in, citation margin rule, type scale | ✅ shipped |
 
-**661 tests passing** (+ 1 pre-existing skip). `45 CFR 46` corpus
+**1303 Python tests passing** and **41 frontend tests**. One test skips
+by design: the head-to-head eval has no recorded competitor responses,
+and nothing in this repo fabricates what another vendor's model said —
+run `--mode=record` with real API keys to produce them. The suite runs
+against **both SQLite and Postgres** (`make test-both`). `45 CFR 46` corpus
 pinned to the **eCFR 2026-05-07 snapshot** (49 sections across Subparts
 A–E, refreshed via the eCFR MCP, corpus version 0.5.0) plus 3
 SME-approved OHRP guidance docs. 13 v0.1 review checks + 3 jurisdictional
 gates = **16 checks** mapped to **25 citations**, all verified to
 resolve.
+
+### What shipped most recently
+
+Six pieces of work, built in dependency order. The first four are one
+argument: **the model's context is now inspectable and correctable, and
+every correction is provenance rather than a silent overwrite.**
+
+- **House voice** (`src/style/`, `src/llm/prompts/house_style.py`) — a
+  versioned register block injected into the generative prompts so
+  findings read like an IRB analyst wrote them, plus an **advisory**
+  lint that flags banned vocabulary (*no risk*, *high risk*, *Adverse
+  Event*) and LLM tells. The lint **flags and never rewrites** — regex
+  over regulatory prose will false-positive, and a rewrite the analyst
+  didn't ask for is worse than a flag they can dismiss. It runs
+  **blocking in CI** over `src/letters/templates/*.md`, so an SME edit
+  that introduces "high risk" is caught at PR time.
+- **Element feedback + steer-and-rerun** (`src/feedback/`) — checkboxes
+  and free text on any AI-produced element; where a `(prompt_id,
+  llm_call_id)` triple exists, the analyst can **re-run the check with
+  their correction appended** to the user prompt. The original is
+  snapshotted into `element_revisions` before the live row is updated,
+  capped at 3 rounds, and refused on a terminally-dispositioned
+  finding. Dictation runs through a **local** Whisper pack; **audio is
+  never persisted** — transcribe, then `unlink` in a `finally`, with a
+  structural test forbidding a storage import in that module.
+- **Institution knowledge base** (`src/kb/`) — the institution's own
+  SOPs and past determinations, ingested through the **full
+  de-identification pipeline** (no "SOPs aren't PHI" carve-out),
+  chunked per section, embedded locally, and retrieved into Stage 4/5
+  prompts. `corpus/` stays keyed and deterministic; the KB is retrieved
+  and probabilistic, and they never mix — retrieval is **refused in
+  code** for Stage 2 jurisdictional gates, because "is this research
+  under §46.102(l)?" is a federal-definition question and local
+  precedent has no business answering it.
+- **The learning loop** (`src/learning/`) — feedback becomes a
+  **candidate**, an admin approves it, and approved candidates publish
+  into a frozen few-shot `example_set` injected into that check. The
+  gate that matters: **promotion runs the candidate through Presidio +
+  LLM verification and blocks on `needs_human_review`.** This is the
+  only place analyst free text crosses from one submission's local
+  record into every future prompt for that check.
+- **Head-to-head evals** (`evals/head_to_head/`) — the "how does it
+  compare to Claude/ChatGPT" question, measured. Baselines run
+  **through the same LLM gateway**, so they get audit rows too and the
+  comparison is honest. Replay-by-default from checksummed fixtures, so
+  CI costs nothing and asserts only *our* thresholds — letting a
+  competitor's model version break your build is a self-inflicted
+  outage. The metric a smarter competitor still cannot pass is
+  **auditability**: five mechanically-checkable properties, chief among
+  them "every `evidence_excerpt` is a verbatim substring of the
+  submission."
+- **Console redesign** (Wave F) — a token layer with real dark mode,
+  self-hosted fonts (the desktop app is offline), a splash page and
+  sign-in screen, and the **citation margin rule**: every AI-produced
+  element renders with its citation, outcome, and provenance in a left
+  gutter behind a hairline, the way an annotated statute is set. Status
+  colors are **deliberately excluded from brand injection** — a
+  `fail_major` must look like a `fail_major` at every institution.
 
 ## Quick Start
 
@@ -65,7 +148,7 @@ resolve.
 make install                     # creates .venv, installs deps + spaCy model
 make fixtures                    # downloads + verifies fixture PDFs
 make refresh-corpus              # pulls 45 CFR 46 from eCFR MCP (one-time)
-make db-upgrade                  # applies alembic migrations 0001 → 0014
+make db-upgrade                  # applies alembic migrations 0001 → 0023
 make dev                         # FastAPI on http://127.0.0.1:8000
 
 # In a second terminal:
@@ -74,7 +157,17 @@ npm run dev                      # Vite + React on http://127.0.0.1:5173
 ```
 
 The React app on `:5173` proxies `/api/*` to FastAPI on `:8000`. Use
-`:5173` as the user-facing URL during development.
+`:5173` as the user-facing URL during development. `/` is the splash
+page; the console lives at `/studies`.
+
+Want something to look at? Seed a fully-worked study — synthetic
+protocol → gates → triage → findings → Contingent letter → revision →
+final approval:
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/seed_demo.py          # add to the dev DB
+PYTHONPATH=src .venv/bin/python scripts/seed_demo.py --reset  # wipe seeded rows first
+```
 
 > **Heads-up:** the dev DB is **not** auto-migrated when you pull new
 > code. If a route returns 500 with `no such table: ...`, run
@@ -91,8 +184,11 @@ BRAND_ADMIN_ENABLED=true make dev
 Run tests:
 
 ```bash
-make test                                     # backend (~70s; 613 tests)
-cd frontend && npm run typecheck              # frontend
+make test                                     # backend on SQLite (1304 tests)
+make test-pg-docker                           # same suite on Postgres (starts a container)
+make test-both                                # both backends, sequentially
+cd frontend && npm run typecheck              # frontend types
+cd frontend && npm run test                   # vitest (41 tests)
 cd frontend && npm run build                  # production bundle (vite)
 ```
 
@@ -107,6 +203,14 @@ Validate the signal suggestion catalog (v0.5):
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m telemetry.check_catalog validate
+```
+
+Render any repo markdown document to a PDF **with its images intact**
+(pandoc drops them — see the script's docstring for why):
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/render_md_pdf.py SME_ASKS.md
+# → wrote SME_ASKS.pdf  (2.6 MB)
 ```
 
 Check for upstream regulatory drift (informational only):
@@ -133,6 +237,46 @@ refresh PR):
 make verify-mcp
 # → OK — pin=2026-05-07, 46.111 heading '§ 46.111 Criteria…', 17 paragraphs.
 ```
+
+## Postgres
+
+SQLite is the shipping artifact — it's what the desktop app embeds — but
+a server deployment runs Postgres, and the two disagree about what the
+schema means. The suite now runs against **both**:
+
+```bash
+make pg-up            # start a postgres:17-alpine container on :55432
+make test-pg          # run the suite against it
+make pg-down          # tear it down
+make test-pg-docker   # up + test + down in one shot
+make test-both        # SQLite, then Postgres
+```
+
+`tests/conftest.py` switches backends on `TEST_DATABASE_URL`; the
+Postgres path truncates and restores the audit chain head between tests
+rather than recreating the database, so a full run costs seconds rather
+than minutes. CI runs both.
+
+Doing this was not ceremony. It found **four real bugs**, all the same
+shape — a constraint the schema declares that one backend enforces and
+the other quietly ignores:
+
+- **SQLite never enforced foreign keys at all** (it needs `PRAGMA
+  foreign_keys=ON` per connection, which was missing), so every FK in
+  the schema was decorative under the backend we test on most.
+- `review_checks.outcome` was `String(16)` holding a 19-character value
+  — silently truncated by SQLite, rejected by Postgres (migration
+  0022).
+- The audit-export cursor accepted an 18-digit sequence number that
+  overflows Postgres `INT4`.
+- The jurisdictional runner dereferenced a submission it had not
+  confirmed existed.
+
+`OPEN-PG` in `src/audit/chain.py` is **now closed for the code path it
+named**: `lock_head()`'s `SELECT … FOR UPDATE` branch and the
+concurrency test that earns it (20 concurrent writers, no forked chain)
+both execute against real Postgres. Full notes in
+[docs/postgres.md](docs/postgres.md).
 
 ## Desktop app: building the signed `.dmg`s (macOS)
 
@@ -218,8 +362,11 @@ src/                  Python source (flat layout — no nested package dir)
   config.py           Pydantic Settings
   pipeline.py         Background-task orchestration + stage applicability rules
   db/                 SQLAlchemy models + session (Study [+ closed_at], Submission, Document,
-                      LLMCall, AuditEvent, SubmissionStage, JurisdictionalCheck,
-                      TriageClassification, ReviewCheck, Finding, User, AppSetting,
+                      LLMCall, AuditEvent, AuditChainHead, SubmissionStage,
+                      JurisdictionalCheck, TriageClassification, ReviewCheck, Finding,
+                      Determination, Stipulation, DeterminationLetter, Revision,
+                      ElementFeedback, ElementRevision, KBDocument, KBChunk,
+                      ExampleCandidate, ExampleSet, ExampleSetMember, User, AppSetting,
                       InstitutionBrand, BrandKitVersion, BrandAsset)
   ingest/             Upload + storage helpers
   parsing/            Docling parser + Schedule of Assessments detector
@@ -235,23 +382,53 @@ src/                  Python source (flat layout — no nested package dir)
       jurisdictional_human_subjects.py     v1 (Gate B — SME-approved B1)
       jurisdictional_institution_engaged.py v2 (Gate C — SME-approved B1)
       triage_classifier.py                 v1 (Stage 3 — C4/C2/C3 policy)
-      check_shared.py                      shared review-check scaffolding
+      check_shared.py                      shared review-check scaffolding + the five
+                                           optional prompt slots (house style, examples,
+                                           KB context, prior output, steer)
       check_*.py (×10)                     8 §46.111 checks + exempt_eligibility
-                                           + expedited_eligibility (v1 from D1 guidance)
+                                           + expedited_eligibility (from D1 guidance)
+      house_style.py                       versioned register block (Wave 1)
       brand_extract.py                     v1 (used by branding pipeline)
-  audit/              Append-only event log
-  auth/               OIDC sign-in, session lifecycle, oidc.py
-  api/                JSON API routes (R2: studies + submissions; v0.3.x: auth, admin, health;
-                      R3–R5: jurisdictional, triage, review)
-    admin/            Admin panel endpoints — auth/storage/llm/retention/signal settings
+  audit/              Hash-chained append-only event log
+    log.py            record_event — the ONLY sanctioned writer (structural test)
+    chain.py          lock_head + row hashing; the SQLite and Postgres paths
+    query.py          shared query builder backing both browse and export
+    redact.py         payload key classification (safe / PII) + structural guard
+    export.py         CSV / JSONL / PDF, full or redacted, chain-head witnessed
+  auth/               OIDC sign-in, session lifecycle, oidc.py; local single-user mode
+  style/              House voice (Wave 0–1)
+    vocabulary.py     25 rules: banned terms, register preferences, LLM tells
+    lint.py           lint_prose / lint_markdown — flags, never rewrites
+    api.py            per-field lint surfacing for the API layer
+  feedback/           Element feedback + steer-and-rerun (Wave 2)
+    registry.py       ElementType → (ORM class, id attr); test asserts totality
+    service.py        record_feedback + rerun_with_steer (round-capped)
+    transcribe.py     local Whisper via ML pack; audio never persisted
+  kb/                 Institution knowledge base (Wave 3)
+    chunking.py       one chunk per parsed section, split/merge at boundaries
+    embed.py          Embedder protocol + local ONNX pack backend
+    index.py          brute-force numpy cosine, invalidated on any KB write
+    retrieve.py       top-k retrieval; Stage 2 refused in code
+    ingest.py         parse + full de-identification before anything is stored
+  learning/           The learning loop (Wave 4)
+    candidates.py     feedback → candidate queue
+    promotion.py      the PHI gate — blocks on needs_human_review
+    sets.py           frozen rendered example blocks, versioned + hashed
+  api/                JSON API routes
+    admin/            Admin endpoints — settings, users, retention, signal, mlpacks,
+                      environment, audit, kb, learning
     auth.py           OIDC sign-in / callback / sign-out
-    health.py         /api/healthz
+    desktop.py        First-run setup for the packaged app
+    docs.py           Whitelisted markdown docs for the in-app /docs viewer
+    health.py         /api/healthz + /api/app-info (corpus pin, version)
     studies.py        Study CRUD + document upload + close
     submissions.py    Submission CRUD
     stages.py         Stage applicability rows
     jurisdictional.py Stage 2 run / state / per-gate decision (R3)
     triage.py         Stage 3 run / state / decision (R4)
     review.py         Stage 4 run / state + finding disposition (R5)
+    determination.py  Stage 5 outcome / stipulations / letter / revision / finalize (R6)
+    feedback.py       Element feedback, steer-rerun, revision history, transcription
   branding/           Institution-skin extraction pipeline
     extractor.py      Playwright headless render
     scraper.py        DOM/CSS/manifest scraping (no network, no browser)
@@ -262,15 +439,23 @@ src/                  Python source (flat layout — no nested package dir)
     css.py            BrandKit → :root CSS variable block renderer
     models.py         Pydantic BrandKit, FontRef, BrandKitCandidates
   ecfr_mcp/           eCFR MCP client (refresh + drift-check only — never runtime)
-  letters/            6 SME-approved templates (B2/E1); generator is R6 (not built)
+  federal_register_mcp/  Federal Register change-watch client (non-runtime)
+  desktop/            PyInstaller entry point: uvicorn thread + WKWebView window
+  mlpacks/            On-demand heavy ML components (SHA-256 verify, safe extract,
+                      sys.path activation) — parsing, ASR, embeddings
+  letters/            Generator + 6 SME-approved templates (B2/E1)
+    generator.py      Jinja render with corpus-resolved citations; draft-then-confirm
+    stipulation_conventions.py  E2 placeholder (tone/specificity/deadline)
     templates/        not_research, nhsr, not_engaged, approved, contingent,
-                      deferred_disapproved (SME-approved)
+                      deferred_disapproved (SME-approved prose)
   jurisdictional/     Stage 2 runner + decisions + schemas (R3, BUILT)
   triage/             Stage 3 classifier + decisions + document_requirements (R4, BUILT)
   review/             Stage 4 runner + decisions + routing + schemas + constants (R5, BUILT)
                       type-based routing: exempt → exempt_eligibility; expedited_* →
                       expedited_eligibility; convened_* → 8 §46.111 checks; ALL → required_docs
-  determination/      Stage 5 — outcome workflow + PI revision loop (R6, empty)
+  determination/      Stage 5 — outcome workflow + PI revision loop (R6, BUILT)
+                      deterministic suggested outcome from confirmed Stage-4 findings;
+                      stipulation adequacy gates the one contingent → approved transition
   postapproval/       Stage 6 — CR / amendment / RNI handlers (R7, empty)
   submission_text.py  Shared submission-text assembly (extracted from runners)
   telemetry/          Content-free signal subsystem (v0.5): catalog loader, signal.*
@@ -283,15 +468,22 @@ src/                  Python source (flat layout — no nested package dir)
     brand_routes.py   /api/brand/active + /api/admin/brand/* endpoints
 
 frontend/             React + Vite + TypeScript + Tailwind + shadcn/ui
-  src/pages/          DashboardPage, NewStudyPage, StudyPage, AdminPage,
-                      admin/BrandSetupPage
-  src/components/     StageStepper, DocumentsPanel, ThemeProvider,
-                      JurisdictionalPanel (R3), TriagePanel (R4),
-                      ReviewPanel + review-shared (R5)
-  src/components/ui/  shadcn/ui primitives — Button, Card, Input, Label,
-                      Select, Tabs (owned in repo)
+  src/index.css       THE token layer — palette, dark mode, self-hosted fonts,
+                      type scale, motion. Must stay HSL-triple-compatible with
+                      src/branding/css.py or brand injection breaks.
+  src/pages/          LandingPage (splash), SignInPage, DashboardPage, NewStudyPage,
+                      StudyPage, DocsPage, AdminPage, admin/{BrandSetupPage,
+                      KnowledgeBaseTab, LearningTab, RevertPanel}
+  src/components/     AppShell + PageHeader (the one frame), CitedBlock (the citation
+                      margin rule), Ornament (generated SVG imagery — the app is
+                      offline), TypeScale, StageStepper, DocumentsPanel, ThemeProvider,
+                      JurisdictionalPanel, TriagePanel, ReviewPanel + review-shared,
+                      DeterminationPanel, ElementFeedback, LintFlags,
+                      ContextDisclosure, BrandBand, BrandLogo, audit/
+  src/components/ui/  shadcn/ui primitives — Button, Card, Input, Label, Select,
+                      Tabs, Badge, Skeleton, Separator, Alert, EmptyState (owned in repo)
   src/api/            generated types.gen.ts + typed fetch client + admin.ts
-  src/hooks/          useStudies, useAdmin, useBrand, useBrandExtract
+  src/hooks/          useStudies, useAdmin, useBrand, useBrandExtract, useFeedback
   src/lib/            applyKit (CSS variable injection) + contrast (client-side)
 
 corpus/               Pinned regulatory corpus (committed text)
@@ -302,8 +494,17 @@ corpus/               Pinned regulatory corpus (committed text)
   check_to_section.yaml  hand-authored review-check → CFR section map
   document_requirements.yaml  7-review-type × 12-document-kind matrix (v0.3)
   suggestion_catalog.yaml  SME-owned signal suggestion-ID + reason-code taxonomy (v0.5)
+  ml_packs.yaml       optional ML-pack catalog (id/version/url/sha256) — parsing,
+                      ASR (Whisper), embeddings
   REFRESH_LOG.md      most recent refresh report
   VERSION             corpus semver
+
+evals/                Offline evaluation suites, each cases.yaml + evaluator + run
+  letters/            golden-file letter rendering (no LLM — pure Jinja vs golden md)
+  document_requirements/  deterministic required-docs matrix
+  head_to_head/       irb_explorer vs raw Claude vs raw ChatGPT; replay by default,
+                      --mode=record for the real run; RECORDED.md pins model IDs
+  jurisdictional/ triage/ findings/   scaffolded, blocked on SME ask C1
 
 scripts/
   fetch_fixtures.py        re-downloads fixture PDFs (idempotent, checksum-verified)
@@ -311,29 +512,41 @@ scripts/
   verify_corpus_current.py drift check against latest eCFR snapshot
   verify_brand_current.py  re-extracts active brand kit's source_url and diffs
   verify_mcp.py            smoke test of the eCFR MCP server
+  seed_demo.py             a fully-worked demo study, intake → final approval
+  render_md_pdf.py         markdown → PDF with images actually embedded
+  build_ml_pack.py         package an ML pack + emit its checksum
+  build_release_dmgs.sh    both arches: build → sign → notarize → staple → .dmg
 
-alembic/              DB migrations (0001 init → 0014 review_checks_and_findings;
-                      0012 jurisdictional_checks, 0013 triage_and_study_closure,
-                      0014 review_checks_and_findings)
+alembic/              DB migrations (0001 init → 0023_example_sets). Recent:
+                      0018_audit_chain, 0019_llm_call_context, 0020_element_feedback,
+                      0021_institution_kb, 0022_widen_review_outcome, 0023_example_sets
 
-tests/                Pytest suite + fixtures (613 tests; PDF binaries gitignored)
+tests/                Pytest suite + fixtures (1304 tests; PDF binaries gitignored)
   api/                JSON API shape tests + admin/
+  audit/              hash chain, redaction classification, export, concurrency
   auth/               OIDC + session lifecycle
   branding/           Pydantic models, scraper, palette, contrast, pipeline,
-                      brand routes (incl. AA refusal), rollback
+                      brand routes (incl. AA refusal), rollback, token contract
   corpus/             loader + check-mapping validator
   deidentify/         Presidio + LLM verification (stubbed Anthropic)
+  determination/      Stage 5 outcome, stipulations, letters, revision loop (R6)
+  evals/              drives the evals/ suites as pytest cases
+  feedback/           steer-and-rerun, round cap, revisions, transcription (Wave 2)
   ingest/             upload + storage
   jurisdictional/     Stage 2 runner + decisions + short-circuit (R3)
+  kb/                 chunking, embedding, retrieval, stage refusal (Wave 3)
+  learning/           candidate queue + the PHI gate + example sets (Wave 4)
+  style/              vocabulary rules, lint, letter-template conformance (Wave 0)
   triage/             Stage 3 classifier + decisions (R4)
   review/             Stage 4 runner + routing + finding dispositions (R5)
   telemetry/          signal catalog + content-free invariant + export (v0.5)
   letters/            Letter template + jurisdictional prompt structure guards
-  llm/                multi-provider tests
+  llm/                multi-provider tests + prompt-slot invariants
   parsing/            Docling parser baseline
   retention/          sweeper + tombstones (study-closure anchoring)
   settings/           encrypted store round-trip
 
+.github/workflows/tests.yml         full suite on SQLite AND Postgres 17
 .github/workflows/build-image.yml   multi-arch (amd64+arm64) Docker build,
                                     push to GHCR, cosign sign on tag pushes
 Dockerfile                          3-stage build (frontend → python → runtime).
@@ -361,10 +574,11 @@ Stage 1 Intake
                 │
                 ▼
 Stage 2 Jurisdictional Determinations         (R3 — built)
-  Gate A: Is it research?      → No: short-circuit (letter draft is R6)
-  Gate B: Human subjects?      → No: short-circuit (letter draft is R6)
-  Gate C: Institution engaged? → No: short-circuit (letter draft is R6)
+  Gate A: Is it research?      → No: short-circuit
+  Gate B: Human subjects?      → No: short-circuit
+  Gate C: Institution engaged? → No: short-circuit
   (all three gates always run; analyst accepts / overrides / needs-clarification)
+  KB retrieval is REFUSED here — a federal-definition question, not a local one
                 │
                 ▼
 Stage 3 Triage & Classification (HITL)         (R4 — built)
@@ -376,12 +590,17 @@ Stage 4 Review                                 (R5 — built)
   Deterministic required-docs check vs corpus/document_requirements.yaml (advisory — D4)
   Type-routed checks: exempt → exempt_eligibility; expedited_* → expedited_eligibility;
   convened_* → the 8 § 46.111 checks
-  Findings workspace with analyst dispositions (accept/modify/reject/needs_clarification)
+  Prompt context: REGULATIONS (authoritative) → institutional KB → calibration
+  examples → house style → the submission
+  Findings workspace with analyst dispositions (accept/modify/reject/needs_clarification),
+  per-element feedback, and steer-and-rerun (max 3 rounds, revisions preserved)
                 │
                 ▼
-Stage 5 Determination (HITL)                   (R6 — next)
+Stage 5 Determination (HITL)                   (R6 — built)
   Approved | Contingent (→ PI revision loop) | Deferred | Disapproved
-  Letter drafted; analyst confirms before issuance
+  Suggested outcome is deterministic from confirmed Stage-4 findings
+  Letter drafted with corpus-resolved citations; analyst confirms before issuance
+  Contingent → resubmit → stipulation adequacy → the one sanctioned finalize
                 │
                 ▼
 Stage 6 Post-Approval Oversight                (R7 — planned)
@@ -393,6 +612,16 @@ Stages are **applicability-tagged** — see [design.md §5.13](design.md).
 Every state transition writes an `audit_events` row. Every LLM call
 (including branding's vision call) writes an `llm_calls` row plus full
 input/output blobs to `{STORAGE_DIR}/llm/{sha256}.txt`.
+
+Since migration 0019 each `llm_calls` row also carries **what shaped that
+specific call**: `kb_chunks_referenced`, `steer_hash`, `steer_round`,
+`example_set_version`, `example_set_hash`, `house_style_version`. The
+full text was always in the input blob; these columns exist so a
+reviewer can correlate without reading blobs, and so purging a blob
+under retention doesn't destroy the linkage. `GET
+/api/admin/llm-calls/{id}/context` resolves the pinned sections and the
+KB chunks back to their text — without it the columns would be a promise
+rather than a capability.
 
 ## Cross-cutting subsystems
 
@@ -427,19 +656,29 @@ configured via the admin panel → Auth tab. The user record carries
 `role ∈ {user, admin}`. Admin role is required for `/api/admin/*`
 and `/admin/brand`.
 
-### Admin panel — 6 tabs
+### Admin panel — 11 tabs
 
 `/admin` (admin-role only) exposes runtime configuration through a
 Fernet-encrypted settings store:
 
-1. **Auth** — OIDC issuer, client id, secret (sealed), mode toggle.
+1. **Authentication** — OIDC issuer, client id, secret (sealed), mode toggle.
 2. **Storage** — local vs S3-compatible backend, bucket, credentials.
-3. **LLM** — provider + model per call type (de-id, vision,
+3. **LLM Provider** — provider + model per call type (de-id, vision,
    jurisdictional, review, etc.).
-4. **Retention** — sweep cadence + per-kind retention windows.
-5. **Users** — list, role updates.
-6. **Signal** — consent recording + content-free export of the
+4. **Environment** — runtime environment configuration.
+5. **Retention** — sweep cadence + per-kind retention windows.
+6. **Users** — list, role updates.
+7. **Signal** — consent recording + content-free export of the
    cross-institutional signal stream (v0.5).
+8. **Components** — install optional ML packs from a catalog URL or a
+   local file (parsing, ASR, embeddings), SHA-256 verified.
+9. **Knowledge Base** — upload institution SOPs and past determinations,
+   watch parse + de-identification, reindex, and **preview exactly what
+   would be injected** via the search endpoint.
+10. **Calibration** — the learning-loop review queue: approve or reject
+    example candidates and publish frozen example sets per check.
+11. **Audit** — browse, aggregate, verify, and export the hash-chained
+    audit trail (CSV / JSONL / PDF, full or redacted).
 
 ### Retention sweeper
 
@@ -477,6 +716,164 @@ consent-gated** via the Signal admin tab. The module is named
 `telemetry` (not `signal`) to avoid shadowing the stdlib `signal`
 module under flat `PYTHONPATH=src`. See design.md §21.
 
+### Audit trail (`src/audit/`)
+
+Every `audit_events` row goes through `record_event` — the only
+sanctioned writer, enforced by a structural test that forbids
+constructing an `AuditEvent` anywhere else in `src/`. Rows are **hash
+chained**: each carries `seq`, `prev_hash`, and `row_hash`, written under
+a serialized lock on a singleton `audit_chain_head`. The Admin → Audit
+tab browses, aggregates, verifies, and exports the trail; every export
+embeds the chain head and logs its own egress as `audit.exported`.
+
+Be precise about what this buys: **chaining detects modification and
+deletion, it does not prevent tampering.** Anyone with database write
+access can rewrite rows and recompute hashes, and the chain will verify
+clean. The chain head embedded in every export is what makes an export
+evidence — an auditor holding an older export can show that a later head
+no longer matches.
+
+### House voice + vocabulary lint (`src/style/`)
+
+Two layers, deliberately separate. The **prompt layer**
+(`src/llm/prompts/house_style.py`) is a versioned register block telling
+the model to write like an IRB analyst; it's recorded on
+`llm_calls.house_style_version` and an institution can *add* to it
+without deleting the base. The **lint layer** (`src/style/`) is 25
+regex rules — banned terms, register preferences, LLM tells — computed
+**on read**, never stored, so an analyst's edit re-lints instantly.
+
+It flags and never rewrites. That's not timidity: regex over regulatory
+prose will false-positive, and an unrequested rewrite of a finding
+someone is about to sign is worse than a flag they can dismiss. In CI
+the same rules run **blocking** over the letter templates.
+
+### Element feedback + steer-and-rerun (`src/feedback/`)
+
+Reason-code checkboxes plus free text on any AI-produced element. Where
+the element came from a real LLM call, the analyst can **re-run it with
+their correction appended** — same prompt module, a `STEER` block in the
+*user* message, and an explicit instruction that the correction is not
+evidence and must not flip the outcome merely because the analyst
+disagrees.
+
+The guardrails exist because this feature runs *against* hard constraint
+#3 in the inverse direction. "No automated determination" polices the
+machine deciding; unbounded steer-rerun opens the mirror failure — an
+analyst arguing until the model agrees, leaving an audit record that
+shows an "AI-proposed finding" the analyst actually authored. So:
+rounds are capped at 3, the original is snapshotted into
+`element_revisions` before the live row is touched, `steer_round` is
+queryable, and any revision `> 0` is labelled **"revised after analyst
+steer"** wherever it appears. Steer is refused outright on a terminally
+dispositioned finding. **This changes what a finding's provenance means
+and is an open SME ask** (SME_ASKS §SP).
+
+Dictation runs a **local** Whisper pack — no cloud ASR, and explicitly
+not the Web Speech API, whose WKWebView implementation ships audio to
+Apple. **Audio is never persisted**: transcribe from a temp file, then
+`unlink` in a `finally`. The audit event asserts `audio_persisted:
+false` and a structural test forbids importing storage in that module.
+The microphone entitlement and usage description are asserted in
+`tests/test_pyinstaller_spec.py`, because without both the feature works
+in `make dev` and fails silently in the signed app.
+
+### Institution knowledge base (`src/kb/`)
+
+The institution's own SOPs, past determinations, and board conventions,
+retrieved into Stage 4 and Stage 5 prompts so the model calibrates to
+how *this* office works.
+
+> `corpus/` is **keyed and deterministic**. `institution_kb` is
+> **retrieved and probabilistic**. Different tables, different loaders,
+> different prompt blocks, different UI treatment. They never mix.
+
+Three decisions worth stating:
+
+- **Everything goes through the full de-identification pipeline.** No
+  "SOPs aren't PHI" carve-out. Past determinations are unambiguously
+  identity-bearing, SOPs only *usually* aren't, and one misclassified
+  upload puts identifiers into every future prompt permanently and
+  silently.
+- **Retrieval is refused in code for Stage 2.** Injecting local
+  precedent into "is this research under §46.102(l)?" is exactly how an
+  institution's habit becomes a regulatory conclusion.
+- **KB chunks never render in the citation component.** Different
+  border, a persistent "institutional practice — not regulation" tag,
+  and collapsed by default. An analyst who mistakes precedent for
+  regulation once will do it again, and then the letter goes out.
+
+Embedding is brute-force numpy cosine over the chunk table — the correct
+algorithm at this N, not a compromise. With no embedding pack installed,
+documents still ingest and chunks still store; retrieval returns nothing
+and the prompt gets **no KB block at all**, never a degraded one.
+
+> **Known gap: the embedding pack is macOS-only.** `corpus/ml_packs.yaml`
+> publishes `darwin-arm64` and `darwin-x86_64` and no Linux entry, so on
+> the Docker deployment the knowledge base ingests and chunks but can
+> never become searchable. That's the designed no-pack behaviour rather
+> than a failure, but the server deployment is the multi-user one and so
+> the install that most wants a KB. Nothing blocks the fix —
+> `onnxruntime` and `tokenizers` both ship manylinux wheels — it just
+> needs a pack built and checksummed. Marked `OPEN` in
+> `src/kb/embed.py`. Found when CI first ran on Linux.
+
+### The learning loop (`src/learning/`)
+
+`element_feedback` → `example_candidates` (an admin-reviewed queue) →
+`example_sets` (frozen few-shot blocks injected into that check).
+Candidate creation is **explicit and defaults off** — auto-drafting from
+every piece of feedback creates a queue nobody reads, and a queue nobody
+reads is where a PHI-bearing steer eventually gets promoted.
+
+**The PHI gate is the load-bearing safety property.** Candidate prose is
+analyst free text that will be injected into *every future prompt for
+that check*. Promotion runs it through Presidio plus LLM verification,
+stores only the redacted text, and **blocks on `needs_human_review`**.
+This is the one place analyst free text crosses from one submission's
+local record into everything that follows.
+
+`rendered_block` is frozen at publish, for the same reason the audit
+chain froze its hashing: if the renderer changes, an old
+`example_set_hash` no longer corresponds to reproducible text and the
+audit claim quietly breaks.
+
+Gated on the `admin` role for now — `UserRole` has no SME reviewer, and
+"subject-matter reviewer" and "system administrator" are not the same
+person at an IRB. Filed as an open ask.
+
+### Head-to-head evaluation (`evals/head_to_head/`)
+
+The "how does it compare to Claude or ChatGPT" question, answered with
+measurements. Three systems — this product, raw Claude, raw ChatGPT —
+over SME-authored ground truth on synthetic submissions.
+
+Baselines run **through the same LLM gateway**. Carving an exception
+into "every LLM call goes through this module" is how that rule erodes,
+and routing them through it means the baselines get audit rows too, so
+the auditability comparison is measured rather than asserted.
+
+Eight metrics, of which two carry the argument:
+
+- **Hallucinated-citation rate.** Structurally 0 here; baselines emit
+  sections that don't exist.
+- **Auditability**, expressed as five mechanically-checkable properties
+  rather than a vibe — chief among them that every `evidence_excerpt` is
+  a **verbatim substring of the submission**. Baselines pass the two
+  properties the gateway grants them and structurally fail the rest.
+  **This is the metric a competitor cannot pass by getting smarter.**
+
+Precision and recall are reported **separately**, never blended: a
+baseline that fires on everything scores high recall and terrible
+precision, and that gap is the product argument. Deliberately **not**
+LLM-as-judge for correctness — an Opus judging Opus on regulatory
+interpretation launders the same model's errors into the score.
+
+Replay-by-default from `input_hash`-keyed fixtures, so CI costs nothing
+and any prompt change auto-invalidates the fixture. CI asserts **our**
+thresholds only; letting a competitor's model version break your build
+is a self-inflicted outage.
+
 ## Configuration
 
 Set via environment variables, a `.env` file at the repo root, or the
@@ -484,7 +881,8 @@ admin panel (encrypted settings table).
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `DATABASE_URL` | `sqlite:///./irb_explorer.db` | SQLAlchemy URL. Postgres at R8. |
+| `DATABASE_URL` | `sqlite:///./irb_explorer.db` | SQLAlchemy URL. Postgres is supported and CI-tested — see the Postgres section. |
+| `TEST_DATABASE_URL` | _(unset → SQLite)_ | Points the test suite at Postgres instead. Set by `make test-pg`. |
 | `STORAGE_DIR` | `./data` | Originals, parsed JSON, de-identified JSON, LLM blobs, brand assets. |
 | `ANTHROPIC_API_KEY` | _(required for LLM verification)_ | Anthropic API key (or AWS/GCP creds for Bedrock/Vertex). |
 | `OPENAI_API_KEY` | _(required if any `openai_*` provider is selected)_ | OpenAI / Azure OpenAI key. |
@@ -529,6 +927,21 @@ admin panel (encrypted settings table).
 | `POST` | `/api/submissions/{id}/review` | Run type-routed checks |
 | `GET` | `/api/submissions/{id}/review` | Checks + findings state |
 | `POST` | `/api/review/findings/{id}/disposition` | Disposition a finding |
+| **Stage 5 — Determination** (R6) | | |
+| `POST` | `/api/submissions/{id}/determination/run` | Suggest outcome from confirmed findings |
+| `GET` | `/api/submissions/{id}/determination` | Determination + stipulations + letter state |
+| `POST` | `/api/submissions/{id}/determination/decision` | Analyst chooses the outcome |
+| `POST` | `/api/submissions/{id}/determination/stipulations` | Author / update stipulations |
+| `POST` | `/api/submissions/{id}/determination/letter` | Draft the letter |
+| `POST` | `/api/submissions/{id}/determination/letter/confirm` | Confirm — the only path to issuance |
+| `POST` | `/api/submissions/{id}/determination/revision` | Record a PI revision |
+| `POST` | `/api/submissions/{id}/determination/finalize` | Contingent → approved (all stipulations adequate) |
+| **Element feedback** (Wave 2) | | |
+| `POST` | `/api/submissions/{id}/feedback` | Record checkboxes + optional free text |
+| `POST` | `/api/submissions/{id}/feedback/{fid}/rerun` | Re-run the element with the steer applied |
+| `GET` | `/api/submissions/{id}/elements/{type}/{eid}/history` | Revision history for comparison |
+| `POST` | `/api/submissions/{id}/feedback/transcribe` | Local Whisper; audio never persisted |
+| `GET` | `/api/feedback/capabilities` | Whether dictation is available, and why not |
 | **Brand** | | |
 | `GET` | `/api/brand/active` | Active kit + CSS variable block + logo_url |
 | `GET` | `/api/brand/assets/{sha256}` | Asset bytes |
@@ -543,10 +956,31 @@ admin panel (encrypted settings table).
 | `PATCH` | `/api/admin/users/{id}/role` | Promote / demote |
 | `POST` | `/api/admin/retention/sweep` | Run retention sweep on demand |
 | `*` | `/api/admin/signal/*` | Consent recording + content-free signal export (v0.5) |
+| `GET` | `/api/admin/llm-calls/{id}/context` | Resolve pinned sections + KB chunks back to text |
+| **Admin — Knowledge Base** (Wave 3) | | |
+| `POST / GET` | `/api/admin/kb/documents` | Upload (parse + de-identify) / list |
+| `GET / DELETE` | `/api/admin/kb/documents/{id}` | Detail / remove |
+| `POST` | `/api/admin/kb/documents/{id}/supersede` | Point an old document at its replacement |
+| `POST` | `/api/admin/kb/reindex` | Backfill embeddings (e.g. after a pack install) |
+| `GET` | `/api/admin/kb/capability` | Embedding backend availability |
+| `GET` | `/api/admin/kb/search?q=…` | Preview exactly what would be injected |
+| **Admin — Calibration** (Wave 4) | | |
+| `GET / POST` | `/api/admin/learning/candidates` | Review queue / propose a candidate |
+| `POST` | `/api/admin/learning/candidates/{id}/{approve,reject}` | Disposition (approve runs the PHI gate) |
+| `GET / POST` | `/api/admin/learning/sets` | List / publish a frozen example set |
+| `GET` | `/api/admin/learning/sets/{check_id}/preview` | The exact block that would be injected |
+| **Admin — Audit** | | |
+| `GET` | `/api/admin/audit/{events,summary,facets}` | Browse, aggregate, filter |
+| `GET` | `/api/admin/audit/verify` | Re-walk and verify the hash chain |
+| `GET` | `/api/admin/audit/export` | CSV / JSONL / PDF, full or redacted |
+| `GET` | `/api/admin/audit/export-capability` | Pre-flight: which export modes are available |
+| **Misc** | | |
+| `GET` | `/api/app-info` | Version + corpus pin (drives the corpus badge) |
+| `GET` | `/api/docs/{slug}` | Whitelisted markdown for the in-app docs viewer |
 
 The submission-detail response embeds the current jurisdictional,
-triage, and review state for the submission. R6/R7 will add the Stage 5
-determination + Stage 6 post-approval routes.
+triage, review, and determination state for the submission. R7 will add
+the Stage 6 post-approval routes.
 
 ## Hard constraints (design.md §3.3)
 
@@ -567,59 +1001,119 @@ These are wired into code, not relying on prompt discipline alone:
 - **Letters are drafts until confirmed.**
 - **Brand kits are drafts until confirmed** — server re-runs WCAG-AA
   on confirm; failing kits return 422.
+- **Stage applicability is tracked, not implicit** — a short-circuited
+  stage must be recorded `not_applicable`.
+- **No protocol content in the signal stream** — catalog IDs, enum
+  codes, integer counts, and hashes only; enforced by schema plus a
+  structural type walker, not prompt discipline.
 - **The eCFR MCP is refresh-only — never in the runtime hot path.**
+
+Added by the recent work:
+
+- **No analyst free text reaches a future prompt un-de-identified** —
+  example-candidate promotion runs Presidio + LLM verification and
+  blocks on `needs_human_review`.
+- **No KB content can reach a citation slot** — `Finding.citation_
+  section_id` resolves against the corpus loader, the response schema
+  has no KB field, and a test asserts the absence of any path.
+- **Dictated audio is never persisted** — asserted positively in the
+  audit event and structurally by forbidding a storage import.
+- **Steer cannot silently rewrite provenance** — round-capped, original
+  revision preserved, and labelled wherever the element appears.
 
 ## Testing
 
 ```bash
-make test                                          # full suite (~70s; 613 tests)
+make test                                          # full suite (~3.5 min; 1303 tests)
+make test-both                                     # SQLite, then Postgres
 PYTHONPATH=src .venv/bin/pytest tests/api          # JSON API + auth + admin shape
+PYTHONPATH=src .venv/bin/pytest tests/audit        # hash chain + redaction + export
 PYTHONPATH=src .venv/bin/pytest tests/branding     # extractor + AA + confirm flow
 PYTHONPATH=src .venv/bin/pytest tests/corpus       # corpus only (~0.2s)
 PYTHONPATH=src .venv/bin/pytest tests/deidentify   # de-id (~25s, stubbed Anthropic)
 PYTHONPATH=src .venv/bin/pytest tests/jurisdictional # Stage 2 runner + short-circuit (R3)
 PYTHONPATH=src .venv/bin/pytest tests/triage       # Stage 3 classifier + decisions (R4)
 PYTHONPATH=src .venv/bin/pytest tests/review       # Stage 4 runner + dispositions (R5)
+PYTHONPATH=src .venv/bin/pytest tests/determination # Stage 5 + revision loop (R6)
+PYTHONPATH=src .venv/bin/pytest tests/style        # vocabulary + lint + template conformance
+PYTHONPATH=src .venv/bin/pytest tests/feedback     # steer-rerun + round cap + transcription
+PYTHONPATH=src .venv/bin/pytest tests/kb           # chunking + retrieval + stage refusal
+PYTHONPATH=src .venv/bin/pytest tests/learning     # candidate queue + the PHI gate
+PYTHONPATH=src .venv/bin/pytest tests/evals        # the offline eval suites
 PYTHONPATH=src .venv/bin/pytest tests/telemetry    # signal catalog + content-free invariant
 PYTHONPATH=src .venv/bin/pytest tests/letters      # template + prompt structure (~1s)
 PYTHONPATH=src .venv/bin/pytest tests/parsing      # Docling parse (~20s warm, ~90s cold)
 PYTHONPATH=src .venv/bin/pytest tests/retention    # sweeper + tombstones
 PYTHONPATH=src .venv/bin/pytest tests/settings     # encrypted store round-trip
 cd frontend && npm run typecheck                   # frontend types
+cd frontend && npm run test                        # vitest (41 tests)
 ```
 
-Test isolation: every test gets a fresh SQLite file and storage dir via
-the autouse `isolated_database` fixture in `tests/conftest.py`. The dev
-DB at `./irb_explorer.db` is never touched by the suite — but it also
-isn't auto-migrated, so run `make db-upgrade` after pulling new code.
+Test isolation: on SQLite every test gets a fresh database file and
+storage dir via the autouse `isolated_database` fixture in
+`tests/conftest.py`; on Postgres the same fixture truncates between
+tests and restores the audit chain head, so a full run stays in
+seconds. The dev DB at `./irb_explorer.db` is never touched by the
+suite — but it also isn't auto-migrated, so run `make db-upgrade` after
+pulling new code.
 
 ## Open dependencies (rebuild)
 
 See [design.md §10](design.md) and
-[SME_ROADMAP.md](SME_ROADMAP.md). Resolved since the last revision:
-the 3 jurisdictional gate prompts (B1), all 6 letter templates (B2 +
-E1), the OHRP guidance scope (A2), the per-check "where to look"
-guidance (D1), the partner application form (arrived 2026-05-25), and
-the retention-anchoring policy (G4 — retain 3 years after study
-closure). The rate-limiting unblocker now:
+[SME_ROADMAP.md](SME_ROADMAP.md), with the consolidated question packet
+in [SME_ASKS.md](SME_ASKS.md) (renderable to PDF — see Quick Start).
+Resolved since the last revision: the 3 jurisdictional gate prompts
+(B1), all 6 letter templates (B2 + E1), the OHRP guidance scope (A2),
+the per-check "where to look" guidance (D1), the partner application
+form (arrived 2026-05-25), and the retention-anchoring policy (G4 —
+retain 3 years after study closure).
 
-1. **Stipulation conventions (E2)** — blocks R6 (Stage 5 determination
-   + letter generator). The 6 letter templates are SME-approved, but
-   the determination/letter generator and `determinations` / `letters`
-   tables are R6 work that needs E2.
+R6 shipped against a **placeholder** for E2, so that ask is now
+rate-limiting in a different way: the machinery is built and the
+stipulation *wording conventions* are the missing content.
 
-Other open items (do not block the current branch):
+**Two cheap evidence asks worth chasing first** — each is minutes of SME
+time and unblocks a whole surface:
 
-- **B3** — override reason-code taxonomy (R5 findings store no
-  free-text `analyst_notes`; the content-free posture is deliberate).
-- **D1 Q4** — review-check false-positives, as prompt-iteration input.
+- **VD2** — 2–3 minutes of an analyst reading typical feedback aloud
+  (no PHI needed). It's the only way to know whether local Whisper
+  handles IRB vocabulary well enough to ship dictation.
+- **HV2** — a handful of before/after sentences showing how an analyst
+  would have written what the model produced. That's the house-voice
+  spec, and prose examples beat a rule list.
+
+New asks created by the recent work (SME_ASKS §HV, §SP, §VD, §KB, §LL,
+§UI):
+
+- **§SP** — is a steer-revised finding still "AI-proposed"? What must
+  the letter show? This is hard constraint #3 in the inverse direction
+  and needs an answer before the feature is trusted.
+- **§KB** — confirm KB retrieval belongs in Stages 4–5 and **never**
+  Stage 2 (implemented that way; needs ratification).
+- **§HV** — should a banned term ever *block* letter confirmation?
+  (Advisory today; if it ever blocks, at confirm, never at draft.)
+- **§LL** — an SME reviewer role distinct from system administrator.
+- **§UI** — the redesigned console, with screenshots, for a
+  good/bad call.
+
+Carried over:
+
+- **E2** — stipulation wording conventions.
+- **B3** — override reason-code taxonomy. Note that element feedback
+  *is* the free-text mechanism B3 asked about, delivered as local prose
+  plus exported enums — the split B3.3 proposed.
+- **D1 Q4** — review-check false-positives. The example-set slot is a
+  *supplement* to this, never a substitute: Q4's answer must still land
+  as a portable `PROMPT_VERSION` bump so every institution benefits.
 - **D3** — FDA citations in checks.
-- **D4** — advisory required-docs gap behavior (new; needs SME
-  sign-off — a missing-doc outcome surfaces but does not block Stage 4
-  completion).
-- **G7** — signal consent clause wording.
-- **Expedited-categories corpus ingestion** — the expedited-category
-  list is not yet ingested as committed corpus.
+- **D4** — advisory required-docs gap behavior (a missing-doc outcome
+  surfaces but does not block Stage 4 completion).
+- **G7** — signal consent clause wording, now concrete: the export
+  bundle gained steer counts and input-mode histograms, and the clause
+  version is pinned by a test.
+- **C1** — one real de-identified submission per review type. Still the
+  actual critical path for three of the four eval suites.
+- **Expedited-categories corpus ingestion** — not yet committed corpus.
 - **G4 sub-questions 2–5** — per-kind retention windows,
   tombstone-after-determination, PHI tier, sweep cadence (shipped with
   documented defaults).

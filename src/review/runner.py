@@ -55,13 +55,17 @@ from db.models import (
 )
 from db.session import SessionLocal
 from llm import client as llm_client
+from llm.client import CallContext
 from llm.parsing import try_parse_payload
 from llm.prompts.check_shared import CHECK_PROMPTS
+from llm.prompts.house_style import render_style_block, style_version
+from kb.retrieve import render_kb_block, retrieve_for_check
+from learning.sets import active_example_block
 from llm.providers import Provider, ProviderName
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
 from review.routing import ROUTING, ReviewRunnerError, checks_for
 from review.schemas import ReviewCheckPayload
-from settings.models import LLMSettings
+from settings.models import LLMSettings, StyleSettings
 from settings.store import SettingsGroup, get_group
 from submission_text import assemble_submission_text
 from telemetry.catalog import load_catalog
@@ -136,6 +140,7 @@ def run_review(
 
         corpus_version = current_corpus_version()
         llm_settings = cast(LLMSettings, get_group(SettingsGroup.LLM))
+        style_settings = cast(StyleSettings, get_group(SettingsGroup.STYLE))
         catalog_version = load_catalog().version
 
         failed: list[str] = []
@@ -145,7 +150,9 @@ def run_review(
                 check_id=check_id,
                 submission_text=submission_text,
                 corpus_version=corpus_version,
+                review_type=review_type,
                 llm_settings=llm_settings,
+                style_settings=style_settings,
                 catalog_version=catalog_version,
                 provider_factory=provider_factory,
             )
@@ -277,7 +284,9 @@ def _run_one_check(
     check_id: str,
     submission_text: str,
     corpus_version: str,
+    review_type: str | None,
     llm_settings: LLMSettings,
+    style_settings: StyleSettings,
     catalog_version: str,
     provider_factory: Callable[[ProviderName], Provider] | None,
 ) -> bool:
@@ -289,6 +298,38 @@ def _run_one_check(
     """
     module = CHECK_PROMPTS[check_id]
     sections, regulation_text = _load_regulation_block(check_id)
+    # House voice: shapes finding_text, which flows onward into stipulations
+    # and letters. PROMPT_VERSION names the template (which has the slot);
+    # house_style_version names what filled it on this call.
+    house_style = render_style_block(style_settings.institution_addendum)
+    house_style_version = style_version(style_settings.institution_addendum)
+
+    # Institutional context. Queried by the check's own criterion, never by the
+    # submission, so retrieval is deterministic per (check_id, review_type, KB
+    # state, model) — the same check on two submissions sees the same context.
+    # Returns [] when the KB is off, unindexed, or nothing clears min_score, in
+    # which case NO block is injected rather than a degraded one.
+    with SessionLocal() as kb_session:
+        kb_chunks = retrieve_for_check(
+            kb_session,
+            criterion=getattr(module, "CRITERION", ""),
+            where_to_look=getattr(module, "WHERE_TO_LOOK", ""),
+            review_type=review_type,
+        )
+    kb_context = render_kb_block(kb_chunks)
+    kb_references = [c.as_reference() for c in kb_chunks] or None
+
+    # Institution calibration examples: analyst corrections that a reviewer
+    # approved and published. The block was frozen at publish, so what goes in
+    # here is byte-identical to what example_set_hash names.
+    #
+    # This slot is where SME ask D1 Q4 (false-positive guidance) would ALSO
+    # land — but as a PROMPT_VERSION bump, portable to every institution. This
+    # mechanism is local-only. It supplements D1 Q4; it does not answer it.
+    with SessionLocal() as ex_session:
+        examples, example_version, example_hash = active_example_block(
+            ex_session, check_id
+        )
     payload: ReviewCheckPayload | None = None
     llm_call_id: str | None = None
     model: str | None = None
@@ -298,6 +339,9 @@ def _run_one_check(
                 submission_text=submission_text,
                 regulation_text=regulation_text,
                 corpus_version=corpus_version,
+                house_style=house_style,
+                kb_context=kb_context,
+                institution_examples=examples,
                 strict=strict,
             )
             result = llm_client.call(
@@ -309,6 +353,12 @@ def _run_one_check(
                 messages=[{"role": "user", "content": rendered}],
                 submission_id=submission_id,
                 sections_referenced=sections,
+                context=CallContext(
+                    house_style_version=house_style_version,
+                    kb_chunks_referenced=kb_references,
+                    example_set_version=example_version,
+                    example_set_hash=example_hash,
+                ),
                 max_tokens=_CHECK_MAX_TOKENS,
                 provider_factory=provider_factory,
             )
@@ -494,6 +544,43 @@ def _sync_finding(
     session.flush()
 
 
+def _humanise_kind(kind: str) -> str:
+    """`ifu_user_manual` -> `IFU / user manual`, for a human-facing sentence."""
+    special = {
+        "ifu_user_manual": "IFU / user manual",
+        "hipaa_auth": "HIPAA authorization",
+        "ib_drug_label": "investigator brochure / drug label",
+        "fda_510k_pma_order": "FDA 510(k) / PMA order",
+        "fda_ind_ide_letter": "FDA IND / IDE letter",
+    }
+    return special.get(kind, kind.replace("_", " "))
+
+
+def _join(kinds: list[str]) -> str:
+    names = [_humanise_kind(k) for k in kinds]
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + f" and {names[-1]}"
+
+
+def _describe_gaps(gaps) -> str:
+    """One or two plain sentences an analyst can act on."""
+    parts: list[str] = []
+    if gaps.missing_required:
+        parts.append(
+            f"Missing required: {_join(gaps.missing_required)}."
+        )
+    if gaps.missing_conditional:
+        parts.append(
+            f"May be required depending on the study: "
+            f"{_join(gaps.missing_conditional)}."
+        )
+    if not parts:
+        return "All documents required for this review type are attached."
+    parts.append("Advisory — this does not block the review.")
+    return " ".join(parts)
+
+
 def _run_required_docs_check(
     *,
     submission_id: str,
@@ -522,10 +609,10 @@ def _run_required_docs_check(
         outcome = "missing_conditional"
     else:
         outcome = "complete"
-    reasoning = (
-        f"missing_required={gaps.missing_required}; "
-        f"missing_conditional={gaps.missing_conditional}"
-    )
+    # Written for the analyst who reads it, not for a log. This string is
+    # rendered verbatim on the review screen; a Python repr of a list is
+    # developer output leaking into a regulatory workflow.
+    reasoning = _describe_gaps(gaps)
     with SessionLocal() as session:
         row = (
             session.query(ReviewCheck)

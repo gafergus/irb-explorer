@@ -269,6 +269,34 @@ def write_deidentified(submission_id: str, document_id: str, json_str: str) -> s
     )
 
 
+def write_kb_original(kb_document_id: str, filename: str, data: bytes) -> str:
+    """Persist an uploaded knowledge-base document.
+
+    KB documents live under their own prefix rather than `originals/` because
+    they belong to the institution, not to a submission — `Document.
+    submission_id` is NOT NULL and every helper above keys on it.
+    """
+    return get_storage_backend().put_bytes(f"kb/{kb_document_id}", filename, data)
+
+
+def write_kb_parsed(kb_document_id: str, json_str: str) -> str:
+    """Persist the parsed JSON for a KB document."""
+    return get_storage_backend().put_text(
+        f"kb/{kb_document_id}", "parsed.json", json_str
+    )
+
+
+def write_kb_deidentified(kb_document_id: str, json_str: str) -> str:
+    """Persist the de-identified JSON for a KB document.
+
+    Only this text is ever chunked and embedded — never the original. Same
+    rule `assemble_submission_text` follows for submissions.
+    """
+    return get_storage_backend().put_text(
+        f"kb/{kb_document_id}", "deidentified.json", json_str
+    )
+
+
 def write_llm_blob(text: str) -> str:
     """Write an LLM call transcript keyed by SHA-256 of the content; returns
     the digest (which is what `llm_calls.input_hash` / `output_hash` store).

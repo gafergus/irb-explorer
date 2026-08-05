@@ -9,6 +9,7 @@ confirmed is importable.
 
 from __future__ import annotations
 
+import importlib.machinery
 import importlib.util
 
 import pytest
@@ -24,12 +25,25 @@ def _clear_analyzer_cache():
 
 
 def _only(monkeypatch, *available: str) -> None:
-    """Make `find_spec` report only `available` spaCy models as installed."""
+    """Make `find_spec` report exactly `available` spaCy models as installed.
+
+    This used to delegate to the real `find_spec` for the names it wanted to
+    report as present, which meant it could only simulate a model being ABSENT.
+    Reporting one as present quietly depended on it actually being installed —
+    so `test_prefers_lg_when_the_pack_is_installed` passed only on machines
+    carrying the 560 MB en_core_web_lg pack and failed everywhere else. The
+    double now synthesises a spec, so model-resolution order is tested as the
+    pure logic it is. Tests that genuinely LOAD a model still need a real one.
+    """
     real = importlib.util.find_spec
 
     def fake(name: str, *args, **kwargs):
-        if name.startswith("en_core_web_") and name not in available:
-            return None
+        if name.startswith("en_core_web_"):
+            if name not in available:
+                return None
+            return real(name, *args, **kwargs) or importlib.machinery.ModuleSpec(
+                name, loader=None
+            )
         return real(name, *args, **kwargs)
 
     monkeypatch.setattr(presidio_pass.importlib.util, "find_spec", fake)

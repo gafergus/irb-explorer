@@ -150,6 +150,26 @@ def load_section(section_id: str) -> RegulationSection:
     return _read_file(path)
 
 
+def citation_label(section_id: str) -> str:
+    """Return the short human citation for ``section_id``.
+
+    The corpus stores a full citation (``"45 CFR 46.116 — General requirements
+    for informed consent"``); the part before the em dash is the form a reader
+    expects in running prose or a parenthetical. OHRP guidance titles carry no
+    em dash and are returned whole, because they have no shorter form.
+
+    Use this anywhere a section ID would otherwise reach a human. The raw ID
+    (``45_CFR_46.116``) is an internal key and must never appear in a letter,
+    a finding, or anything else a PI reads.
+
+    Raises ``SectionNotFound`` like :func:`load_section` — a citation that does
+    not resolve is hard constraint #1's problem, not a formatting fallback.
+    """
+    citation = load_section(section_id).citation
+    head, _, _ = citation.partition("—")
+    return head.strip() or citation.strip()
+
+
 def list_sections() -> list[str]:
     """Return all canonical section IDs present in the corpus, sorted."""
     ids: list[str] = []

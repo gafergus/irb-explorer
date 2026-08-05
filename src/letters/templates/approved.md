@@ -29,7 +29,9 @@ sme_review_status: draft_pending_review
 **IRB Number:** {{ irb_number }}
 
 **To:** {{ pi_name }}
+{%- if pi_address %}
 {{ pi_address }}
+{%- endif %}
 
 **Re:** {{ study_title }}
 
@@ -42,8 +44,8 @@ above-referenced research. The review was conducted under the
 ## Approval Period
 
 This approval is valid through **{{ approval_period_end }}**.
+{%- if continuing_review_due_date %}
 
-{% if continuing_review_due_date -%}
 A continuing review is due no later than
 **{{ continuing_review_due_date }}**. You will receive reminder notices
 prior to that date. Continuing review is the responsibility of the
@@ -85,8 +87,8 @@ This approval addresses only the IRB / human-subjects research
 requirements under 45 CFR 46. Other regulatory requirements — HIPAA,
 FDA (where applicable), institutional biosafety, conflict of interest,
 and sponsor-specific obligations — are governed separately.
+{%- if rationale %}
 
-{% if rationale -%}
 ## Notes
 
 {{ rationale }}

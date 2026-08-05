@@ -61,3 +61,12 @@ dist/
 build-x86/
 dist-x86/
 .venv-x86-lock.txt
+
+# Demo database created by scripts/seed_demo.py
+demo.db
+demo.db-wal
+demo.db-shm
+data/demo-storage/
+
+# Generated: scripts/render_md_pdf.py SME_ASKS.md
+SME_ASKS.pdf

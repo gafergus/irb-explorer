@@ -25,7 +25,10 @@ class Stipulation:
 
     seq: int
     text: str
-    citation: str  # resolved regulatory section id, e.g. "45_CFR_46.116"
+    #: Human citation as the PI reads it, e.g. "45 CFR 46.116" — already
+    #: resolved by ``corpus.loader.citation_label``. Never the internal section
+    #: ID (``45_CFR_46.116``); that is a lookup key, not something a letter says.
+    citation: str
 
 
 def format_stipulation(stip: Stipulation) -> str:

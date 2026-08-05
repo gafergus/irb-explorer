@@ -1,4 +1,6 @@
 import { useParams, Link } from "react-router-dom";
+import { PageHeader } from "@/components/AppShell";
+import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,12 +17,12 @@ import { ReviewPanel } from "@/components/ReviewPanel";
 import { DeterminationPanel } from "@/components/DeterminationPanel";
 import { StageStepper, type Stage, type StageName } from "@/components/StageStepper";
 import { useStudy, useSubmitForReview } from "@/hooks/useStudies";
-import { cn } from "@/lib/utils";
 
-const STATUS_TONE: Record<string, string> = {
-  draft: "bg-muted text-muted-foreground",
-  active: "bg-emerald-500/10 text-emerald-700",
-  closed: "bg-slate-200 text-slate-700",
+/** Study status → semantic badge. Never a raw colour: see tailwind.config.ts. */
+const STATUS_VARIANT: Record<string, BadgeVariant> = {
+  draft: "neutral",
+  active: "pass",
+  closed: "info",
 };
 
 const READY_PARSE = "done";
@@ -113,37 +115,22 @@ export default function StudyPage() {
     (reviewComplete || determinationStage.applicability === "applicable");
 
   return (
-    <div className="mx-auto max-w-5xl p-8 space-y-6">
-      <header className="flex items-baseline justify-between">
-        <div>
-          <Link
-            to="/"
-            className="text-xs text-muted-foreground hover:underline"
-          >
-            ← Dashboard
-          </Link>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            {study.title}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            PI: {study.pi_name} ·{" "}
-            <span className="font-mono">{study.id.slice(0, 8)}</span>
-          </p>
-          {study.description && (
-            <p className="mt-2 max-w-xl text-sm text-muted-foreground">
-              {study.description}
-            </p>
-          )}
-        </div>
-        <span
-          className={cn(
-            "rounded-full px-3 py-1 text-xs font-medium",
-            STATUS_TONE[study.status] ?? STATUS_TONE.draft,
-          )}
-        >
-          {study.status}
-        </span>
-      </header>
+    <div className="space-y-6">
+      <PageHeader
+        title={study.title}
+        description={`PI: ${study.pi_name} · ${study.id.slice(0, 8)}`}
+        back={{ to: "/", label: "Studies" }}
+        actions={
+          <Badge variant={STATUS_VARIANT[study.status] ?? "neutral"}>
+            {study.status}
+          </Badge>
+        }
+      />
+      {study.description && (
+        <p className="max-w-prose text-sm text-muted-foreground">
+          {study.description}
+        </p>
+      )}
 
       {!isDraft && submission && stages.length > 0 && (
         <StageStepper stages={stages} />

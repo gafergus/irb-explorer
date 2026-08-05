@@ -1,0 +1,118 @@
+# Letter rendering eval cases — SME-reviewable.
+#
+# Each case renders one determination letter through the real generator
+# (src/letters/generator.py) and compares the output byte-for-byte against the
+# golden file in golden/<id>.md. No LLM is involved: letters are Jinja renders
+# over deterministic tokens plus the analyst-authored rationale.
+#
+# To review: read the golden file, not this file. This is the input; the golden
+# is the letter a PI would receive.
+#
+# To change a letter's wording: edit src/letters/templates/*.md (SME-owned),
+# then regenerate goldens with
+#   PYTHONPATH=src .venv/bin/python -m evals.letters.run --update-golden
+# and read the diff. A golden diff you did not expect is the point of this suite.
+#
+# `as_of` pins every date token so a render is reproducible. It is not a claim
+# about when anything happened.
+#
+# `expected_lint_errors` records controlled-vocabulary violations the rendered
+# letter currently contains, inherited from its SME-owned template. An empty
+# list is the goal. A violation appearing that is NOT listed here fails CI.
+# See tests/style/test_templates_conform.py for the template-side baseline.
+
+as_of: "2026-06-15T14:30:00"
+
+cases:
+  - id: approved_expedited
+    description: >
+      Straightforward expedited approval with no stipulations. The most common
+      letter this office sends.
+    outcome: approved
+    review_type: expedited_other
+    study_title: "Sleep Quality and Mood in Adults with Treatment-Resistant Depression"
+    pi_name: "Dr. Amara Osei"
+    analyst_name: "Michale Rossano"
+    rationale: ""
+    stipulations: []
+    expected_lint_errors: [vocab.adverse_event]
+
+  - id: approved_convened_with_notes
+    description: >
+      Convened (full board) approval where the analyst added a rationale note.
+      Exercises the optional {% if rationale %} branch.
+    outcome: approved
+    review_type: convened_drug
+    study_title: "BIO 300 Phase 1 Dose Escalation"
+    pi_name: "Dr. Marcus Hawthorne"
+    analyst_name: "Melissa Scotti"
+    rationale: >
+      The IRB noted that the data and safety monitoring plan relies on the
+      existing DSMB charter, which the board reviewed and found adequate.
+    stipulations: []
+    expected_lint_errors: [vocab.adverse_event]
+
+  - id: contingent_two_stipulations
+    description: >
+      Contingent approval with two stipulations, each citing a real section.
+      Exercises stipulation rendering, numbering, and the stipulation_count
+      token in the footer.
+    outcome: contingent
+    review_type: convened_other
+    study_title: "Longitudinal Cohort Study of Adolescent Anxiety Outcomes"
+    pi_name: "Dr. Priya Raghunathan"
+    analyst_name: "Michale Rossano"
+    rationale: ""
+    stipulations:
+      - seq: 1
+        text: "Revise the consent form to describe the research-related injury provisions"
+        citation: "45_CFR_46.116"
+      - seq: 2
+        text: "Add the additional protections applicable to children to the protocol"
+        citation: "45_CFR_46.404"
+
+  - id: contingent_single_stipulation
+    description: >
+      Contingent approval with exactly one stipulation — guards singular/plural
+      handling in the footer count.
+    outcome: contingent
+    review_type: expedited_other
+    study_title: "Retrospective Chart Review of Clozapine Monitoring Adherence"
+    pi_name: "Dr. Elena Vasquez"
+    analyst_name: "Melissa Scotti"
+    rationale: ""
+    stipulations:
+      - seq: 1
+        text: "Provide the HIPAA waiver justification required for the record review"
+        citation: "45_CFR_46.116"
+
+  - id: deferred
+    description: >
+      Deferred determination. Exercises the {% if outcome == 'deferred' %}
+      branch and the resubmission_due_date token.
+    outcome: deferred
+    review_type: convened_other
+    study_title: "Pilot Trial of Transcranial Stimulation for Negative Symptoms"
+    pi_name: "Dr. Samuel Okonkwo"
+    analyst_name: "Michale Rossano"
+    rationale: >
+      The protocol does not describe how subjects who lose decisional capacity
+      during the study will be identified or how their continued participation
+      will be handled. The IRB cannot assess the adequacy of the additional
+      safeguards required at 45 CFR 46.111(b) without that description.
+    stipulations: []
+
+  - id: disapproved
+    description: >
+      Disapproved determination. Exercises the disapproved branch and the
+      reconsideration_window_days token.
+    outcome: disapproved
+    review_type: convened_other
+    study_title: "Deception Study of Peer Influence on Medication Adherence"
+    pi_name: "Dr. Kenji Watanabe"
+    analyst_name: "Melissa Scotti"
+    rationale: >
+      The proposed deception cannot be reconciled with the informed consent
+      requirements at 45 CFR 46.116, and the debriefing plan does not offer
+      subjects an opportunity to withdraw their data after disclosure.
+    stipulations: []

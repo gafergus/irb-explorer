@@ -9,9 +9,11 @@ import pytest
 from audit.log import record_event
 from audit.query import AuditFilter, build_query, count_events, fetch_page, iter_events
 from db.session import SessionLocal
+from conftest import ensure_submissions
 
 
 def _seed() -> None:
+    ensure_submissions("sub-1", "sub-2")
     record_event(event_type="juris.gate_ran", submission_id="sub-1", user_id="a@x.org")
     record_event(event_type="juris.gate_decided", submission_id="sub-1", user_id="b@x.org")
     record_event(event_type="review.check_ran", submission_id="sub-2", user_id="a@x.org")

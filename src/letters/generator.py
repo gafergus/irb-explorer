@@ -19,7 +19,7 @@ from jinja2 import Environment
 from sqlalchemy.orm import Session
 
 from config import get_settings
-from corpus.loader import SectionNotFound, load_section
+from corpus.loader import SectionNotFound, citation_label, load_section
 from db.models import (
     Determination,
     DeterminationLetter,
@@ -94,11 +94,20 @@ def _analyst_name(session: Session, det: Determination) -> str:
     return "IRB Analyst"
 
 
-def build_tokens(session: Session, det: Determination) -> dict:
+def build_tokens(
+    session: Session, det: Determination, *, now: datetime | None = None
+) -> dict:
+    """Assemble the template token dict.
+
+    ``now`` is injectable so a render is reproducible: every date token here is
+    derived from it, and ``token_values`` is persisted on the letter row. The
+    golden-file eval (``evals/letters/``) pins it; production passes nothing and
+    gets ``utcnow()``.
+    """
     sub = session.get(Submission, det.submission_id)
     study = session.get(Study, sub.study_id) if sub else None
     outcome = det.outcome or ""
-    today = datetime.utcnow()
+    today = now or datetime.utcnow()
     review_type = (sub.triage_classification if sub else None) or ""
 
     tokens: dict = {
@@ -115,8 +124,19 @@ def build_tokens(session: Session, det: Determination) -> dict:
     if outcome == "approved":
         tokens["approval_period_end"] = _fmt_date(today + timedelta(days=365))
     if outcome == "contingent":
+        # Resolve the internal section ID to its human citation before it
+        # reaches the PI. `_validate_citations` has already proven every one of
+        # these loads, so this cannot fail here.
         stips = [
-            StipView(seq=s.seq, text=s.text, citation=s.citation_section_id or "—")
+            StipView(
+                seq=s.seq,
+                text=s.text,
+                citation=(
+                    citation_label(s.citation_section_id)
+                    if s.citation_section_id
+                    else "—"
+                ),
+            )
             for s in sorted(det.stipulations, key=lambda x: x.seq)
         ]
         tokens["stipulations"] = render_stipulations(stips)
@@ -129,7 +149,9 @@ def build_tokens(session: Session, det: Determination) -> dict:
     return tokens
 
 
-def render_letter_markdown(session: Session, det: Determination) -> tuple[str, str, dict]:
+def render_letter_markdown(
+    session: Session, det: Determination, *, now: datetime | None = None
+) -> tuple[str, str, dict]:
     if det.outcome not in OUTCOME_TEMPLATE:
         raise LetterError(
             f"outcome {det.outcome!r} has no letter template (jurisdictional "
@@ -138,7 +160,7 @@ def render_letter_markdown(session: Session, det: Determination) -> tuple[str, s
     _validate_citations(det)
     template_id = OUTCOME_TEMPLATE[det.outcome]
     _, body = _load_template(template_id)
-    tokens = build_tokens(session, det)
+    tokens = build_tokens(session, det, now=now)
     markdown = _env.from_string(body).render(**tokens)
     return template_id, markdown, tokens
 

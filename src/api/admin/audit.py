@@ -138,17 +138,30 @@ def list_events(
     # raised IndexError, and `?limit=0` returned zero rows WITH a non-null
     # cursor — a "load more" loop that never terminates.
     #
-    # `{0,18}` (not `+`): a bare `\d+` let a 21-digit cursor through, and
-    # `int()` parsed it fine — but SQLite's INTEGER column is a signed
-    # 64-bit, and `seq <= <21-digit number>` raised `OverflowError` (a
-    # 500), the exact failure class this whole constraint exists to keep
-    # out. 18 digits is comfortably inside int64 range (max is 19 digits)
-    # and far beyond any real `seq`. `{0,...}` (not `{1,...}`) also admits
-    # the empty string, so a URL-synced control that renders `?cursor=`
-    # (no cursor selected) round-trips the same as omitting the param
-    # entirely — `parse_cursor` already treats `""` as "no cursor", but the
-    # old `\d+` pattern rejected it before that code ever ran.
-    cursor: Annotated[str | None, Query(pattern=r"^\d{0,18}$")] = None,
+    # The pattern bounds the cursor to the REAL domain of `audit_events.seq`
+    # rather than to a digit count. History, because the bound moved twice for
+    # the same reason:
+    #   - a bare `\d+` let a 21-digit cursor through; `int()` parsed it and
+    #     SQLite's signed-64-bit column raised OverflowError — a 500 from a
+    #     pasted URL.
+    #   - `{0,18}` fixed that on SQLite and was still wrong: `seq` is
+    #     `sa.Integer()`, which is INT4 on Postgres, so a 10-digit cursor above
+    #     2147483647 raised NumericValueOutOfRange — the same 500, one backend
+    #     over. Found the first time the suite ran against Postgres.
+    # The alternation below admits 0-9 digits, or exactly 10 digits up to
+    # 2147483647, so an out-of-range cursor is a 422 on BOTH backends.
+    # `parse_cursor` re-checks the range, since it is also called directly.
+    #
+    # The empty alternative also admits `""`, so a URL-synced control that
+    # renders `?cursor=` round-trips the same as omitting the param — an
+    # earlier `\d+` rejected that before `parse_cursor` (which treats "" as
+    # "no cursor") ever ran.
+    cursor: Annotated[
+        str | None,
+        Query(pattern=r"^(\d{0,9}|1\d{9}|20\d{8}|21[0-3]\d{7}|214[0-6]\d{6}"
+                      r"|2147[0-3]\d{5}|21474[0-7]\d{4}|214748[0-2]\d{3}"
+                      r"|2147483[0-5]\d{2}|21474836[0-3]\d|214748364[0-7])$"),
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> EventsPage:
     with SessionLocal() as s:

@@ -11,10 +11,12 @@ from telemetry.catalog import load_catalog
 from telemetry.models import (
     ALLOWED_STR_FIELDS,
     PROSE_FIELD_NAMES,
+    PROSE_FIELD_SUFFIXES,
     DispositionAction,
     SuggestionDispositioned,
     SuggestionSurfaced,
     annotation_contains_forbidden_str,
+    is_prose_field_name,
 )
 
 # ---------------------------------------------------------------------------
@@ -108,10 +110,95 @@ class TestContentFreeInvariant:
         """No field whose name suggests free text may exist on any event model."""
         for model in _EVENT_MODELS:
             for field_name in model.model_fields:
-                assert field_name not in PROSE_FIELD_NAMES, (
-                    f"{model.__name__}.{field_name} matches a prose-field name "
-                    f"({PROSE_FIELD_NAMES!r}). Content-free invariant violated."
+                assert not is_prose_field_name(field_name), (
+                    f"{model.__name__}.{field_name} reads as a prose field. "
+                    "Content-free invariant violated."
                 )
+
+    @pytest.mark.parametrize(
+        "field_name",
+        [
+            # exact names
+            "note",
+            "rationale",
+            "summary",
+            "transcript",
+            "feedback",
+            "situation",
+            "correct_behavior",
+            "steer",
+            # suffixes — the gap exact-name matching left open
+            "feedback_text",
+            "chunk_text",
+            "example_text",
+            "modified_text",
+            "analyst_note",
+            "review_comment",
+            "evidence_excerpt",
+            "audio_transcript",
+        ],
+    )
+    def test_prose_names_and_suffixes_are_rejected(self, field_name: str) -> None:
+        assert is_prose_field_name(field_name)
+
+    @pytest.mark.parametrize(
+        "field_name",
+        [
+            "suggestion_id",
+            "suggestion_version",
+            "outcome_code",
+            "reason_code",
+            "reason_codes",
+            "llm_call_id",
+            "model",
+            "latency_to_action_ms",
+            "element_type",
+            "input_mode",
+            "steer_given",
+            "steer_round",
+            "context",  # not a prose name; "_text"-free and not in the set
+        ],
+    )
+    def test_identifier_names_are_permitted(self, field_name: str) -> None:
+        assert not is_prose_field_name(field_name)
+
+    def test_prose_check_is_case_insensitive(self) -> None:
+        assert is_prose_field_name("Feedback_Text")
+        assert is_prose_field_name("NOTE")
+
+    def test_prose_vocabularies_are_populated_and_lowercase(self) -> None:
+        """Guard the lists themselves — an empty set would vacuously pass."""
+        assert len(PROSE_FIELD_NAMES) >= 14
+        assert all(name == name.lower() for name in PROSE_FIELD_NAMES)
+        assert "_text" in PROSE_FIELD_SUFFIXES
+        assert all(s.startswith("_") and s == s.lower() for s in PROSE_FIELD_SUFFIXES)
+
+    def test_tuple_of_str_is_rejected_by_the_walker(self) -> None:
+        """``tuple[str, ...]`` must not be used on an event model.
+
+        ``get_args()`` yields ``(str, Ellipsis)``; ``Ellipsis`` matches no
+        permitted branch and falls through to forbidden. Any new list-shaped
+        field must be ``list[str]`` (allowlisted) or ``list[SomeStrEnum]``.
+        This test pins the behaviour so the reason is discoverable.
+        """
+
+        class _M(BaseModel):
+            codes: tuple[str, ...]
+
+        allowed = {_M: frozenset({"codes"})}
+        assert annotation_contains_forbidden_str(
+            tuple[str, ...], _M, "codes", allowed
+        ), "tuple[str, ...] is not usable here — use list[str]"
+
+    def test_list_of_str_is_permitted_when_allowlisted(self) -> None:
+        class _M(BaseModel):
+            codes: list[str]
+
+        allowed = {_M: frozenset({"codes"})}
+        assert not annotation_contains_forbidden_str(
+            list[str], _M, "codes", allowed
+        )
+        assert annotation_contains_forbidden_str(list[str], _M, "other", allowed)
 
     def test_extra_forbid(self) -> None:
         """Passing an unknown kwarg must raise ValidationError."""

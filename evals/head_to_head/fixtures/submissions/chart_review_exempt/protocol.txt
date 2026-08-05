@@ -1,0 +1,23 @@
+PROTOCOL — Retrospective Chart Review of Clozapine Monitoring Adherence
+
+1. Objective
+To describe adherence to absolute neutrophil count monitoring among adults
+prescribed clozapine at this institution between 2019 and 2023.
+
+2. Design
+Retrospective review of existing electronic health record data. No contact
+with patients. No intervention.
+
+3. Data
+Investigators receive a dataset from the institutional data warehouse
+containing dates of dispensing, laboratory values, and age band. No names,
+medical record numbers, dates of birth, or addresses are provided. The
+honest broker retains the coding key and does not release it to the study
+team under any circumstance.
+
+4. Analysis
+Descriptive statistics of monitoring intervals against the labelled schedule.
+
+5. Risks
+The only foreseeable risk is loss of confidentiality, mitigated by the
+de-identified dataset and institutional encrypted storage.

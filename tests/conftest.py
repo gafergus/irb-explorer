@@ -37,14 +37,114 @@ def bio300_pdf() -> Path:
     return fixture_or_skip(PROTOCOLS / "NCT04650555_BIO300.pdf")
 
 
+#: Set to a Postgres URL to run the whole suite against Postgres instead of
+#: SQLite. `make test-pg` sets it; CI sets it against a service container.
+#:
+#: The product targets both, and until 2026-08 only SQLite was ever exercised —
+#: which meant the Postgres-specific code paths (notably the `SELECT ... FOR
+#: UPDATE` branch in audit/chain.py) were reviewed but had literally never run.
+#: "Ready" is not the same as "works".
+PG_TEST_URL_ENV = "TEST_DATABASE_URL"
+
+
+def _postgres_url() -> str | None:
+    url = os.environ.get(PG_TEST_URL_ENV, "").strip()
+    return url or None
+
+
+def running_on_postgres() -> bool:
+    return _postgres_url() is not None
+
+
+@pytest.fixture(scope="session")
+def _pg_schema_ready() -> Iterator[None]:
+    """Migrate the Postgres test database ONCE per session.
+
+    Per-test migrations are the SQLite strategy and are fine there (a fresh
+    file costs nothing). On Postgres, 21 migrations x 1200 tests is not a
+    trade anyone would make, so the schema is built once and tables are
+    truncated between tests instead.
+    """
+    url = _postgres_url()
+    if url is None:
+        yield
+        return
+
+    prev = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = url
+    from db.session import reset_engine
+
+    reset_engine()
+    _drop_everything(url)
+    _apply_migrations()
+    yield
+    if prev is None:
+        os.environ.pop("DATABASE_URL", None)
+    else:
+        os.environ["DATABASE_URL"] = prev
+
+
+def _drop_everything(url: str) -> None:
+    """Start from nothing, so a stale schema cannot mask a broken migration."""
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    engine.dispose()
+
+
+def _truncate_all(url: str) -> None:
+    """Empty every table between tests, preserving the migrated schema."""
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        names = [
+            row[0]
+            for row in conn.execute(
+                text(
+                    "SELECT tablename FROM pg_tables "
+                    "WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
+                )
+            )
+        ]
+        if names:
+            quoted = ", ".join(f'public."{n}"' for n in names)
+            conn.execute(text(f"TRUNCATE {quoted} RESTART IDENTITY CASCADE"))
+        # Migration 0018 seeds the singleton chain head, and truncation removes
+        # it. Restore it so every test starts from the state a freshly migrated
+        # database is in — without this, `lock_head` takes its
+        # "DB predating migration 0018" branch, which is not the code any real
+        # deployment runs.
+        conn.execute(
+            text(
+                "INSERT INTO audit_chain_head (id, head_hash, seq, updated_at) "
+                "VALUES (1, :head, 0, CURRENT_TIMESTAMP) "
+                "ON CONFLICT (id) DO UPDATE SET head_hash = :head, seq = 0"
+            ),
+            {"head": "0" * 64},
+        )
+    engine.dispose()
+
+
 @pytest.fixture(autouse=True)
-def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    """Point every test at a fresh SQLite file with all migrations applied.
+def isolated_database(
+    tmp_path_factory: pytest.TempPathFactory,
+    _pg_schema_ready: None,
+) -> Iterator[Path]:
+    """Point every test at a clean database with all migrations applied.
+
+    SQLite (default): a fresh file per test.
+    Postgres (TEST_DATABASE_URL set): one migrated database, truncated between
+    tests. Both give a test an empty schema; only the mechanism differs.
 
     Without this, tests pollute the developer's working irb_explorer.db and
     cross-contaminate each other. The fixture is autouse so we don't have to
     remember to opt in.
     """
+    pg_url = _postgres_url()
     db_path = tmp_path_factory.mktemp("irb-test-db") / "test.db"
     storage_dir = tmp_path_factory.mktemp("irb-test-storage")
 
@@ -52,7 +152,7 @@ def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
     prev_storage = os.environ.get("STORAGE_DIR")
     prev_key = os.environ.get("SETTINGS_ENCRYPTION_KEY")
     prev_auth = os.environ.get("AUTH_ENABLED")
-    os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
+    os.environ["DATABASE_URL"] = pg_url or f"sqlite:///{db_path}"
     os.environ["STORAGE_DIR"] = str(storage_dir)
     os.environ.setdefault("ANTHROPIC_API_KEY", "test-stub-key")
     # Default: existing route tests should not need to construct OIDC
@@ -77,17 +177,36 @@ def isolated_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
     from db.session import reset_engine
 
     reset_engine()
+    # The storage backend is module-level cached, same as the engine and the
+    # Fernet key. Without this reset it keeps pointing at the FIRST test's
+    # STORAGE_DIR for the whole session, so blobs written by a later test land
+    # somewhere that test cannot read back.
+    try:
+        from ingest.storage import reset_storage_backend
+
+        reset_storage_backend()
+    except ImportError:
+        pass
     try:
         from settings.store import reset_fernet_cache
 
         reset_fernet_cache()
     except ImportError:
         pass
-    _apply_migrations()
+    if pg_url:
+        _truncate_all(pg_url)
+    else:
+        _apply_migrations()
 
     yield db_path
 
     reset_engine()
+    try:
+        from ingest.storage import reset_storage_backend
+
+        reset_storage_backend()
+    except ImportError:
+        pass
     try:
         from settings.store import reset_fernet_cache
 
@@ -125,3 +244,41 @@ def _apply_migrations() -> None:
     cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
     cfg.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])
     command.upgrade(cfg, "head")
+
+
+def ensure_submissions(*submission_ids: str) -> None:
+    """Create Study + Submission rows for the given ids, if absent.
+
+    `audit_events.submission_id` is a real foreign key. Tests used to record
+    events against invented ids like "sub-1" and passed, because SQLite ships
+    with foreign-key enforcement OFF and nothing turned it on. Running the
+    suite against Postgres for the first time (2026-08-04) surfaced that as a
+    wall of IntegrityErrors — and the fix was in product code
+    (`PRAGMA foreign_keys=ON`), not here.
+
+    Tests that want an audit event tied to a submission now have to have one.
+    Cheap, and it means the fixtures describe a state the database would
+    actually permit.
+    """
+    from db.models import Study, StudyStatus, Submission, SubmissionKind
+    from db.session import SessionLocal
+
+    with SessionLocal() as session:
+        for submission_id in submission_ids:
+            if session.get(Submission, submission_id) is not None:
+                continue
+            study = Study(
+                title=f"fixture study for {submission_id}",
+                pi_name="Fixture PI",
+                status=StudyStatus.ACTIVE,
+            )
+            session.add(study)
+            session.flush()
+            session.add(
+                Submission(
+                    id=submission_id,
+                    study_id=study.id,
+                    kind=SubmissionKind.INITIAL,
+                )
+            )
+        session.commit()
