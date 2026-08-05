@@ -58,15 +58,22 @@ export default function SignInPage() {
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       {/* --- the claim ---------------------------------------------------- */}
-      <div className="relative hidden overflow-hidden bg-primary lg:block">
+      {/* Fixed ink navy rather than bg-primary: --primary is LIFTED in dark
+          mode for legibility on a dark ground, which turned this panel pale
+          blue and inverted the whole dark-panel/light-form contrast. The
+          claim panel is always ink; only the form side follows the theme. */}
+      <div
+        className="relative hidden overflow-hidden lg:block"
+        style={{ backgroundColor: "hsl(211 55% 20%)", color: "white" }}
+      >
         <AuroraField className="pointer-events-none absolute inset-0 opacity-60" />
         <Guilloche
-          className="pointer-events-none absolute -left-24 top-1/2 h-[42rem] w-[42rem] -translate-y-1/2 text-primary-foreground"
+          className="pointer-events-none absolute -left-24 top-1/2 h-[42rem] w-[42rem] -translate-y-1/2 text-white"
           opacity={0.28}
           seed={3}
           animate
         />
-        <div className="relative z-10 flex h-full flex-col justify-between p-12 text-primary-foreground">
+        <div className="relative z-10 flex h-full flex-col justify-between p-12 text-white">
           <span className="font-heading text-lg font-semibold">IRB Explorer</span>
           <div>
             <h1 className="max-w-md font-heading text-4xl leading-tight">
