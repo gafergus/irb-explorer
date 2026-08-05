@@ -808,6 +808,16 @@ algorithm at this N, not a compromise. With no embedding pack installed,
 documents still ingest and chunks still store; retrieval returns nothing
 and the prompt gets **no KB block at all**, never a degraded one.
 
+> **Known gap: the embedding pack is macOS-only.** `corpus/ml_packs.yaml`
+> publishes `darwin-arm64` and `darwin-x86_64` and no Linux entry, so on
+> the Docker deployment the knowledge base ingests and chunks but can
+> never become searchable. That's the designed no-pack behaviour rather
+> than a failure, but the server deployment is the multi-user one and so
+> the install that most wants a KB. Nothing blocks the fix —
+> `onnxruntime` and `tokenizers` both ship manylinux wheels — it just
+> needs a pack built and checksummed. Marked `OPEN` in
+> `src/kb/embed.py`. Found when CI first ran on Linux.
+
 ### The learning loop (`src/learning/`)
 
 `element_feedback` → `example_candidates` (an admin-reviewed queue) →

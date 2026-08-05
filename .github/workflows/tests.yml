@@ -35,6 +35,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
+          # De-identification needs a spaCy model, and it is not a pip
+          # dependency — it installs through spacy's own downloader. Without
+          # this, nine de-id tests fail on any machine that has never run the
+          # app. Mirrors `make install`.
+          python -m spacy download en_core_web_sm
       - name: Run suite
         env:
           PYTHONPATH: src
@@ -71,6 +76,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
+          # De-identification needs a spaCy model, and it is not a pip
+          # dependency — it installs through spacy's own downloader. Without
+          # this, nine de-id tests fail on any machine that has never run the
+          # app. Mirrors `make install`.
+          python -m spacy download en_core_web_sm
       - name: Run suite against Postgres
         env:
           PYTHONPATH: src

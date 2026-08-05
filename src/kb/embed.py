@@ -39,6 +39,17 @@ from mlpacks.paths import complete_marker, pack_dir
 log = logging.getLogger(__name__)
 
 #: Pack id in ``corpus/ml_packs.yaml``.
+#:
+#: OPEN — LINUX HAS NO EMBEDDING PACK. The catalog publishes darwin-arm64 and
+#: darwin-x86_64 only, so on the Docker deployment ``embedding_capability()``
+#: always returns "does not support this platform" and the knowledge base can
+#: never become searchable there. Documents still ingest and chunk; retrieval
+#: simply returns nothing, which is the designed no-pack behaviour rather than a
+#: crash. But the server deployment is the multi-user one, so this is the
+#: install that most needs the KB. Surfaced by CI running on Linux for the first
+#: time (2026-08-05). Publishing a linux-x86_64 entry is the fix; onnxruntime
+#: and tokenizers both ship manylinux wheels, so nothing blocks it but the
+#: build-and-checksum step.
 EMBED_PACK_ID = "embed-bge-small"
 
 #: Path INSIDE the pack to the ONNX model directory. Always an explicit local

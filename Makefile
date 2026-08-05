@@ -8,10 +8,17 @@ UVICORN := $(VENV)/bin/uvicorn
 PYTEST := $(VENV)/bin/pytest
 ALEMBIC := $(VENV)/bin/alembic
 
+# The spaCy model is a real dependency of de-identification, but it is not a
+# pip dependency — it installs via spacy's own downloader. Leaving it out meant
+# a fresh clone failed nine de-id tests with "No spaCy model available", while
+# every machine that had ever run the app looked fine. en_core_web_sm is the
+# floor the shipped app falls back to; en_core_web_lg is the preferred model and
+# is delivered as an optional ML pack, so it is deliberately NOT installed here.
 install:
 	test -d $(VENV) || $(PYTHON) -m venv $(VENV)
 	$(PIP) install --upgrade pip
 	$(PIP) install -e ".[dev]"
+	$(PY) -m spacy download en_core_web_sm
 
 dev:
 	AUTH_ENABLED=false BOOTSTRAP_ADMIN_EMAIL=dev@local $(UVICORN) app:create_app --factory --reload --host 127.0.0.1 --port 8000 --app-dir src
