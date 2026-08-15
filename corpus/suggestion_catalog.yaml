@@ -148,6 +148,18 @@ suggestions:
       - fail_minor
       - not_applicable
 
+  # Added 2026-08-15 — SME final answer packet, ask 1.1 Q3.
+  review.check.limited_irb_review:
+    description: >-
+      Whether an exempt category triggers limited IRB review under
+      45 CFR 46.111(a)(7)/(a)(8), and whether the submission carries the
+      elements that review requires.
+    outcome_codes:
+      - pass
+      - fail_major
+      - fail_minor
+      - not_applicable
+
   review.check.subpart_b_applicability:
     description: "Whether Subpart B (pregnant women/fetuses/neonates) applies."
     outcome_codes:

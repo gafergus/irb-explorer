@@ -49,6 +49,7 @@ import {
 } from "@/components/ElementFeedback";
 import { useElementHistory } from "@/hooks/useFeedback";
 import { ContextDisclosure } from "@/components/ContextDisclosure";
+import { useCallContext } from "@/hooks/useKB";
 import { CitedBlock, EvidenceQuote } from "@/components/CitedBlock";
 import { ConfidenceBadge, ReasonCodeSelect } from "@/components/review-shared";
 
@@ -62,8 +63,9 @@ type Severity = FindingOut["severity"];
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 /** check_id → human label (with the governing citation). The eight §46.111
- *  checks plus the two pathway-eligibility checks. Source of truth for which
- *  ids exist: src/review/routing.py ROUTING. */
+ *  checks, the two pathway-eligibility checks, and limited IRB review. Source
+ *  of truth for which ids exist: src/review/routing.py ROUTING — where, since
+ *  2026-08-15, EVERY review type walks the eight §46.111 checks. */
 const CHECK_LABELS: Record<string, string> = {
   risks_minimized: "Risks minimized (§46.111(a)(1))",
   risks_reasonable_to_benefits:
@@ -79,6 +81,7 @@ const CHECK_LABELS: Record<string, string> = {
     "Vulnerable populations protections (§46.111(b))",
   exempt_eligibility: "Exempt eligibility (§46.104)",
   expedited_eligibility: "Expedited eligibility (§46.110)",
+  limited_irb_review: "Limited IRB review (§46.111(a)(7)–(a)(8))",
 };
 
 /** "45_CFR_46.111(a)(4)" → "§46.111(a)(4)" for the margin. */
@@ -112,6 +115,31 @@ function OutcomeBadge({ outcome }: { outcome: CheckOutcome }) {
       )}
     >
       {OUTCOME_LABEL[outcome]}
+    </span>
+  );
+}
+
+/**
+ * "This check also read some of your own documents."
+ *
+ * SME ask 6.3 Q2 (2026-08-15) asked whether it would help or hurt for a
+ * finding to note that institutional precedent informed it — "Helps." So it
+ * sits in the gutter beside the outcome rather than being something an
+ * analyst has to open the provenance panel to discover.
+ *
+ * What it deliberately does NOT do is say what the documents said. That would
+ * be summarising local practice as though it were a recommendation, which is
+ * the one thing this whole disclosure surface is built to avoid. It says
+ * "look", not "and therefore".
+ */
+function InstitutionalContextChip({ count }: { count: number }) {
+  if (count < 1) return null;
+  return (
+    <span
+      className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+      title={`This check was also given ${count} passage${count === 1 ? "" : "s"} from your institution's own documents. Open "What this check was given" to read them.`}
+    >
+      Institutional context · {count}
     </span>
   );
 }
@@ -174,8 +202,13 @@ function RequiredDocsCard({ docs }: { docs: RequiredDocsOut }) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <CardTitle>Document completeness</CardTitle>
+            {/* SME ask 7.5: "I don't want users seeing phrases like 'advisory
+                — this does not block the review.'" What the software will or
+                will not do with a gap is not the analyst's problem to read
+                about; where the decision lands is. */}
             <CardDescription className="mt-1">
-              Advisory — surfaced for the determination, does not block review.
+              What is attached, and what the review type expects. The gap is
+              yours to weigh at the determination.
             </CardDescription>
           </div>
           <span
@@ -562,9 +595,18 @@ interface CheckCardProps {
 
 function CheckCard({ check, finding, submissionId, studyId }: CheckCardProps) {
   // Provenance must be visible without expanding anything: a finding whose
-  // history is hidden is worse than one with no history. See SME ask SP1.
+  // history is hidden is worse than one with no history.
   const history = useElementHistory(submissionId, "review_check", check.id);
   const steerRound = history.data?.current_revision ?? 0;
+
+  // Whether this check saw any of the institution's own documents.
+  //
+  // SME ask 6.3 Q2 (2026-08-15) asked whether it would help or hurt for a
+  // finding to note that institutional precedent informed it. The answer was
+  // "Helps." So it is a chip in the gutter next to the outcome, not something
+  // an analyst has to open the provenance panel to discover.
+  const callContext = useCallContext(check.llm_call_id ?? null);
+  const kbChunkCount = callContext.data?.kb_chunks?.length ?? 0;
 
   return (
     <Card>
@@ -581,6 +623,7 @@ function CheckCard({ check, finding, submissionId, studyId }: CheckCardProps) {
               <OutcomeBadge outcome={check.outcome} />
               <ConfidenceBadge confidence={check.confidence} />
               <SteeredBadge revision={steerRound} />
+              <InstitutionalContextChip count={kbChunkCount} />
               {check.prompt_version && (
                 <code className="text-[11px] text-muted-foreground">
                   {check.prompt_version}

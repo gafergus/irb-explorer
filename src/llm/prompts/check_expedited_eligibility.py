@@ -2,16 +2,10 @@
 
 engineering v1 — D1 'where to look' guidance is SME-approved
 (SME, 2026-06-08, 'Agree with the additions'); the D1
-Q4 false-positives guidance is pending and will land as a PROMPT_VERSION
-bump. # OPEN: SME asks D1 Q4 (false-positive guidance).
-#
-# NOTE, so the mechanism does not quietly close the ask: an institution can
-# now publish local calibration examples that land in the
-# `institution_examples` slot of the shared user prompt (src/learning/).
-# That is layer (a) — local only. D1 Q4 is layer (b) and must still land HERE
-# as a PROMPT_VERSION bump, so every institution benefits. If each site
-# reinvents false-positive guidance through the example mechanism, the shipped
-# product never improves and this ask dies unanswered.
+Q4 false-positive guidance ANSWERED 2026-08-15 (SME final answer packet,
+ask 2.2) and encoded in DO_NOT_FLAG below. The SME answered generally, for
+any IRB, on explicit request — so it ships here in the product prompt rather
+than in an institution addendum.
 
 # OPEN: expedited-review categories list (1998 FR notice) not yet in the
 # pinned corpus — until ingested the model cannot verify category
@@ -27,7 +21,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_expedited_eligibility"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 CHECK_ID = "expedited_eligibility"
 CITATION_IDS = ["45_CFR_46.110"]
 
@@ -55,11 +49,24 @@ regulation text. When eligibility turns on category membership, say so in
 reasoning and cap confidence at medium.
 """
 
+DO_NOT_FLAG = (
+    "- Eligibility for expedited review is a pathway question, not a "
+    "quality one. A study that fits an expedited category can still have "
+    "deficiencies against the § 46.111 criteria — those belong to the "
+    "criteria checks, which run on this submission too, and will be raised "
+    "there. Do not fail this check for them.\n"
+    "- 'Minimal risk' means the probability and magnitude of harm are no "
+    "greater than those ordinarily encountered in daily life or in routine "
+    "physical or psychological examinations. Judge against that standard, "
+    "not against whether the study feels consequential."
+)
+
 SYSTEM = (
     check_shared.build_system(
         check_label=CHECK_LABEL,
         criterion=CRITERION,
         where_to_look=WHERE_TO_LOOK,
+        do_not_flag=DO_NOT_FLAG,
     )
     + _CATEGORIES_CAVEAT
 )

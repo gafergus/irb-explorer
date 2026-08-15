@@ -16,7 +16,6 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
-import { TypeScaleControl } from "@/components/TypeScale";
 import type { components } from "@/api/types.gen";
 
 type AppInfo = components["schemas"]["AppInfo"];
@@ -135,7 +134,10 @@ export function AppShell() {
 
           <div className="ml-auto flex items-center gap-3">
             <CorpusPin />
-            <TypeScaleControl />
+            {/* No text-size control. SME ask 7.6 Q4 (2026-08-15), asked
+                whether it was worth having or clutter: "Clutter."
+                Browser and OS zoom remain; see components/TypeScale.tsx,
+                which is kept but unmounted. */}
             <button
               type="button"
               onClick={toggle}

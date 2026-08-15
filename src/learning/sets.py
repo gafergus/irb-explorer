@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from audit.log import record_event
 from db.models import CandidateStatus, ExampleCandidate, ExampleSet, ExampleSetMember
+from learning.policy import assert_learning_enabled
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +83,13 @@ def publish_example_set(
     Refuses on the first candidate that is not approved, not PHI-cleared, or
     belongs to a different check. Publishing deactivates the previous set —
     exactly one set per check is ever active.
+
+    Refuses outright while the learning loop is disabled (SME ask 4.2).
+    Publication is the act the SME declined — it is the point where words
+    written about one submission enter every future review — so this is the
+    gate that matters most.
     """
+    assert_learning_enabled()
     if not candidate_ids:
         raise ExampleSetError("an example set needs at least one candidate")
 

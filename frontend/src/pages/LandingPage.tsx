@@ -137,20 +137,19 @@ export default function LandingPage() {
             className="max-w-4xl font-heading text-5xl leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl"
             style={rise(70)}
           >
-            Pre-review that
+            Every submission, against
             <br />
-            <span className="italic text-primary">shows its working.</span>
+            <span className="italic text-primary">every criterion.</span>
           </h1>
 
           <p
             className="mt-7 max-w-2xl text-lg leading-relaxed text-muted-foreground"
             style={rise(150)}
           >
-            An advisory pipeline for IRB analysts. It reads the submission,
-            applies the approval criteria one at a time against pinned
-            regulation, and hands every judgement to a person — with the
-            evidence, the citation, and an audit trail that can be verified
-            after the fact.
+            Each submission is read against the approval criteria at
+            45&nbsp;CFR&nbsp;46.111, one criterion at a time, against a pinned
+            copy of the regulation. Every finding carries the passage it rests
+            on and a citation that resolves. Every judgement is an analyst's.
           </p>
 
           <div className="mt-10 flex flex-wrap items-center gap-3" style={rise(230)}>

@@ -7,8 +7,10 @@ import pytest
 from style.lint import (
     has_errors,
     line_number,
+    lint_evidence_excerpt,
     lint_markdown,
     lint_prose,
+    lint_quotable,
     mask_non_prose,
     summarize,
 )
@@ -24,7 +26,6 @@ from style.vocabulary import RULES, get_rule, rule_codes
         ("The study poses no risk to subjects.", "vocab.no_risk"),
         ("There are no risks associated with the survey.", "vocab.no_risk"),
         ("This is a high risk protocol.", "vocab.high_risk"),
-        ("A low risk chart review.", "vocab.low_risk"),
         ("Report any adverse event to the IRB.", "vocab.adverse_event"),
         ("Serious adverse events must be reported.", "vocab.adverse_event"),
     ],
@@ -33,6 +34,20 @@ def test_banned_terms_flag_as_errors(text: str, code: str) -> None:
     flags = lint_prose(text)
     assert code in {f.code for f in flags}
     assert has_errors(flags)
+
+
+def test_low_risk_flags_as_a_warning_not_an_error() -> None:
+    """SME ask 3.4 Q3 (2026-08-15): "'Low risk' is not an official IRB
+    determination. Something could be described in a protocol as 'low risk'
+    though."
+
+    Both halves are encoded: the rule still fires (it is not a determination),
+    at warning severity (it is legitimate description). An error here would
+    make correct prose unsendable.
+    """
+    flags = lint_prose("A low risk chart review.")
+    assert "vocab.low_risk" in {f.code for f in flags}
+    assert not has_errors(flags)
 
 
 @pytest.mark.parametrize(
@@ -198,3 +213,63 @@ def test_get_rule_round_trips() -> None:
 def test_empty_input_is_clean() -> None:
     assert lint_prose("") == []
     assert lint_markdown("") == []
+
+
+# --- quoted text is never linted (SME ask 3.4 Q6, 2026-08-15) ----------------
+#
+# Asked which legitimate IRB phrases contain the banned words, the SME
+# answered: "I am not sure what this is getting at – investigators need to be
+# able to describe the risks of their study." That is the rule. An analyst
+# quoting a protocol is reporting words, not choosing them, and a linter that
+# flags them is one analysts learn to skim past — which costs more than the
+# rule is worth.
+
+
+def test_a_quoted_protocol_phrase_is_not_flagged() -> None:
+    flagged = lint_quotable(
+        'The protocol states "this is a low risk chart review", which does not '
+        "match the procedures described in section 4."
+    )
+    assert flagged == []
+
+
+def test_the_analysts_own_words_are_still_flagged() -> None:
+    """The exemption is for quotation, not for the whole field."""
+    flags = lint_quotable("This is a low risk chart review.")
+    assert "vocab.low_risk" in {f.code for f in flags}
+
+
+def test_only_the_quoted_span_is_exempt() -> None:
+    """A quotation does not silence the sentence around it."""
+    flags = lint_quotable(
+        'The investigator writes "no risk of bleeding"; the protocol is a '
+        "high risk study."
+    )
+    codes = {f.code for f in flags}
+    assert "vocab.high_risk" in codes
+    assert "vocab.no_risk" not in codes
+
+
+def test_curly_quotes_are_honoured() -> None:
+    assert lint_quotable("The protocol says “a high risk cohort”.") == []
+
+
+def test_an_unpaired_quote_cannot_silence_the_document() -> None:
+    """A single stray quote must not swallow everything after it — that would
+    turn one typo into a silent lint."""
+    flags = lint_quotable(
+        'The protocol says "this is fine.\n\nThe study is a high risk trial.'
+    )
+    assert "vocab.high_risk" in {f.code for f in flags}
+
+
+def test_an_evidence_excerpt_is_never_linted() -> None:
+    """It is a verbatim protocol quotation in its entirety."""
+    assert lint_evidence_excerpt("This is a high risk, no risk study.") == []
+
+
+def test_lint_prose_still_lints_quotes() -> None:
+    """The unquoted linter is unchanged — templates and house copy quote
+    nothing and should be held to the full rules."""
+    flags = lint_prose('The protocol states "this is a high risk study".')
+    assert "vocab.high_risk" in {f.code for f in flags}

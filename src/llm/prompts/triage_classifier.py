@@ -13,9 +13,32 @@ products, IND-exempt, off-label, SaMD) and no carve-out for standard
 equipment used as a tool. v2 reframes the split around "under study or
 used as an intervention" and adds an explicit exclusions block plus the
 parallel drug carve-out.
-# OPEN: C2 amendment — the tool/intervention exclusions below are
-# engineering-drafted from the SME's blood-pressure-cuff report, not
-# from the C2 answer packet. Needs SME ratification (SME_ASKS C2.4).
+
+v3 (2026-08-15) — SME final answer packet (MR edits 08.15.26), ask 1.2.
+The exclusions are RATIFIED, with three amendments the SME supplied:
+
+1. Terminology. "Approved device used in accordance with its labeling" is
+   the SME's phrasing and replaces "standard, commercially available …
+   within its cleared labeling". The SME's clarification matters: such a
+   device "could either be the focus of the clinical investigation (i.e.
+   'under study') or not", so the labeling status is NOT the
+   discriminator — whether the device is being evaluated for safety
+   and/or efficacy is.
+2. Scope. "Important to note that this will apply to all clients, and will
+   not be institution-specific." The exclusion list is product policy, not
+   an institution setting.
+3. New drug rule. "best practice would be that if the data are being
+   collected to support an application to FDA (i.e. to support a new
+   indication, etc.), the FDA (drug) regulations should be applied to the
+   research" — this overrides the covariate/standard-of-care carve-outs.
+
+The MRI research-mode case was ratified outright ("Yes, that's 100%
+correct"), with the SME adding the consequence: such a device "needs a
+device 'determination'", most likely a non-significant-risk determination.
+
+Not resolved: the "could it be swapped for an equivalent commercial
+product" test (ask 1.2 Q4 — "I need more information on this one"). It is
+retained as an internal heuristic; the SME ask cycle has closed.
 
 # OPEN: validated against Claude only — non-Anthropic providers (OpenAI/Azure)
 # will need SME validation before this prompt is trusted under those
@@ -30,7 +53,7 @@ regulation text.
 from __future__ import annotations
 
 PROMPT_ID = "triage_classifier"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 # OPEN: expedited-review categories list (1998 FR notice) not yet in pinned corpus —
 # per SME (A2.3 resolved) it belongs with the CFR corpus; until ingested the model
@@ -127,9 +150,11 @@ split and the subpart flags:
 The four rules above are INCLUSIONS. These are the exclusions, and they
 are just as binding.
 
-A standard, commercially available device used as a TOOL — operated
-within its cleared labeling, not itself under study — does NOT make this
-a device study. Classify "_other".
+An APPROVED DEVICE USED IN ACCORDANCE WITH ITS LABELING may or may not be
+the focus of the investigation. Labeling status is not the discriminator.
+The discriminator is this: is the device being evaluated for its safety
+and/or its efficacy? If it is, it is under study — the device pathway. If
+it is not, it is a measurement tool — classify "_other".
 
 Not the device pathway:
   - A blood pressure cuff, thermometer, pulse oximeter, scale, or
@@ -147,9 +172,18 @@ it is:
   - a routine adjunct not under study (saline flush, topical anesthetic
     for a routine blood draw).
 
-The test in both cases: could this item be swapped for any equivalent
-commercial product without changing the research question? If yes, it is
-a tool, not an intervention — classify "_other".
+THE FDA-APPLICATION OVERRIDE. The drug carve-outs above do not apply when
+the study's data are being collected to support an application to FDA —
+to support a new indication, a labeling change, or any other submission.
+Where the protocol says or plainly implies that, apply the FDA drug
+regulations: classify "_drug" even if the drug would otherwise have been
+background, standard of care, or an adjunct.
+
+Internal heuristic when the above leaves the case genuinely open: could
+this item be swapped for any equivalent commercial product without
+changing the research question? If yes, it is a tool, not an intervention.
+Do not state this test in reasoning — it is a way of thinking, not a
+regulatory standard.
 
 Getting this wrong is costly, not neutral. A "_device" or "_drug"
 classification pulls in document requirements (IFU/user manual, FDA
@@ -158,11 +192,22 @@ equipment, so the analyst is asked to chase paperwork that was never
 applicable and the submission can be pushed toward contingent approval
 for missing it.
 
+----- DEVICES OPERATED OUTSIDE THEIR APPROVED PARAMETERS -----
+
 When a device IS operated outside its labeling — a research-only mode, a
 non-approved setting, an off-label indication — that IS the device
-pathway, per the off-label rule above. If the submission does not make
-clear which case applies, say so in reasoning and lower confidence rather
-than defaulting to "_device".
+pathway, per the off-label rule above.
+
+An MRI operated in "research mode", outside the normal approved
+parameters of its use, is the worked example: it is the device pathway,
+and it needs a device DETERMINATION. Say so in reasoning when you see
+this case, and name the likely determination as non-significant risk
+(NSR) unless the submission gives a reason to think otherwise. That
+determination is the analyst's to make, not yours — you are flagging that
+one is owed.
+
+If the submission does not make clear which case applies, say so in
+reasoning and lower confidence rather than defaulting to "_device".
 
 ----- SUBPART FLAGS -----
 

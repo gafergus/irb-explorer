@@ -29,6 +29,7 @@ from db.models import (
 from db.session import SessionLocal
 from feedback import service
 from llm_stub import _SeqProvider, make_factory, seed_submission
+from review.routing import checks_for
 from review.runner import run_review
 
 
@@ -55,6 +56,18 @@ _DOCS = [
 ]
 
 
+def _responses_failing(check_id: str) -> list[str]:
+    """Responses positioned so exactly ``check_id`` fails and the rest pass.
+
+    Since 2026-08-15 an exempt submission walks the eight § 46.111 checks as
+    well as its two pathway checks (SME ask 1.1), so "the first response"
+    is no longer "the exempt check's response". Index into the route instead
+    of relying on ordering.
+    """
+    route = checks_for("exempt")
+    return [FAIL_MAJOR if c == check_id else PASS for c in route]
+
+
 def _seed_with_finding() -> tuple[str, str]:
     """A submission with one failing exempt check → one pending finding."""
     from datetime import datetime
@@ -67,7 +80,12 @@ def _seed_with_finding() -> tuple[str, str]:
         sub.triage_classification = "exempt"
         sub.triage_confirmed_at = datetime.utcnow()
         s.commit()
-    run_review(sub_id, provider_factory=make_factory(_SeqProvider([FAIL_MAJOR], default=PASS)))
+    run_review(
+        sub_id,
+        provider_factory=make_factory(
+            _SeqProvider(_responses_failing("exempt_eligibility"), default=PASS)
+        ),
+    )
     with SessionLocal() as s:
         check = s.scalars(
             select(ReviewCheck).where(
@@ -354,8 +372,90 @@ def test_settings_cannot_raise_the_cap_above_the_ceiling() -> None:
     from settings.models import FeedbackSettings
     from settings.store import SettingsGroup, set_group
 
-    set_group(SettingsGroup.FEEDBACK, FeedbackSettings(max_steer_rounds=3))
-    assert service.max_steer_rounds() <= service.MAX_STEER_ROUNDS_CEILING - 1
+    set_group(SettingsGroup.FEEDBACK, FeedbackSettings(max_steer_rounds=5))
+    assert service.max_steer_rounds() <= service.MAX_STEER_ROUNDS_CEILING
+
+
+def test_the_default_cap_is_five() -> None:
+    """SME ask 4.1 Q3 (2026-08-15): "I don't see a need to cap it at any
+    number." The cap moved 2 → 5 and became liftable; it did not become
+    invisible."""
+    from settings.models import FeedbackSettings
+
+    assert FeedbackSettings().max_steer_rounds == 5
+    assert service.MAX_STEER_ROUNDS_CEILING == 5
+
+
+def test_zero_means_unlimited_not_disabled() -> None:
+    """An institution may run uncapped, per ask 4.1 Q3. Zero is the natural
+    'off' value for a LIMIT — there is no reading in which an institution
+    enables this feature and permits zero uses of it."""
+    from settings.models import FeedbackSettings
+    from settings.store import SettingsGroup, set_group
+
+    set_group(SettingsGroup.FEEDBACK, FeedbackSettings(max_steer_rounds=0))
+    assert service.steer_rounds_are_unlimited()
+
+    _sub, check_id = _seed_with_finding()
+    factory = make_factory(_SeqProvider([FAIL_MAJOR] * 12, default=FAIL_MAJOR))
+    # Well past the old ceiling of 3, and past the new one of 5.
+    for _ in range(8):
+        fb_id = _steer(check_id)
+        with SessionLocal() as s:
+            service.rerun_with_steer(feedback_id=fb_id, provider_factory=factory)
+            s.commit()
+
+
+def test_every_round_is_retained_even_uncapped() -> None:
+    """This is what holds the safety property up once the cap is gone.
+
+    Ask 4.1 Q3 removed the need for a cap; it did not remove the need for the
+    record. An uncapped loop is defensible only because every version is kept
+    and the round count rides the row, so an auditor can see exactly how many
+    times a finding was sent back and read each version.
+    """
+    from settings.models import FeedbackSettings
+    from settings.store import SettingsGroup, set_group
+
+    set_group(SettingsGroup.FEEDBACK, FeedbackSettings(max_steer_rounds=0))
+    _sub, check_id = _seed_with_finding()
+    factory = make_factory(_SeqProvider([FAIL_MAJOR] * 12, default=FAIL_MAJOR))
+    for _ in range(6):
+        fb_id = _steer(check_id)
+        with SessionLocal() as s:
+            service.rerun_with_steer(feedback_id=fb_id, provider_factory=factory)
+            s.commit()
+
+    with SessionLocal() as s:
+        revisions = s.scalars(
+            select(ElementRevision)
+            .where(ElementRevision.element_id == check_id)
+            .order_by(ElementRevision.revision)
+        ).all()
+        # Original + six re-runs, none overwritten.
+        assert [r.revision for r in revisions] == [0, 1, 2, 3, 4, 5, 6]
+        assert sum(1 for r in revisions if r.is_current) == 1
+
+
+def test_no_revision_marker_reaches_a_letter() -> None:
+    """SME ask 4.1 Q2: should the investigator ever see that a finding was
+    revised — "No."
+
+    Structural, not behavioural: nothing in src/letters/ may reference the
+    revision machinery at all, so there is no path by which it could leak into
+    what a PI reads.
+    """
+    from pathlib import Path
+
+    letters_dir = Path(__file__).resolve().parents[2] / "src" / "letters"
+    for path in letters_dir.rglob("*.py"):
+        source = path.read_text()
+        for marker in ("ElementRevision", "steer_round", "revision"):
+            assert marker not in source, f"{path.name} references {marker!r}"
+    for path in (letters_dir / "templates").glob("*.md"):
+        lowered = path.read_text().lower()
+        assert "revised after analyst" not in lowered
+        assert "steer" not in lowered
 
 
 def test_steer_refused_on_a_terminally_dispositioned_finding() -> None:

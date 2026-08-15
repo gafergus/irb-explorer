@@ -67,10 +67,22 @@ class SuggestionAggregate(BaseModel):
     steer_count: int = 0
     # Keys are steer round numbers as strings ("0", "1", "2"); values are counts.
     steer_round_counts: dict[str, int] = Field(default_factory=dict)
-    # Keys are InputMode strings; values are counts. Reports dictation uptake
-    # and how often a transcript needed editing — which is a direct measure of
-    # speech-model quality (SME ask VD2) carrying none of what was said.
-    input_mode_counts: dict[str, int] = Field(default_factory=dict)
+
+    # REMOVED 2026-08-15 — `input_mode_counts` (typed vs. dictated vs.
+    # dictated-then-edited) used to ride here.
+    #
+    # It was a genuine quality measure: how often a transcript needed editing
+    # is a direct read on speech-model accuracy. But the ask that put it up for
+    # review said so itself — "The last one is a genuine quality measure but is
+    # also, faintly, a measure of how analysts work. Acceptable to include?"
+    # (ask 8.5 Q2). The SME did not answer: "1-4. I have no idea what these
+    # questions are asking me."
+    #
+    # An unanswered question about whether it is acceptable to export a measure
+    # of how staff work is not consent to export it. The field is dropped from
+    # the bundle. `element_feedback.input_mode` is still recorded locally, so
+    # an institution can measure its own dictation quality; it simply does not
+    # travel.
 
 
 class ExportBundle(BaseModel):
@@ -130,7 +142,6 @@ def build_export_bundle(session: Session) -> ExportBundle:
     feedback_counts: dict[str, int] = defaultdict(int)
     steer_counts: dict[str, int] = defaultdict(int)
     steer_round_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    input_mode_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 
     event_dates: list[date] = []
 
@@ -168,9 +179,8 @@ def build_export_bundle(session: Session) -> ExportBundle:
             if payload.get("steer_given"):
                 steer_counts[sid] += 1
             steer_round_counts[sid][str(payload.get("steer_round", 0))] += 1
-            mode = payload.get("input_mode")
-            if mode:
-                input_mode_counts[sid][mode] += 1
+            # input_mode is deliberately NOT aggregated — see the note on
+            # SuggestionAggregate. It stays local.
             for code in payload.get("reason_codes") or []:
                 if isinstance(code, str):
                     reason_code_counts[sid][code] += 1
@@ -193,7 +203,6 @@ def build_export_bundle(session: Session) -> ExportBundle:
         | set(feedback_counts)
         | set(steer_counts)
         | set(steer_round_counts)
-        | set(input_mode_counts)
     )
     aggregates = [
         SuggestionAggregate(
@@ -205,7 +214,6 @@ def build_export_bundle(session: Session) -> ExportBundle:
             feedback_count=feedback_counts.get(sid, 0),
             steer_count=steer_counts.get(sid, 0),
             steer_round_counts=dict(steer_round_counts.get(sid, {})),
-            input_mode_counts=dict(input_mode_counts.get(sid, {})),
         )
         for sid in sorted(all_sids)
     ]

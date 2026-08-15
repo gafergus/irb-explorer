@@ -39,8 +39,9 @@ def test_empty_input_returns_nothing(text: str | None) -> None:
 
 
 def test_clean_prose_returns_nothing() -> None:
+    # "the Board determined", not "the IRB determined" — SME ask 3.4 Q5.
     clean = (
-        "The IRB determined that the study is greater than minimal risk and "
+        "The Board determined that the study is greater than minimal risk and "
         "requires convened review under 45 CFR 46.111."
     )
     assert lint_field(clean) == []

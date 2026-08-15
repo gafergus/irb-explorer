@@ -39,10 +39,36 @@ decision rather than an oversight:
   `element_revisions.payload` (protocol-derived model output, purged with
   the LLM blobs it was parsed from).
 
+**What this sweeper must never touch, and why (SME ask 8.1, 2026-08-15).**
+
+The retention ask went out asking for a per-document-kind window — twelve
+numbers, one per document kind. The answer redirected it:
+
+    "This system does not need to worry about retention of documents
+    submitted for review. The system must focus on retaining the
+    stipulations/outcomes/determinations of its review."
+
+So the twelve windows were never the question. What matters is that the
+*record of the review* survives: `determinations`, `stipulations`,
+`determination_letters`, `revisions`. Asked whether retention should
+survive a determination — an appeal window, the full record-retention
+period, or indefinitely — the answer was "Full record retention period."
+
+None of those tables has a `retention_purged_at` column and none is
+touched here. :data:`NEVER_PURGED_TABLES` states that positively rather
+than leaving it as an absence, and ``tests/retention/`` asserts it: a
+future sweeper that grew a determination clause would be reversing an SME
+decision, and should have to delete a test to do it.
+
+The document windows below stay because they are harmless and already
+built — the 3-year-after-closure anchor is the G4 headline answer and is
+unchanged. They are simply not what the system is for.
+
 `run_retention_sweep()` is idempotent and safe to invoke repeatedly: rows
-with `retention_purged_at IS NOT NULL` are skipped. Operators can trigger
-it from the admin panel; a scheduled invocation lands alongside the Arq
-swap in a later phase.
+with `retention_purged_at IS NOT NULL` are skipped. It runs **on demand**,
+from the admin panel — SME ask 8.1 Q5, asked how often the sweep should
+run: "Only when needed?" No scheduled invocation is wired, and adding one
+would be a decision, not a completion.
 """
 
 from __future__ import annotations
@@ -73,6 +99,24 @@ log = logging.getLogger(__name__)
 
 ANCHOR_STUDY_CLOSED_AT = "study_closed_at"
 ANCHOR_AGE = "age"
+
+#: Tables the sweep must never reach. SME ask 8.1 (2026-08-15): "The system
+#: must focus on retaining the stipulations/outcomes/determinations of its
+#: review", kept for the "Full record retention period".
+#:
+#: Stated as data rather than left as an absence, so the rule is greppable and
+#: testable. ``tests/retention/`` asserts none of these appears in this module.
+NEVER_PURGED_TABLES: frozenset[str] = frozenset(
+    {
+        "determinations",
+        "stipulations",
+        "determination_letters",
+        "revisions",
+        # Already excluded on separate grounds (design.md §21.3): the audit
+        # trail is the tamper-evident record and has no purge column at all.
+        "audit_events",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)

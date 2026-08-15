@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from config import ProviderName
 
@@ -153,19 +153,32 @@ class AuditSettings(BaseModel):
 class FeedbackSettings(BaseModel):
     """Element-level feedback and steer-and-rerun.
 
-    ``max_steer_rounds`` is capped at 3 by
-    ``feedback.service.MAX_STEER_ROUNDS_CEILING`` regardless of what is stored
-    here. The cap is a hard-constraint mitigation, not a preference: unbounded
-    re-runs let an analyst argue a finding into existence and then have the
-    audit trail attribute it to the model. See SME ask SP1.
+    ``max_steer_rounds`` is the number of times an analyst may send a check
+    back with a correction. **0 means unlimited.**
 
-    ``dictation_enabled`` gates the mic button. It has no effect when the
-    Whisper ML pack is not installed — the capability endpoint is the source of
-    truth for whether dictation can actually run.
+    The cap exists because unbounded re-runs let an analyst argue a finding
+    into existence and then have the audit trail attribute it to the model —
+    the inverse of hard constraint #3. SME ask 4.1 Q3 (2026-08-15) was asked
+    whether two was too few, about right, or too many, and answered "I don't
+    see a need to cap it at any number." So the default moved 2 → 5 and an
+    institution may set 0 for no cap at all, from the admin panel.
+
+    What holds the safety property up without the cap: every version is
+    retained, the round count rides ``element_revisions.revision`` and
+    ``llm_calls.steer_round``, and the finding is labelled "Revised after
+    analyst review" wherever it appears. An uncapped loop is visible, not
+    silent.
+
+    ``dictation_enabled`` gates the mic button and defaults **off** — SME ask
+    5.2 Q3, answered "Off". It has no effect when the Whisper ML pack is not
+    installed; the capability endpoint is the source of truth for whether
+    dictation can actually run.
     """
 
-    max_steer_rounds: int = Field(default=2, ge=0, le=3)
-    dictation_enabled: bool = True
+    #: 0 = unlimited. Ceiling 5 when a cap is in force
+    #: (``feedback.service.MAX_STEER_ROUNDS_CEILING``).
+    max_steer_rounds: int = Field(default=5, ge=0, le=5)
+    dictation_enabled: bool = False
 
 
 class KBSettings(BaseModel):
@@ -215,16 +228,45 @@ class StyleSettings(BaseModel):
     ``docs/strategy/signal-and-moat.md``: it never leaves the instance, and only
     its hash reaches an audit row (``llm_calls.house_style_version``).
 
-    ``lint_blocking`` defaults False — advisory. The lint is regex over natural
-    language and will false-positive, so it flags and the analyst decides. If it
-    is ever turned on, it blocks at ``confirm_letter`` and never at draft, so
-    hard constraint #6 (letters are drafts until confirmed) is untouched.
+    ``lint_blocking`` is **permanently False**. SME ask 3.5 (HV5), answered
+    2026-08-15, closed every part of this: should a banned term block a letter
+    — "No"; is there a subset severe enough to block while the rest stay
+    advisory — "No"; should an analyst's override be recorded in the audit
+    trail — "No" (it is noise, and nothing writes such an event). The field is
+    kept so stored settings rows and the admin UI do not need a migration to
+    drop it, and a validator refuses any attempt to set it True: an option the
+    SME ruled out is not an option.
 
-    # OPEN: SME asks HV1-HV6 — see SME_ASKS.md §HV. The base register block is
-    # engineering's best guess until an IRB analyst reviews it, and whether
-    # lint_blocking should ever be True is HV5.
+    ``institution_addendum`` is appended to the base house-style block in
+    ``llm.prompts.house_style`` — an institution can ADD conventions but cannot
+    remove base rules, because the base includes the controlled vocabulary,
+    which is CLAUDE.md hard constraint #5 rather than a preference. It is layer
+    (a) content per ``docs/strategy/signal-and-moat.md``: it never leaves the
+    instance, and only its hash reaches an audit row
+    (``llm_calls.house_style_version``).
+
+    # OPEN: SME asks HV1 / HV2 (3.2 / 3.1) were never answered — the house
+    # style block was never read ("I have no idea what these items are
+    # referring to") and the prose exemplars never arrived ("WILL ADD LATER").
+    # The ask cycle has closed. The base register block remains engineering's,
+    # amended by the ask-3.4 vocabulary decisions, which ARE answered and are
+    # encoded in style/vocabulary.py.
     """
 
     institution_addendum: str = ""
     lint_enabled: bool = True
+    #: Always False — see the class docstring. SME ask 3.5, answered "No".
     lint_blocking: bool = False
+
+    @field_validator("lint_blocking")
+    @classmethod
+    def _lint_never_blocks(cls, value: bool) -> bool:
+        if value:
+            raise ValueError(
+                "lint_blocking cannot be enabled: the SME ruled the lint "
+                "advisory-only (ask 3.5, 2026-08-15). The rules are regex "
+                "over natural language and will false-positive; an analyst "
+                "blocked from sending a letter they need to send today loses "
+                "confidence in the whole system."
+            )
+        return value
