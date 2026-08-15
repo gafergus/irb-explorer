@@ -41,18 +41,27 @@ type InputMode = components["schemas"]["InputMode"];
 // ─── Steered-revision badge ───────────────────────────────────────────────────
 
 /**
- * Shown wherever a steered element appears — not only inside the panel that
+ * Shown wherever a revised element appears — not only inside the panel that
  * produced it. A finding whose provenance is invisible is worse than one with
  * no provenance at all.
+ *
+ * The wording is the SME's. Ask 4.1 Q1 (2026-08-15) asked what the record
+ * should call a finding that was proposed, corrected and re-proposed, against
+ * our "revised after analyst steer (round N)": "I like 'Revised after analyst
+ * review' Better." The round count moved off the label and onto the title,
+ * where it is still readable but no longer the first thing an analyst sees.
+ *
+ * Ask 4.1 Q2 settled the other half: the investigator never sees this. It is
+ * internal, and nothing here reaches src/letters/.
  */
 export function SteeredBadge({ revision }: { revision: number }) {
   if (revision < 1) return null;
   return (
     <span
       className="inline-flex items-center rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning"
-      title="An analyst told the model what it got wrong and the check ran again. The wording below is the model's, after that correction."
+      title={`An analyst told the model what it got wrong and the check ran again (round ${revision}). The wording below is the model's, after that correction.`}
     >
-      revised after analyst steer · round {revision}
+      Revised after analyst review
     </span>
   );
 }
@@ -415,7 +424,7 @@ export function RevisionCompare({
                       "Original"
                     ) : (
                       <span className="text-warning">
-                        After steer · round {r.revision}
+                        After analyst review · {r.revision}
                       </span>
                     )}
                     {r.is_current && (

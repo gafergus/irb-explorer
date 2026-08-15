@@ -529,7 +529,7 @@ template, then move to the open asks.
 > per-check 'where to look' guidance (D1), the triage policy (C2/C3),
 > the severity rubric (A5), and the retention anchor (G4).
 >
-> The full SME packet is `SME_REVIEW.md` in the repo. Comments and
+> The full design is `design.md` in the repo. Comments and
 > edits back via the project channel or by editing the files directly."
 
 ### (11:00) Stop recording
@@ -565,7 +565,7 @@ Three things in one email/Slack:
 
 1. **The video** (Loom link, compressed `.mp4` attachment, or Google
    Drive link).
-2. **`SME_REVIEW.md`** — paste inline or link to the repo file. Most of
+2. **`design.md`** — paste inline or link to the repo file. Most of
    the prior asks are resolved; draw their eyes to the **still-open**
    ones: E2 (stipulation conventions), D4 (advisory required-docs gap),
    B3 (override / finding reason codes), D3 (FDA citations), D1 Q4

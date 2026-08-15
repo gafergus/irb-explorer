@@ -8,10 +8,22 @@
     POST   /api/admin/learning/sets                  → freeze + publish
     GET    /api/admin/learning/sets/{check_id}/preview → the exact injected text
 
-Gated on the `admin` role, because **there is no SME role**. `UserRole` is
-`user | admin` only, and at an IRB "the person who administers the software"
-and "the person who owns what the model is taught" are not the same person.
-That gap is SME ask LL2 — it is a stopgap, not a design.
+**Every write route here returns 409.** SME ask 4.2 (2026-08-15) declined
+calibration examples for v1 — "having the system behave identically for
+everyone is best" — and ``learning.policy`` enforces that below the settings
+layer. The read routes still work: an institution that published a set before
+the refusal landed can still see it. Nothing new can be created.
+
+Gated on the `admin` role. SME ask 4.3 Q2 approved a distinct `reviewer` role
+("Yes"), and `UserRole.REVIEWER` now exists — but the SME also declined this
+feature, so there is nothing here for a reviewer to review. The reviewer role
+gates the surfaces that ARE live: the institution knowledge base and the
+house-voice addendum. If the learning loop is ever re-enabled, this router
+moves to `CONTENT_REVIEWER_ROLES` with it.
+
+Ask 4.3 Q3 answered the separation-of-duties question in advance: "Analyst can
+approve it themselves." So when this does come back, do not build a
+different-person rule.
 """
 
 from __future__ import annotations
@@ -35,6 +47,7 @@ from db.models import (
 from db.session import get_session
 from learning import candidates as candidates_mod
 from learning import sets as sets_mod
+from learning.policy import LearningLoopDisabled, learning_loop_enabled
 from learning.promotion import PHIGateBlocked
 
 router = APIRouter(prefix="/learning", tags=["admin", "learning"])
@@ -114,6 +127,10 @@ class PreviewOut(BaseModel):
 
 
 def _map_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, LearningLoopDisabled):
+        # 409: the request is well-formed and refused on policy. Not 403 —
+        # no role can perform it, so it is not an authorization problem.
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, PHIGateBlocked):
         # 422, not 500: the text is the problem and the reviewer can fix it.
         return HTTPException(status_code=422, detail=str(exc))
@@ -123,6 +140,37 @@ def _map_error(exc: Exception) -> HTTPException:
 
 
 # --- routes -----------------------------------------------------------------
+
+
+class LearningStatusOut(BaseModel):
+    """Whether the loop is available, so the console can say so up front.
+
+    A UI that offers a button which always 409s is worse than one that
+    explains. The reason travels with the flag.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    reason: str
+
+
+@router.get("/status", response_model=LearningStatusOut)
+def status_() -> LearningStatusOut:
+    enabled = learning_loop_enabled()
+    return LearningStatusOut(
+        enabled=enabled,
+        reason=(
+            ""
+            if enabled
+            else (
+                "Calibration examples are switched off. The subject-matter "
+                "reviewers decided the system should behave identically for "
+                "every institution, so an analyst's correction stays with the "
+                "submission it was written about."
+            )
+        ),
+    )
 
 
 @router.get("/candidates", response_model=list[CandidateOut])

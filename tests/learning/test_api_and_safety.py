@@ -265,20 +265,30 @@ def test_learning_routes_are_admin_only(app: FastAPI) -> None:
     assert resp.status_code == 403
 
 
-def test_d1_q4_markers_still_point_at_the_portable_answer() -> None:
-    """The example mechanism must not quietly close SME ask D1 Q4.
+def test_d1_q4_landed_in_the_portable_prompts_not_the_local_mechanism() -> None:
+    """SME ask D1 Q4 / 2.2 was ANSWERED on 2026-08-15, and it landed where it
+    had to: in the shipped prompt modules.
 
-    D1 Q4 is layer (b) — a PROMPT_VERSION bump every institution benefits from.
-    This mechanism is layer (a), local only. If each site reinvents
-    false-positive guidance here, the shipped product never improves.
+    This test used to guard the ask against being quietly closed by the local
+    example mechanism — layer (a), one institution only — instead of by a
+    PROMPT_VERSION bump every institution benefits from. That risk is now
+    spent, and the guard inverts: the answer must be IN the prompts, and must
+    not have been pushed into the local mechanism instead.
     """
     prompts = Path(__file__).resolve().parents[2] / "src" / "llm" / "prompts"
-    annotated = [
+    with_guidance = [
         p
         for p in prompts.glob("check_*.py")
-        if "layer (b) and must still land HERE" in p.read_text()
+        if "DO_NOT_FLAG" in p.read_text()
     ]
-    assert len(annotated) >= 9, (
-        "check prompt modules lost the note distinguishing the local example "
-        "mechanism from the portable D1 Q4 answer"
+    assert len(with_guidance) >= 9, (
+        "check prompt modules lost the ask-2.2 false-positive guidance; it is "
+        "product content and must not be reduced to a local example set"
     )
+    # ...and no module may still claim the ask is outstanding.
+    stale = [
+        p.name
+        for p in prompts.glob("check_*.py")
+        if "false-positives guidance is pending" in p.read_text()
+    ]
+    assert not stale, f"modules still claim D1 Q4 is pending: {stale}"

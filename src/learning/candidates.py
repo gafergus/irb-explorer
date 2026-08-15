@@ -31,6 +31,7 @@ from db.models import (
     ElementType,
     ExampleCandidate,
 )
+from learning.policy import assert_learning_enabled
 from learning.promotion import PHIGateBlocked, run_phi_gate
 from telemetry.catalog import load_catalog
 
@@ -67,7 +68,11 @@ def create_candidate(
     The text is stored AS WRITTEN. It is not de-identified here — that happens
     at approval, so a reviewer sees what the analyst actually meant rather than
     a redacted version they cannot evaluate.
+
+    Refuses outright while the learning loop is disabled (SME ask 4.2) — see
+    ``learning.policy``.
     """
+    assert_learning_enabled()
     situation = (situation or "").strip()
     correct_behavior = (correct_behavior or "").strip()
     if not situation or not correct_behavior:
@@ -170,7 +175,12 @@ def approve_candidate(
 
     Raises :class:`PHIGateBlocked` if the text cannot be verified. The
     candidate stays pending, so it can be rewritten and re-reviewed.
+
+    Refuses outright while the learning loop is disabled (SME ask 4.2). The
+    gate is repeated here rather than trusted from ``create_candidate``:
+    candidates that predate the switch must not become approvable.
     """
+    assert_learning_enabled()
     candidate = session.get(ExampleCandidate, candidate_id)
     if candidate is None:
         raise CandidateError(f"no candidate with id {candidate_id!r}")

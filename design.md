@@ -5,6 +5,47 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.7.0 — Final SME answer packet applied; review cycle closed
+(2026-08-15).** The subject-matter reviewers returned the last answer
+packet and confirmed no further input is coming. The three documents
+that ran the cycle (review packet, phase roadmap, consolidated
+open-question list) were removed; what the answers changed now lives
+where each change lives, with the ask number attached.
+
+Two of the answers were defect reports, not ratifications:
+
+1. **§ 46.111 was not being evaluated.** "the tool did not evaluate the
+   test protocol for ANY of the .111 criteria." The prior routing walked
+   the eight approval criteria for convened submissions only, on a
+   reading of §5.9/§5.13 that this document had made plausible. That
+   reading is superseded: every review type now walks all eight.
+   `limited_irb_review` was split out of `exempt_eligibility` into its
+   own check (ask 1.1 Q3) and routes for `exempt` and only `exempt` —
+   "If the study is non-exempt, it should never be considered."
+2. **No draft stipulations existed.** The determination and letter
+   machinery was built but nothing turned a finding into a stipulation.
+   `determination/stipulation_drafting.py` now proposes one draft per
+   kept finding, deterministically and with no LLM call; the wording
+   conventions in `letters/stipulation_conventions.py` are derived from
+   four verbatim SME exemplars, which are also pinned as the register
+   baseline in `evals/letters/`.
+
+Also landed: **21 CFR 50/56/312/812** pinned under `corpus/cfr_21/` and
+injected *alongside* 45 CFR 46 for drug and device review types (ask
+2.3 — "in tandem with the HHS regulations"); **per-criterion
+false-positive guidance** on all eight § 46.111 checks (ask 2.2, all
+eight answered); the **device boundary** rewritten around whether the
+device is evaluated for safety/efficacy rather than its labeling status
+(ask 1.2); the **learning loop declined** and hard-gated below the
+settings layer (ask 4.2); **KB retrieval opened at every stage** with
+the never-citable-as-regulation rule untouched (ask 6.1) and past
+determinations refused at ingest (ask 6.2); a **reviewer role** distinct
+from admin (ask 4.3); the **steer cap** raised to 5 and made liftable
+(ask 4.1); **dictation off by default** (ask 5.2); the **contrast
+override** described in §15.6 (ask 8.2 Q4); and the **retention** scope
+narrowed to the review record (ask 8.1). Hard constraint #7 changed —
+see §3.3 and §15.6.
+
 **v0.6.0 — Audit trail admin screen + hash chaining built
 (2026-08-02, branch `feat/audit-admin-screen`).** New §22: a 9th admin
 tab makes the previously write-only `audit_events` table readable,
@@ -36,11 +77,9 @@ partial unique index `uq_findings_pending_per_check` enforcing one
 pending finding per check). 10 check prompt modules ship v1 from the D1
 approved "where to look" guidance (Rossano/Scotti 2026-06-08): the 8
 §46.111 criteria checks + `exempt_eligibility` + `expedited_eligibility`
-(the last carries an OHRP-categories-not-in-corpus caveat). The
-`src/review/` runner routes by review type — **exempt →
-`exempt_eligibility` only; expedited_* → `expedited_eligibility` only
-(NOT the 8 §46.111 checks); convened_* → the 8 §46.111 checks; ALL →
-the deterministic `required_docs` check** — runs one LLM call per check
+(the last carries an OHRP-categories-not-in-corpus caveat). *Superseded
+2026-08-15 — see §5.9 for the routing in force.* The `src/review/`
+runner routes by review type, runs one LLM call per check
 with one strict retry, and isolates per-check failure (no row +
 `review.check_failed` + continue, then raise `ReviewRunnerError` at the
 end). Finding dispositions (`src/review/decisions.py`):
@@ -242,7 +281,9 @@ itemization 1:1.
 7. **Brand kits are drafts until confirmed (v0.4).** The setup wizard at
    `/admin/brand` writes `brand_kit_versions` rows with `confirmed_at =
    null`. The server re-runs WCAG-AA on confirm and refuses any kit with
-   failing tokens. See §15.
+   failing tokens — unless an admin sends an explicit, reasoned override,
+   which is audited as `brand.contrast_override` with the measured ratios
+   (SME ask 8.2 Q4, 2026-08-15). See §15.6.
 8. **Stage applicability is recorded** (`applicable` / `not_applicable` /
    `skipped` / `pending`) so the audit trail distinguishes "we evaluated
    this and it doesn't apply" from "we didn't get to it" (§5.13).
@@ -482,27 +523,40 @@ determines which downstream checklist runs.
 
 ### 5.9 Checklist Runner
 
-Pathway-specific (v0.5.3, `src/review/runner.py` + `src/review/routing.py`).
-The runner routes by the **confirmed** triage review type. The routing is
-UNAMBIGUOUS (the route map is the single source of truth in
-`review.routing.ROUTING`):
+`src/review/runner.py` + `src/review/routing.py`. The runner routes by the
+**confirmed** triage review type. The route map in `review.routing.ROUTING`
+is the single source of truth.
 
-- **exempt** → the `exempt_eligibility` check ONLY (confirms category
-  eligibility + any required limited IRB review elements).
-- **expedited_other / expedited_drug / expedited_device** → the
-  `expedited_eligibility` check ONLY (confirms category eligibility +
-  minimal risk). It does **NOT** run the 8 §46.111 checks — the 8
-  criteria checks are **convened-only**. (Escalation of an expedited
-  submission to the full board is an analyst action, not an automatic
-  consequence of the runner.)
-- **convened_other / convened_drug / convened_device** → the **8 §46.111
-  approval-criteria checks**, in (a)(1)–(7) + (b) order: `risks_minimized`,
-  `risks_reasonable_to_benefits`, `equitable_selection`,
-  `informed_consent`, `documentation_of_consent`, `data_monitoring`,
-  `privacy_confidentiality`, `vulnerable_populations_protections` (the
-  last carries the §46.111(b) additional-safeguards criterion).
+**CHANGED 2026-08-15 (SME ask 1.1).** Through v0.6 this section said the
+eight § 46.111 checks were convened-only, and the runner implemented that.
+The SME reported it as a defect: "the tool did not evaluate the test protocol
+for ANY of the .111 criteria ... the tool should be evaluating every single
+submission against the IRB criteria for approval at 45 CFR 46.111." The
+earlier text is superseded, not amended — every review type walks all eight.
+
+- **The 8 §46.111 approval-criteria checks run for EVERY review type**, in
+  (a)(1)–(7) + (b) order: `risks_minimized`, `risks_reasonable_to_benefits`,
+  `equitable_selection`, `informed_consent`, `documentation_of_consent`,
+  `data_monitoring`, `privacy_confidentiality`,
+  `vulnerable_populations_protections` (the last carries the §46.111(b)
+  additional-safeguards criterion).
+- **exempt** → additionally `exempt_eligibility` and `limited_irb_review`.
+  The second runs for `exempt` and only `exempt`, per the SME: "the only time
+  our tool needs to evaluate for whether limited IRB review is required is
+  when the study meets one of the exempt categories ... If the study is
+  non-exempt, it should never be considered." Where limited IRB review IS
+  required and its elements are absent, that is a **major** finding.
+- **expedited_other / expedited_drug / expedited_device** → additionally
+  `expedited_eligibility`. (Escalation of an expedited submission to the
+  convened board remains an analyst action, not a consequence of the runner.)
+- **convened_other / convened_drug / convened_device** → the eight checks.
 - **ALL review types** additionally run the deterministic `required_docs`
   check (not LLM-backed; not in the route map — it always runs).
+- **Drug and device review types** additionally receive the FDA citations
+  mapped in `corpus/check_to_section.yaml` under `fda_citations` — 21 CFR
+  56.111 (the mirrored approval criteria), 21 CFR 50.20/.25/.27 on the two
+  consent checks, and 21 CFR 312 or 812 by framework. These ride ALONGSIDE
+  45 CFR 46, never instead of it (ask 2.3).
 
 Each LLM-backed check is a discrete call with the check definition, the
 mapped regulatory sections (full text, corpus-injected — never embedded
@@ -532,7 +586,8 @@ one `review.run_failed` and raise immediately.
 NOT block review completion — the gap is surfaced for the Stage-5
 determination, which is itself the HITL gate (§3.3 constraint 3). This is
 a deliberate design decision; it is flagged for SME confirmation as ask
-D4 (SME_ASKS.md).
+ask 1.3 of the 2026-08-15 SME answer packet, which confirmed
+"Surface, not block".
 
 **Completion.** The review stage completes — and the determination stage
 flips `applicable` (`stage.applicability_activated`) — ONLY when EVERY
@@ -614,10 +669,10 @@ in `src/jurisdictional/decisions.py` (v0.5.1), the rest in
   Stage 5 outcome `not_engaged`.
 - All three gates decided "Yes" → Stage 2 complete; Stage 3 →
   `applicable` (`stage.applicability_activated`) (v0.5.1).
-- Stage 3 → Exempt → Stage 4 routes to `exempt.py` only; expedited /
-  full-board variants `not_applicable`.
-- Stage 3 → Expedited → Stage 4 routes to `expedited.py`; full-board
-  `not_applicable` unless analyst escalates.
+- Stage 3 → any review type → Stage 4 runs the eight § 46.111 checks,
+  plus that pathway's own eligibility check. Superseded 2026-08-15: this
+  used to route exempt and expedited submissions to their eligibility
+  check alone. See §5.9.
 - Stage 5 → Disapproved → Stage 6 `not_applicable`.
 - Stage 5 → Approved or Contingent (after revisions adequate) → Stage 6
   `applicable`, stays open for the lifetime of the study.
@@ -1003,7 +1058,7 @@ context. The text below is the active plan.
 ### Rebuild Phase R1 — Doc + scaffold realignment + MCP wiring (~3 days)
 
 - Rewrite this design.md (you are reading the result).
-- Update SME_REVIEW.md, SME_ROADMAP.md, CLAUDE.md, README.md.
+- Update CLAUDE.md and README.md.
 - Scaffold `frontend/` with Vite + React + TS + Tailwind + shadcn/ui.
 - Create empty modules: `src/api/`, `src/jurisdictional/`, `src/triage/`,
   `src/review/`, `src/determination/`, `src/postapproval/`,
@@ -1272,7 +1327,7 @@ between.
 The following sections describe the operational subsystems that landed in
 v0.4 (post-v0.3 bundle). None of them changes Stage 2–6 product logic;
 they sit alongside the 6-stage spine. SME validation questions for each
-are tracked in `SME_REVIEW.md` §11.
+were settled in the 2026-08-15 SME answer packet, §8.
 
 ## 15. Adaptive Institution Branding
 
@@ -1370,9 +1425,27 @@ the prior chrome.
   failing kits return 422.
 - **Branding vision call audit-logs identically to text calls.** Image
   bytes are base64-encoded into the serialized hashing payload so the
-  SHA-256 input hash includes them.
-- **No "force AA failure" escape hatch.** SMEs explicitly chose strict
-  refusal during brainstorming (see SME_REVIEW.md §11.1).
+  SHA-256 input hash includes them. Sending a screenshot of the
+  institution's public homepage to an external vision service was ratified
+  2026-08-15 (ask 8.2 Q1: "Yes"), as was the analyst colour-confirmation gate
+  (Q3: "Yes"). Which vendor account it runs under is routed to Privacy and
+  unanswered (Q2: "No idea").
+- **AA failures are refused by default; an override exists and is audited.**
+  Strict refusal was chosen during brainstorming and shipped with no escape
+  hatch at all. SME ask 8.2 Q4 (2026-08-15) asked whether that was right or
+  whether an institution whose brand colour happens to fail needs a way
+  through, and the answer was "Override."
+
+  So: `POST .../confirm` still returns 422 on any failing token. Getting past
+  it requires `override_contrast_failures: true` AND a non-empty
+  `override_reason`, and writes a `brand.contrast_override` audit event
+  carrying every failing token and its measured ratio. The override cannot be
+  reached by retrying, and a kit that used it is marked as such in the
+  response.
+
+  Note what the SME did NOT ask for and what was not built: no per-token
+  override, no silent downgrade to AA-large, and no setting that disables the
+  check. The default is unchanged.
 
 ### 15.7 Drift detection
 
@@ -1437,7 +1510,8 @@ session populates both columns.
 ### 16.6 Open dependencies
 
 - Which institutional IdP, with which discovery URL?
-- Admin-role provisioning model — see SME_REVIEW.md §11.2.
+- Admin-role provisioning model — settled 2026-08-15 (ask 8.4): the IRB
+  Director and an IT security officer both hold it; no finer roles.
 - Session lifetime + revocation policy.
 
 ## 17. Admin Panel + Encrypted Settings Store
@@ -1471,7 +1545,7 @@ Five tabs (admin-role only):
 
 ### 17.4 Open dependencies
 
-- Key custody and rotation policy — see SME_REVIEW.md §11.6.
+- Key custody and rotation policy — routed to IT Security; unanswered.
 - Whether to add finer-grained sub-roles ("auth admin", "LLM admin").
 
 ## 18. Retention Sweeper + Tombstones
@@ -1567,7 +1641,8 @@ five provider variants.
 
 ### 19.4 Open dependencies
 
-- BAA-eligibility of each variant — see SME_REVIEW.md §11.5.
+- BAA-eligibility of each variant — routed to Privacy; unanswered
+  (ask 8.3: "No idea what this is about").
 - Whether to disable non-BAA-eligible variants in production.
 
 ## 20. Docker + CI/CD Posture
@@ -1792,9 +1867,11 @@ emitter proves the path. The call sites are:
 ### 21.10 Open dependencies
 
 - `# OPEN: SME asks B3` — reason codes + disposition actions in the
-  catalog are proposed, not ratified (SME_ASKS.md B3.3).
-- Consent-clause wording — SME/counsel ask, SME_ASKS.md G7.
-- RNI subtype taxonomy (SME_ASKS.md F1) blocks `postapproval.*`
+  catalog were ratified 2026-08-15 (ask 2.4 Q4: "Yes").
+- Consent-clause wording — engineering draft in
+  `src/telemetry/consent_clause.py`, pending counsel review (ask 8.5 went
+  unanswered).
+- RNI subtype taxonomy blocks `postapproval.*`
   catalog entries.
 
 ---

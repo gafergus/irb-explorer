@@ -121,6 +121,25 @@ class ConfirmRequest(BaseModel):
     applied_kit: dict
     per_token_decisions: list[dict] = []  # forward-compat audit payload
 
+    #: Confirm a kit whose colours fail the WCAG-AA contrast check.
+    #:
+    #: SME ask 8.2 Q4 (2026-08-15) asked whether refusing every failing
+    #: combination was the right policy, or whether an institution whose brand
+    #: colour happens to fail needs an override. The answer was "Override."
+    #:
+    #: This modifies hard constraint #7, which previously read "refuses any
+    #: failing token" with no exception. The constraint now reads: the default
+    #: is refusal, and an override is an explicit, acknowledged, audited act.
+    #: Three things make that a narrowing rather than a hole — the flag must be
+    #: sent deliberately (it cannot be reached by retrying), the failing tokens
+    #: and their measured ratios go into the audit payload, and the kit is
+    #: marked as overridden wherever it is displayed.
+    override_contrast_failures: bool = False
+
+    #: Why. Required when overriding: an override with no reason is
+    #: indistinguishable from a mis-click six months later.
+    override_reason: str = ""
+
 
 @router.post("/api/admin/brand/version/{version_id}/confirm")
 def post_confirm(
@@ -128,9 +147,20 @@ def post_confirm(
 ) -> dict:
     kit = BrandKit.model_validate(req.applied_kit)
     report = evaluate_kit_against_surface(kit)
+    failing = [t["token"] for t in report["tokens"] if not t["passes_aa"]]
+    overridden = False
     if not report["all_pass"]:
-        failing = [t["token"] for t in report["tokens"] if not t["passes_aa"]]
-        raise HTTPException(status_code=422, detail=f"AA failures: {failing}")
+        if not req.override_contrast_failures:
+            raise HTTPException(status_code=422, detail=f"AA failures: {failing}")
+        if not req.override_reason.strip():
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "override_reason is required when confirming a kit that "
+                    "fails the contrast check"
+                ),
+            )
+        overridden = True
 
     with SessionLocal() as s:
         version = s.get(BrandKitVersion, version_id)
@@ -153,9 +183,35 @@ def post_confirm(
             )
         record_event(
             event_type="brand.kit_confirmed",
-            payload={"version_id": version_id, "decisions": req.per_token_decisions},
+            payload={
+                "version_id": version_id,
+                "decisions": req.per_token_decisions,
+                "contrast_overridden": overridden,
+            },
         )
-        return {"active_version_id": version_id}
+        if overridden:
+            # A separate event, not a flag buried in the confirm payload: an
+            # auditor asking "did anyone ship a kit that fails accessibility?"
+            # should be able to answer it by filtering one event type. The
+            # measured ratios go in so the answer is "yes, and by how much".
+            record_event(
+                event_type="brand.contrast_override",
+                payload={
+                    "version_id": version_id,
+                    "failing_tokens": failing,
+                    "ratios": {
+                        t["token"]: t["ratio"]
+                        for t in report["tokens"]
+                        if not t["passes_aa"]
+                    },
+                    "reason": req.override_reason.strip(),
+                },
+            )
+        return {
+            "active_version_id": version_id,
+            "contrast_overridden": overridden,
+            "failing_tokens": failing if overridden else [],
+        }
 
 
 @router.get("/api/brand/assets/{sha256}")

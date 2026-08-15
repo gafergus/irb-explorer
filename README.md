@@ -9,18 +9,15 @@ The system is **advisory, not determinative.** Every finding traces back
 to specific document text and a specific regulatory section. Letters are
 **drafts** until the analyst confirms. The analyst owns every transition.
 
-See [design.md](design.md) for the full design.
-See [SME_REVIEW.md](SME_REVIEW.md) for the cited regulatory write-up plus
-the governance topics the SMEs have validated (branding extraction
-policy, auth + retention + multi-provider LLM) and the v0.5 signal
-substrate — the second cross-cutting subsystem alongside branding,
-carrying content-free cross-institutional telemetry.
-See [SME_ROADMAP.md](SME_ROADMAP.md) for the SME-facing rebuild walkthrough
-(Phases R1–R8).
-See [SME_ASKS.md](SME_ASKS.md) for the consolidated open-question packet
-(render it to PDF with `scripts/render_md_pdf.py`).
+See [design.md](design.md) for the full design, the cited regulatory
+write-up, and the governance topics the subject-matter reviewers validated.
 See [DEMO.md](DEMO.md) for the demo + video-recording guide.
 See [docs/postgres.md](docs/postgres.md) for the dual-backend test setup.
+
+The subject-matter review cycle closed on **2026-08-15** with a final answer
+packet; the three documents that ran it (review packet, roadmap, open-question
+list) were removed with it. What the answers changed is recorded where each
+change lives — see the summary at the top of [CLAUDE.md](CLAUDE.md).
 
 ## Status
 
@@ -209,8 +206,8 @@ Render any repo markdown document to a PDF **with its images intact**
 (pandoc drops them — see the script's docstring for why):
 
 ```bash
-PYTHONPATH=src .venv/bin/python scripts/render_md_pdf.py SME_ASKS.md
-# → wrote SME_ASKS.pdf  (2.6 MB)
+PYTHONPATH=src .venv/bin/python scripts/render_md_pdf.py design.md
+# → wrote design.pdf
 ```
 
 Check for upstream regulatory drift (informational only):
@@ -767,7 +764,7 @@ rounds are capped at 3, the original is snapshotted into
 queryable, and any revision `> 0` is labelled **"revised after analyst
 steer"** wherever it appears. Steer is refused outright on a terminally
 dispositioned finding. **This changes what a finding's provenance means
-and is an open SME ask** (SME_ASKS §SP).
+and was ratified by the SMEs on 2026-08-15** (ask 4.1).
 
 Dictation runs a **local** Whisper pack — no cloud ASR, and explicitly
 not the Web Speech API, whose WKWebView implementation ships audio to
@@ -1057,66 +1054,44 @@ seconds. The dev DB at `./irb_explorer.db` is never touched by the
 suite — but it also isn't auto-migrated, so run `make db-upgrade` after
 pulling new code.
 
-## Open dependencies (rebuild)
+## Open dependencies
 
-See [design.md §10](design.md) and
-[SME_ROADMAP.md](SME_ROADMAP.md), with the consolidated question packet
-in [SME_ASKS.md](SME_ASKS.md) (renderable to PDF — see Quick Start).
-Resolved since the last revision: the 3 jurisdictional gate prompts
-(B1), all 6 letter templates (B2 + E1), the OHRP guidance scope (A2),
-the per-check "where to look" guidance (D1), the partner application
-form (arrived 2026-05-25), and the retention-anchoring policy (G4 —
-retain 3 years after study closure).
+The subject-matter review cycle **closed on 2026-08-15** with a final answer
+packet. Everything it settled is built; see the summary at the top of
+[CLAUDE.md](CLAUDE.md), and [design.md §10](design.md) for the architectural
+framing.
 
-R6 shipped against a **placeholder** for E2, so that ask is now
-rate-limiting in a different way: the machinery is built and the
-stipulation *wording conventions* are the missing content.
+Three things the packet did not settle, kept visible because they are real
+gaps rather than pending questions:
 
-**Two cheap evidence asks worth chasing first** — each is minutes of SME
-time and unblocks a whole surface:
+- **Register exemplars.** The house-style block was never read by an analyst,
+  and the requested prose exemplars never arrived. The four verbatim
+  stipulations in `letters/stipulation_conventions.SME_EXEMPLARS` are the only
+  real IRB prose this product has, and they are pinned as the register
+  baseline in `evals/letters/golden/contingent_sme_exemplars.md`. Read that
+  file to see what "sounds like an IRB analyst" currently means here.
+- **Dictation accuracy.** No recording was supplied, so the speech-model size
+  was chosen without measurement. `feedback/transcribe.IRB_VOCABULARY` biases
+  decoding toward the risk-determination vocabulary the SME named as most
+  damaging to get wrong, which mitigates but does not measure.
+- **One real de-identified submission per review type.** Still the critical
+  path for three of the four eval suites, and not something an SME answer
+  could have provided.
 
-- **VD2** — 2–3 minutes of an analyst reading typical feedback aloud
-  (no PHI needed). It's the only way to know whether local Whisper
-  handles IRB vocabulary well enough to ship dictation.
-- **HV2** — a handful of before/after sentences showing how an analyst
-  would have written what the model produced. That's the house-voice
-  spec, and prose examples beat a rule list.
+Routed elsewhere, and not engineering blockers:
 
-New asks created by the recent work (SME_ASKS §HV, §SP, §VD, §KB, §LL,
-§UI):
+- **Privacy** — which vendor account the branding vision call and the
+  de-identification verification call run under, and under what agreement.
+- **IT** — macOS microphone policy (central pre-approval vs. a one-time
+  prompt) and how the ~60 MB speech pack reaches locked-down machines. Both
+  install paths are built.
+- **Counsel** — the signal-export consent clause. Engineering has drafted one
+  in `src/telemetry/consent_clause.py`; it is marked as requiring review, the
+  admin screen says so to the operator, and the field set it describes is
+  pinned by a test so it cannot silently drift.
 
-- **§SP** — is a steer-revised finding still "AI-proposed"? What must
-  the letter show? This is hard constraint #3 in the inverse direction
-  and needs an answer before the feature is trusted.
-- **§KB** — confirm KB retrieval belongs in Stages 4–5 and **never**
-  Stage 2 (implemented that way; needs ratification).
-- **§HV** — should a banned term ever *block* letter confirmation?
-  (Advisory today; if it ever blocks, at confirm, never at draft.)
-- **§LL** — an SME reviewer role distinct from system administrator.
-- **§UI** — the redesigned console, with screenshots, for a
-  good/bad call.
-
-Carried over:
-
-- **E2** — stipulation wording conventions.
-- **B3** — override reason-code taxonomy. Note that element feedback
-  *is* the free-text mechanism B3 asked about, delivered as local prose
-  plus exported enums — the split B3.3 proposed.
-- **D1 Q4** — review-check false-positives. The example-set slot is a
-  *supplement* to this, never a substitute: Q4's answer must still land
-  as a portable `PROMPT_VERSION` bump so every institution benefits.
-- **D3** — FDA citations in checks.
-- **D4** — advisory required-docs gap behavior (a missing-doc outcome
-  surfaces but does not block Stage 4 completion).
-- **G7** — signal consent clause wording, now concrete: the export
-  bundle gained steer counts and input-mode histograms, and the clause
-  version is pinned by a test.
-- **C1** — one real de-identified submission per review type. Still the
-  actual critical path for three of the four eval suites.
-- **Expedited-categories corpus ingestion** — not yet committed corpus.
-- **G4 sub-questions 2–5** — per-kind retention windows,
-  tombstone-after-determination, PHI tier, sweep cadence (shipped with
-  documented defaults).
-
-Earlier governance asks remain validated, not blocking: multi-provider
-BAA acceptance and the branding vision-LLM-on-public-website pattern.
+Also outstanding, engineering-side: the OHRP expedited-categories list and the
+limited-IRB-review FAQ are not yet in the pinned corpus. Both are registered
+in `scripts/fetch_ohrp_guidance.py`; hhs.gov returns 403 to some networks, so
+they need an operator run of `make refresh-ohrp-guidance` from a machine that
+can reach it.

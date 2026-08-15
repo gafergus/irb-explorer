@@ -63,7 +63,12 @@ from kb.retrieve import render_kb_block, retrieve_for_check
 from learning.sets import active_example_block
 from llm.providers import Provider, ProviderName
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
-from review.routing import ROUTING, ReviewRunnerError, checks_for
+from review.routing import (
+    ROUTING,
+    ReviewRunnerError,
+    checks_for,
+    fda_framework_for,
+)
 from review.schemas import ReviewCheckPayload
 from settings.models import LLMSettings, StyleSettings
 from settings.store import SettingsGroup, get_group
@@ -297,7 +302,9 @@ def _run_one_check(
     caller continues to the next check and raises at the end).
     """
     module = CHECK_PROMPTS[check_id]
-    sections, regulation_text = _load_regulation_block(check_id)
+    sections, regulation_text = _load_regulation_block(
+        check_id, fda_framework_for(review_type) if review_type else None
+    )
     # House voice: shapes finding_text, which flows onward into stipulations
     # and letters. PROMPT_VERSION names the template (which has the slot);
     # house_style_version names what filled it on this call.
@@ -564,20 +571,35 @@ def _join(kinds: list[str]) -> str:
 
 
 def _describe_gaps(gaps) -> str:
-    """One or two plain sentences an analyst can act on."""
+    """One or two plain sentences an analyst can act on.
+
+    REWRITTEN 2026-08-15. SME ask 7.5 (UI4) put the previous wording in front
+    of a reviewer and got this back:
+
+        "I don't understand what the purpose of this sentence is. Is it for
+        the model? The user? I don't want users seeing phrases like 'advisory
+        – this does not block the review.'"
+
+    Two separate faults, both fixed here. First, "Advisory — this does not
+    block the review" describes the software's own internal control flow; an
+    analyst does not need to be told what the tool will not do, and saying it
+    invites the question of what else it might. Second, "Missing required:"
+    reads as a field label rather than a sentence.
+
+    The policy is unchanged and is not the analyst's problem to read about:
+    ask 1.3 confirmed "Surface, not block", so a gap is shown and the review
+    still completes. The analyst decides at the determination.
+    """
     parts: list[str] = []
     if gaps.missing_required:
-        parts.append(
-            f"Missing required: {_join(gaps.missing_required)}."
-        )
+        parts.append(f"Not included: {_join(gaps.missing_required)}.")
     if gaps.missing_conditional:
         parts.append(
-            f"May be required depending on the study: "
+            f"May be needed depending on the study: "
             f"{_join(gaps.missing_conditional)}."
         )
     if not parts:
         return "All documents required for this review type are attached."
-    parts.append("Advisory — this does not block the review.")
     return " ".join(parts)
 
 
@@ -657,20 +679,39 @@ def _run_required_docs_check(
         session.commit()
 
 
-def _load_regulation_block(check_id: str) -> tuple[list[str], str]:
+def _load_regulation_block(
+    check_id: str, fda_framework: str | None = None
+) -> tuple[list[str], str]:
     """Resolve a check's citations and load their pinned section bodies (the
     citation-gateway rule — no regulation text is hardcoded here).
+
+    ``fda_framework`` ("drug" / "device" / None) comes from the submission's
+    review type. When set, the check's FDA citations are appended to its
+    45 CFR 46 ones — SME ask 2.3: the FDA checks run "in tandem with the HHS
+    regulations", never instead of them. That is why the HHS block is built
+    first and the FDA block appended, both under the same AUTHORITATIVE fence.
 
     Returns ``(sections_referenced, regulation_text)``.
     """
     mapping = load_check_mapping()
     sections: list[str] = []
-    for citation in mapping[check_id].citations:
+    for citation in mapping[check_id].citations_for(fda_framework):
         if citation not in sections:
             sections.append(citation)
+
+    # Two citations into the same section (e.g. `limited_irb_review` cites both
+    # § 46.111(a)(7) and (a)(8)) resolve to ONE file, because subsection IDs
+    # collapse to their parent. Dedupe on the resolved body so the section is
+    # injected once — `sections` still carries every citation verbatim, since
+    # that list is what rides the audit trail as `sections_referenced`.
     parts: list[str] = []
+    seen_bodies: set[str] = set()
     for section_id in sections:
         section = load_section(section_id)
+        key = str(section.source_path)
+        if key in seen_bodies:
+            continue
+        seen_bodies.add(key)
         parts.append(f"===== {section.citation} ({section_id}) =====\n{section.body}")
     return sections, "\n\n".join(parts)
 

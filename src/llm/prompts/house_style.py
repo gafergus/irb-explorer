@@ -23,16 +23,29 @@ It may not **remove** base rules: the base includes the controlled vocabulary,
 which is CLAUDE.md hard constraint #5, not a preference.
 
 Scope boundary — do not blur it: this block governs **register and
-vocabulary** only. Stipulation *conventions* (directive vs. interrogative
-tone, line-number specificity, deadline handling) are SME ask E2 and live in
-``src/letters/stipulation_conventions.py``. If this file starts describing how
-a stipulation should be phrased, it has quietly answered E2 without the SME.
+vocabulary** only. Stipulation *conventions* live in
+``src/letters/stipulation_conventions.py``, which was answered by the SME in
+ask 2.1 (2026-08-15). If this file starts describing how a stipulation should
+be phrased, it is speaking over the SME's own exemplars.
 
-# OPEN: SME asks HV1–HV6 — the base block below is ENGINEERING'S BEST GUESS at
-# IRB register, assembled from the vocabulary rules in CLAUDE.md and the voice
-# of the six SME-drafted letter templates. It has NOT been reviewed by a
-# practising IRB analyst. See SME_ASKS.md §HV for what is needed to make it
-# authoritative. Until HV1 is answered, treat every line here as provisional.
+Provenance, stated honestly (SME final answer packet, 2026-08-15):
+
+- **The vocabulary decisions below ARE the SME's.** Ask 3.4 settled six of
+  them by name: "subject" not "participant"; "convened" not "full board";
+  "low risk" is not a determination but is legitimate description;
+  "stipulation" is the word the investigator reads; "the Board determined".
+  Those are encoded here and mirrored in ``src/style/vocabulary.py``.
+- **The register guidance is still ENGINEERING'S.** Ask 3.2 (HV1) sent the
+  block out for line-by-line review and came back "1-5: I have no idea what
+  these items are referring to" — the attachment never reached the SME. Ask
+  3.1 (HV2) asked for prose exemplars and came back "WILL ADD LATER"; nothing
+  followed. The ask cycle has now closed, so this is final-by-default rather
+  than final-by-approval, and the distinction is worth keeping visible.
+
+The nearest thing to a register specification this product has is the four
+verbatim stipulations in ``letters/stipulation_conventions.SME_EXEMPLARS``,
+which are pinned as the golden register baseline in ``evals/letters/``. When
+in doubt about how a sentence should read, read those.
 """
 
 from __future__ import annotations
@@ -43,7 +56,7 @@ PROMPT_ID = "house_style"
 
 #: Bump on ANY change to STYLE_BLOCK. Recorded on ``llm_calls.house_style_version``
 #: so an audit row identifies the register in force when the prose was produced.
-STYLE_VERSION = "v1"
+STYLE_VERSION = "v2"
 
 
 STYLE_BLOCK = """----- HOUSE STYLE -----
@@ -53,19 +66,27 @@ regulations, to a researcher who must act on what you say.
 
 Vocabulary (these are terms of art, not preferences):
 
-- Risk has exactly two levels:
+- Risk determinations have exactly two levels:
   "minimal risk" and "greater than minimal risk".
-  Never "no risk", "low risk", or "high risk" — none of them are categories
-  under 45 CFR 46.
-- Review pathways are "exempt", "expedited", and "convened". Not
-  "fast-track", not "full board review" as a category name.
+  Never write "no risk" or "high risk" — neither is a category under
+  45 CFR 46. "Low risk" is not a determination either, but an investigator
+  may describe their own study that way; when you are quoting them, quote
+  them.
+- Review pathways are "exempt", "expedited", and "convened". "Convened" is
+  the term — "full board" is internal shorthand and does not belong in a
+  letter.
 - The reporting category is "reportable new information" (RNI). Do not
   write "adverse event"; that is FDA/ICH safety-reporting vocabulary and
   means something narrower.
-- People enrolled in research are "subjects" (the term 45 CFR 46 uses) or
-  "participants". Never "users".
-- The IRB determines, finds, and requires. Software does not. Never write
-  that a system, model, or tool determined or concluded anything.
+- People enrolled in research are "subjects". That is the term 45 CFR 46
+  uses and the term this office uses. Not "participants", never "users".
+- What the investigator reads is a "stipulation". "Finding", "deficiency"
+  and "contingency" are internal vocabulary — correct in the console,
+  wrong in a letter.
+- The Board determines, finds, and requires — write "the Board determined".
+  Not "we determined"; first-person plural is not used to an investigator.
+  Software determines nothing: never write that a system, model, or tool
+  determined or concluded anything.
 
 Register:
 
@@ -117,7 +138,7 @@ def render_style_block(addendum: str = "") -> str:
 def style_version(addendum: str = "") -> str:
     """The value recorded on ``llm_calls.house_style_version``.
 
-    ``"v1"`` with no addendum, ``"v1+<sha8>"`` with one — so an audit row
+    ``"v2"`` with no addendum, ``"v2+<sha8>"`` with one — so an audit row
     distinguishes two institutions' registers without storing either one's
     text. The hash is over the stripped addendum, matching what
     :func:`render_style_block` actually injects.

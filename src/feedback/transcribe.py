@@ -27,6 +27,32 @@ ships the audio to Apple. An analyst dictating protocol content to a cloud ASR
 is precisely what "your data never leaves the instance" forbids, and it would be
 invisible to the audit log. When the pack is absent the button is disabled and
 says why.
+
+**Off by default.** SME ask 5.2 Q3 (2026-08-15), asked whether dictation should
+default on or off at a new installation: "Off." ``FeedbackSettings``
+carries that; an institution turns it on deliberately.
+
+**Analyst feedback is expected to be free of patient information.** Ask 5.2 Q1
+asked whether written feedback about a submission is expected to be free of
+identifiers or understood to contain them as a matter of course, and the answer
+was "Its free from patient data." That is the policy this module rests on, and
+it is why a transcript is stored as written rather than run through the
+de-identification pipeline — that pipeline is built for uploaded documents and
+would mangle an analyst's shorthand. It also means the analyst is accountable
+for what they say, which the edit-before-save flow supports: they always see
+the transcript before anything is stored (ask 5.2 Q4 was "Unsure", so the
+current behaviour stands).
+
+Ask 5.2 Q2 declined a pre-recording reminder ("No need for that"), and Q5 kept
+the dictated-note provenance visible to other analysts ("The note should be
+available").
+
+**Model choice was never measured.** Ask 5.1 asked for 2–3 minutes of an
+analyst reading feedback aloud so the error rate on IRB vocabulary could be
+measured and the model size chosen on evidence. The answer was "Will send";
+nothing arrived and the ask cycle has closed. The pack size is therefore an
+engineering guess, and :data:`IRB_VOCABULARY` is the mitigation — it biases
+decoding toward the terms the SME did name as most damaging to get wrong.
 """
 
 from __future__ import annotations
@@ -61,6 +87,70 @@ MODEL_RELPATH = "models/small.en"
 #: Refuse absurd uploads before writing anything to disk. Feedback dictation is
 #: seconds of speech, not a meeting recording.
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
+
+#: Vocabulary the decoder is biased toward, in priority order.
+#:
+#: SME ask 5.1 Q2, asked which terms would be most damaging to get wrong:
+#: "I think anything regarding the risk determination(s) in the study, those
+#: would be damaging to get wrong." So the risk-determination vocabulary leads,
+#: and everything else follows it.
+#:
+#: Why this matters more than it looks: a mis-transcribed risk determination is
+#: worse than no transcription, because it reads as correct. "Minimal risk" and
+#: "greater than minimal risk" differ by three words that a general speech
+#: model has no reason to weight, and an analyst skim-reading their own
+#: transcript will not catch the inversion.
+#:
+#: faster-whisper takes this as ``initial_prompt`` — a decoding hint, not a
+#: constraint. It cannot force a word, and it cannot invent one; it shifts the
+#: prior. Keep the list short: an over-long prompt eats the context the model
+#: has for the actual speech.
+IRB_VOCABULARY: tuple[str, ...] = (
+    # Risk determinations first — the SME's own priority.
+    "minimal risk",
+    "greater than minimal risk",
+    # Review pathways and the vocabulary around them.
+    "exempt",
+    "expedited",
+    "convened",
+    "limited IRB review",
+    "stipulation",
+    "contingent approval",
+    # Citations. "Forty-five CFR forty-six point one eleven (a)(4)" is the
+    # shape an analyst actually says.
+    "45 CFR 46.111",
+    "45 CFR 46.116",
+    "21 CFR 50",
+    "21 CFR 56",
+    "subpart B",
+    "subpart C",
+    "subpart D",
+    # Terms of art a general model will not have seen in this sense.
+    "reportable new information",
+    "RNI",
+    "DSMB",
+    "HIPAA authorization",
+    "IRB",
+    "PI",
+    "IFU",
+    "IND",
+    "IDE",
+    "non-significant risk device",
+)
+
+
+def vocabulary_prompt() -> str:
+    """The decoding hint passed to the ASR model as ``initial_prompt``.
+
+    Rendered as a sentence rather than a bare word list: whisper-family models
+    condition on prior *text*, so a list reads as an unusual context and biases
+    less well than prose containing the same terms.
+    """
+    return (
+        "The following is IRB regulatory dictation. It uses terms such as "
+        + ", ".join(IRB_VOCABULARY)
+        + "."
+    )
 
 
 class TranscriptionError(RuntimeError):
@@ -183,7 +273,15 @@ def transcribe_audio(
             tmp.write(data)
             tmp_path = tmp.name
         model = _load_model(spec)
-        segments, _info = model.transcribe(tmp_path, language="en", vad_filter=True)
+        segments, _info = model.transcribe(
+            tmp_path,
+            language="en",
+            vad_filter=True,
+            # Bias decoding toward IRB vocabulary — above all the risk
+            # determinations, which the SME named as the most damaging to get
+            # wrong (ask 5.1 Q2). A mis-transcribed determination looks right.
+            initial_prompt=vocabulary_prompt(),
+        )
         text = "".join(segment.text for segment in segments).strip()
     except TranscriptionError:
         raise

@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from api.admin import reviewer_router as admin_reviewer_router
 from api.admin import router as admin_router
 from api.auth import router as auth_router
 from api.determination import router as determination_router
@@ -68,6 +69,8 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(admin_router)
+    # Same /api/admin prefix, reviewer-or-admin gate — see api/admin/__init__.
+    app.include_router(admin_reviewer_router)
     app.include_router(submissions_router)
     app.include_router(jurisdictional_router)
     app.include_router(triage_router)

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from style.lint import LintFlag, lint_prose
+from style.lint import LintFlag, lint_quotable
 
 
 class LintFlagOut(BaseModel):
@@ -54,10 +54,16 @@ def to_out(flags: list[LintFlag]) -> list[LintFlagOut]:
 
 
 def lint_field(text: str | None, *, enabled: bool = True) -> list[LintFlagOut]:
-    """Lint one prose field for display. Returns [] when disabled or empty."""
+    """Lint one analyst-facing prose field for display.
+
+    Uses :func:`lint_quotable`, not ``lint_prose``: every field this reaches —
+    a finding, a stipulation, a determination rationale — routinely quotes the
+    protocol, and an analyst must never be flagged for the investigator's
+    vocabulary (SME ask 3.4 Q6). Returns [] when disabled or empty.
+    """
     if not enabled or not text:
         return []
-    return to_out(lint_prose(text))
+    return to_out(lint_quotable(text))
 
 
 def error_count(flags: list[LintFlagOut]) -> int:
