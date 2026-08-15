@@ -45,6 +45,13 @@ dependencies = [
     "wcag-contrast-ratio>=0.9,<1",
     "Pillow>=10,<12",
     "scikit-learn>=1.5,<2",
+    # RUNTIME, not test-only: src/audit/export.py imports it at module scope
+    # to render the audit-trail PDF chronology, so any install without it
+    # fails on `import audit.export` — which is every production install and
+    # every packaged build. It sat under [dev] until 2026-08-15, where it
+    # went unnoticed because the arm64 dev venv has the dev extras installed;
+    # the Intel release build (non-dev deps only) is what surfaced it.
+    "reportlab>=4,<5",
 ]
 
 [project.optional-dependencies]
@@ -55,7 +62,6 @@ dev = [
     "ruff>=0.5",
     "mypy>=1.10",
     "moto[s3]>=5",
-    "reportlab>=4,<5",  # synthesises text-layer PDFs for the native-parser tests
     "ecfr-mcp",  # invoked via `uvx ecfr-mcp`; pinned in dev deps for refresh
     "federal-register-mcp",  # invoked via `uvx federal-register-mcp`; comparison-only
 ]
