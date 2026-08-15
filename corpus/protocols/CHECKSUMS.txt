@@ -1,0 +1,17 @@
+9b990004f6f80488d9cd68365df9cc01e440c8087158060bc4d944893e973025  ./Bonemarrow study/HIPAA bonemarrow.pdf
+f649eec400f616fceb6a9b215263a41533b0f4e6c685f32eed3ad7953bafca1f  ./Bonemarrow study/Prot_bonemarrow.pdf
+4c09e3a1392cb0d81da3e59f4054d679a18f36cd820840151a57712a1b4ba4b5  ./Bonemarrow study/main consent bone marrow.pdf
+dee577aa0b4dc4eff2fc08d398ad6d88b78d9f0e36c3bcb473c353d54c39d245  ./Digital intervention/ICF_001 dig clin.pdf
+eae915ce046a0d42344163a510cf86542ba74fe009d299a7a016195f839083d6  ./Digital intervention/ICF_002 dig clin.pdf
+1cfd93774524f8e686acdb110ea77bfe23e7c0f41f4f5ff406780fa4e2a204fc  ./Digital intervention/dig clin protocol.pdf
+b3ef5dd9a2b13ebf0135fc9427f8ed5041aa7ea9b4a65a531b83c44c2ced2f07  ./OTL38/OTL38 protocol.pdf
+9fa40bc9cca6cc1d38cca0ff5c91b9137c9be4d7f22e3bb95e73b3d0e6380588  ./OTL38/Prot_SAP_000.pdf
+fa99686193ada93f767e53245ebd5e0308e7c942920cc58a67cb952fa5433137  ./PLAN study/ICF_PLAN.pdf
+cf96ea8a5d03fd97078c0bde163baa146731f32f7423f8c54a3ec23a30cd06bc  ./PLAN study/Protocol PLAN.pdf
+d37868bf5c78426d9b3c05004f247a55d7c23225c5e64dba64b3cc3ef28fbc6a  ./PTSD/ICF_ptsd.pdf
+1afa18b4eab5ac16bc4bb379a551a61706a48e2a120a7903c3ef1ddcfa879a27  ./PTSD/Protocol pTSD.pdf
+7b4e3b08b2050eb9de7cc11b57d86a6b739dd760fcf05eb5955e75b47833bea0  ./VR study/ICF_VR.pdf
+9abbdcf14a865e1a388cfcb598288d5044b02ac27a5ffdc9d89cbd98ef24a4c5  ./VR study/Prot_VR.pdf
+ac5865c804dd392a6dfb119ea5472e3bf27a66221ee48b91af49bbc7cf58c6f2  ./device protocol/Viver.pdf
+4bf74f6f830c8724a2e4cec3fd2d4624afa377d0824f19670ed056e46b5226cc  ./invisaredfolder/ICF_001 invisa red.pdf
+64bc930490419fc4713db6e8b8cb5edeb583fac85a08e94ef869deb38fa48b65  ./invisaredfolder/protocol invisared.pdf
