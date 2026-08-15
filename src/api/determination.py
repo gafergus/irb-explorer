@@ -25,6 +25,7 @@ from db.models import (
     SubmissionStage,
 )
 from db.session import get_session
+from determination.stipulation_drafting import draft_stipulations
 from determination.workflow import (
     DeterminationAlreadyDecidedError,
     DeterminationError,
@@ -68,6 +69,27 @@ class StipulationOut(BaseModel):
     lint_flags: list[LintFlagOut] = Field(default_factory=list)
 
 
+class DraftStipulationOut(BaseModel):
+    """A proposed stipulation the analyst has not confirmed.
+
+    Deliberately NOT a `StipulationOut`: it has no `id` because no row exists.
+    Nothing here reaches a letter until the analyst POSTs it back through
+    `/determination/stipulations`, which is the confirm step (CLAUDE.md:
+    letters are drafts until confirmed).
+    """
+
+    seq: int
+    text: str
+    citation_section_id: str | None = None
+    citation: str
+    #: Which Stage 4 check produced this, so the analyst can see what they are
+    #: editing rather than being handed prose with no provenance.
+    source_check_id: str
+    source_finding_id: str | None = None
+    severity: str
+    lint_flags: list[LintFlagOut] = Field(default_factory=list)
+
+
 class RevisionOut(BaseModel):
     cycle: int
     pi_response: str
@@ -94,6 +116,12 @@ class DeterminationState(BaseModel):
     stage_applicability: str
     stage_completed_at: datetime | None
     stipulations: list[StipulationOut]
+    #: Proposed stipulations derived from the kept Stage 4 findings (SME ask
+    #: 1.1: "It also did not generate any draft stipulations"). Computed on
+    #: read, never stored. Empty once the analyst has confirmed a set —
+    #: confirmed stipulations are the record, and re-proposing over them would
+    #: invite an analyst to overwrite their own edits.
+    draft_stipulations: list[DraftStipulationOut]
     letter: LetterOut | None
     revision_cycle: int
     revisions: list[RevisionOut]
@@ -179,6 +207,23 @@ def build_state(session: Session, submission_id: str) -> DeterminationState:
             )
             for s in stips
         ],
+        draft_stipulations=(
+            []
+            if stips
+            else [
+                DraftStipulationOut(
+                    seq=d.seq,
+                    text=d.text,
+                    citation_section_id=d.citation_section_id,
+                    citation=d.citation,
+                    source_check_id=d.source_check_id,
+                    source_finding_id=d.source_finding_id,
+                    severity=d.severity,
+                    lint_flags=lint_field(d.text, enabled=lint_enabled),
+                )
+                for d in draft_stipulations(session, submission_id)
+            ]
+        ),
         revision_cycle=(det.revision_cycle if det else 0),
         revisions=[
             RevisionOut(cycle=r.cycle, pi_response=r.pi_response, created_at=r.created_at)

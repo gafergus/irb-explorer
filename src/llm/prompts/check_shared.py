@@ -61,15 +61,18 @@ SUBMISSION block (not the regulation block).
 Severity follows the SME-confirmed two-tier rubric: outcome 'fail_major'
 when the protocol FAILS the criterion itself (the approval criterion at
 this CFR section is not satisfied); outcome 'fail_minor' when there is a
-deficiency that does NOT defeat the criterion (it can move forward to the
-convened meeting with a minor revision); 'pass' when the criterion is
-satisfied; 'not_applicable' when the criterion does not apply to this
-submission. There is no 'informational' tier.
+deficiency that does NOT defeat the criterion (a minor revision resolves
+it); 'pass' when the criterion is satisfied; 'not_applicable' when the
+criterion does not apply to this submission.
+There is no 'informational' tier, and there are no per-criterion exceptions.
+
+Nothing you output moves a submission anywhere. You describe the
+deficiency; the analyst decides what happens next.
 
 ----- WHERE TO LOOK -----
 
 {where_to_look}
-
+{do_not_flag}
 ----- HOW TO ANSWER -----
 
 - Propose, never decide. The analyst dispositions every finding.
@@ -116,12 +119,42 @@ CRITICAL: your previous reply was not valid JSON or did not match the
 schema. Output ONLY the JSON object. No prose. No markdown fences."""
 
 
-def build_system(*, check_label: str, criterion: str, where_to_look: str) -> str:
-    """Assemble a per-check SYSTEM prompt from the shared skeleton."""
+#: Header for the per-check false-positive guidance (SME ask 2.2, answered
+#: 2026-08-15 for all eight § 46.111 criteria). This is the other half of the
+#: D1 "where to look" guidance: where a criterion LOOKS like it is failing when
+#: it is not. It ships in the product prompts, not in an institution addendum —
+#: the SME answered it generally, for any IRB, on that explicit request.
+_DO_NOT_FLAG_HEADER = """
+----- WHERE THIS CRITERION ONLY LOOKS LIKE IT FAILS -----
+
+These are the common false positives for this criterion. A false positive
+costs more than a miss: an analyst who learns to skim past this check stops
+reading it at all.
+"""
+
+
+def build_system(
+    *,
+    check_label: str,
+    criterion: str,
+    where_to_look: str,
+    do_not_flag: str = "",
+) -> str:
+    """Assemble a per-check SYSTEM prompt from the shared skeleton.
+
+    ``do_not_flag`` carries the SME's per-criterion false-positive guidance
+    (ask 2.2). It is optional so a check without such guidance renders no
+    empty section — an empty labelled block would teach the model that "no
+    known false positives" is a meaningful signal, which it is not.
+    """
+    block = ""
+    if do_not_flag.strip():
+        block = _DO_NOT_FLAG_HEADER + "\n" + do_not_flag.strip() + "\n"
     return SYSTEM_SKELETON.format(
         check_label=check_label,
         criterion=criterion,
         where_to_look=where_to_look,
+        do_not_flag=block,
     )
 
 
@@ -263,11 +296,12 @@ _CHECK_MODULE_NAMES: dict[str, str] = {
     "vulnerable_populations_protections": "check_vulnerable_populations_protections",
     "exempt_eligibility": "check_exempt_eligibility",
     "expedited_eligibility": "check_expedited_eligibility",
+    "limited_irb_review": "check_limited_irb_review",
 }
 
 
 def check_ids() -> list[str]:
-    """The 10 Stage 4 review-check ids covered by these prompt modules."""
+    """The 11 Stage 4 review-check ids covered by these prompt modules."""
     return list(_CHECK_MODULE_NAMES)
 
 

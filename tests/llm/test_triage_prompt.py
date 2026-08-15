@@ -68,6 +68,41 @@ def test_exclusions_carry_the_cost_rationale():
     assert "contingent" in system
 
 
-def test_prompt_version_is_v2():
+def test_prompt_version_is_v3():
     """Pinned so the exclusions cannot ship under the old version string."""
-    assert triage_classifier.PROMPT_VERSION == "v2"
+    assert triage_classifier.PROMPT_VERSION == "v3"
+
+
+def test_device_split_turns_on_evaluation_not_labeling():
+    """SME ask 1.2 (2026-08-15): "'Approved device used in accordance with its
+    labeling' is better terminology. However, an 'approved device used in
+    accordance with its labeling' could either be the focus of the clinical
+    investigation (i.e. 'under study') or not."
+
+    So labeling status cannot be the discriminator — being evaluated for
+    safety and/or efficacy is.
+    """
+    system = triage_classifier.SYSTEM
+    assert "APPROVED DEVICE USED IN ACCORDANCE WITH ITS LABELING" in system
+    assert "Labeling status is not the discriminator" in system
+    assert "evaluated for its safety" in system
+    assert "and/or its efficacy" in system
+
+
+def test_fda_application_override_pulls_into_the_drug_pathway():
+    """SME ask 1.2 Q3: "if the data are being collected to support an
+    application to FDA (i.e. to support a new indication, etc.), the FDA
+    (drug) regulations should be applied to the research"."""
+    system = triage_classifier.SYSTEM
+    assert "FDA-APPLICATION OVERRIDE" in system
+    assert "new indication" in system
+
+
+def test_research_mode_device_flags_a_determination_is_owed():
+    """SME ask 1.2 Q5, ratified: an MRI in research mode "needs a device
+    'determination'", most likely non-significant risk."""
+    system = triage_classifier.SYSTEM
+    assert "research mode" in system
+    assert "non-significant risk" in system
+    # ...but the determination stays the analyst's call.
+    assert "analyst's to make, not yours" in system

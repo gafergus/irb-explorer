@@ -35,7 +35,12 @@ from sqlalchemy.orm import Session
 
 from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user
-from db.models import KBChunk, KBDocument, KBDocumentKind
+from db.models import (
+    INGESTIBLE_KB_KINDS,
+    KBChunk,
+    KBDocument,
+    KBDocumentKind,
+)
 from db.session import get_session
 from ingest.storage import write_kb_original
 from kb.embed import embedding_capability
@@ -169,7 +174,19 @@ def upload_document(
     Every kind goes through the same parse + de-identification path. The kind
     is descriptive, not a permission — see kb/ingest.py for why there is no
     "SOPs aren't PHI" shortcut.
+
+    One kind is refused outright: past determinations. SME ask 6.2, 2026-08-15:
+    "The system will have no knowledge of prior determinations."
     """
+    if kind.value not in INGESTIBLE_KB_KINDS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Past determinations are not accepted into the knowledge base. "
+                "The subject-matter reviewers decided the system will have no "
+                "knowledge of prior determinations."
+            ),
+        )
     data = file.file.read()
     if not data:
         raise HTTPException(status_code=422, detail="empty upload")

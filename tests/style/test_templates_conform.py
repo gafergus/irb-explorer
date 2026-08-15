@@ -33,15 +33,25 @@ TEMPLATES_DIR = REPO_ROOT / "src" / "letters" / "templates"
 _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 
 
-# Known disagreements between SME-approved letter copy and CLAUDE.md vocabulary.
-# Each entry is (filename, rule code, matched text) with the reason it stands.
+# SANCTIONED exceptions: SME-approved letter copy that trips a vocabulary rule
+# and stays as written. Each entry is (filename, rule code, matched text).
 #
-#   approved.md — "serious adverse events" appears in the investigator
-#   responsibilities list. CLAUDE.md bans "Adverse Event" in favour of RNI
-#   (Reportable New Information). Raised with the SMEs as part of the house-voice
-#   work; NOT edited here because letter copy is SME-owned. If the SMEs confirm
-#   RNI is the intended term, the fix is a one-line template edit plus removing
-#   this entry.
+#   approved.md — "serious adverse events" in the investigator responsibilities
+#   list. This was raised as a live contradiction (ask 3.3 / HV3) and the SME
+#   ruled on 2026-08-15. Both halves of the answer matter:
+#
+#     Q1, is RNI the umbrella with "adverse event" retired — "Yes."
+#     Q4, keep the approval-letter sentence or replace it — "Keep as written."
+#
+#   So the rule is right AND the sentence stays. That is not a contradiction:
+#   RNI is the reporting category this office uses, and the approval letter
+#   still names the specific things a PI must report, in the words a PI will
+#   recognise. The SME's Q2 note explains the boundary — sponsor safety
+#   reports and IND annual reports are "not wrong, just the IRB doesn't need
+#   to see documents like that".
+#
+#   This entry is now PERMANENT, not pending. Removing it means editing
+#   SME-owned letter copy, which needs an SME.
 BASELINE: frozenset[tuple[str, str, str]] = frozenset(
     {
         ("approved.md", "vocab.adverse_event", "adverse events"),

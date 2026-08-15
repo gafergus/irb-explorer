@@ -1,4 +1,4 @@
-.PHONY: install dev test fixtures refresh-corpus verify-corpus-current check-fedreg verify-brand-current verify-mcp db-upgrade db-revision lint clean
+.PHONY: install dev test fixtures refresh-corpus refresh-fda-corpus refresh-ohrp-guidance verify-corpus-current check-fedreg verify-brand-current verify-mcp db-upgrade db-revision lint clean
 
 PYTHON ?= python3.12
 VENV ?= .venv
@@ -55,6 +55,17 @@ fixtures:
 
 refresh-corpus:
 	PYTHONPATH=src $(PY) scripts/refresh_corpus.py
+
+# 21 CFR 50 / 56 / 312 / 812 — in scope since SME ask 2.3 (2026-08-15).
+# Same refresh-only rule as refresh-corpus: never a runtime path.
+refresh-fda-corpus:
+	PYTHONPATH=src $(PY) scripts/fetch_fda_corpus.py
+
+# The SME-approved OHRP guidance set. Operator-driven; hhs.gov rejects
+# non-browser clients and some networks outright, so this may need running
+# from a machine that can reach it.
+refresh-ohrp-guidance:
+	PYTHONPATH=src $(PY) scripts/fetch_ohrp_guidance.py
 
 verify-corpus-current:
 	PYTHONPATH=src $(PY) scripts/verify_corpus_current.py

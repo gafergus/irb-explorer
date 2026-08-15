@@ -6,6 +6,16 @@ section file (``46.111``) — the parent body contains all subsections.
 ``OHRP_GUIDANCE_*`` IDs resolve against the guidance documents under
 ``corpus/ohrp_guidance/`` by frontmatter ``section_id``.
 
+Two CFR titles are pinned:
+
+- ``45_CFR_<part>.<section>`` → ``corpus/cfr_45_46/`` (the Common Rule).
+- ``21_CFR_<part>.<section>`` → ``corpus/cfr_21/`` (FDA). Added 2026-08-15
+  under SME ask 2.3: "these checks need to be done in tandem with the HHS
+  regulations. They will apply any time an FDA regulated product is under
+  study." A whole-part reference (``21_CFR_312``) is legal for title 21 and
+  resolves to that part's index file — FDA parts are cited as wholes far more
+  often than Common Rule sections are.
+
 Hard constraint: no vector retrieval, no LLM lookup. Plain on-disk files keyed
 by section ID.
 """
@@ -24,11 +34,22 @@ from resources import resource_root
 REPO_ROOT = resource_root()
 CORPUS_DIR = REPO_ROOT / "corpus"
 CFR_DIR = CORPUS_DIR / "cfr_45_46"
+FDA_DIR = CORPUS_DIR / "cfr_21"
 OHRP_DIR = CORPUS_DIR / "ohrp_guidance"
 VERSION_FILE = CORPUS_DIR / "VERSION"
 
+#: ``"45_CFR_"`` → the directory its sections live in. Adding a title is a
+#: one-line change here plus a fetch in ``scripts/refresh_corpus.py``.
+CFR_TITLE_DIRS: dict[str, Path] = {
+    "45_CFR_": CFR_DIR,
+    "21_CFR_": FDA_DIR,
+}
+
 _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)", re.DOTALL)
-_PARENT_ID_RE = re.compile(r"^(45_CFR_\d+\.\d+)(?:\([^)]+\))*$")
+#: A section reference (``45_CFR_46.111(a)(1)``) or, for title 21 only, a
+#: whole-part reference (``21_CFR_312``). Trailing subsection parentheses are
+#: stripped either way — the parent file carries every subsection.
+_PARENT_ID_RE = re.compile(r"^((?:45|21)_CFR_\d+(?:\.\d+)?)(?:\([^)]+\))*$")
 
 OHRP_ID_PREFIX = "OHRP_GUIDANCE_"
 
@@ -57,6 +78,10 @@ def parent_section_id(section_id: str) -> str:
     '45_CFR_46.111'
     >>> parent_section_id("45_CFR_46.111")
     '45_CFR_46.111'
+    >>> parent_section_id("21_CFR_50.25(a)")
+    '21_CFR_50.25'
+    >>> parent_section_id("21_CFR_312")
+    '21_CFR_312'
     """
     match = _PARENT_ID_RE.match(section_id)
     if not match:
@@ -64,16 +89,27 @@ def parent_section_id(section_id: str) -> str:
     return match.group(1)
 
 
+def section_dir_and_filename(section_id: str) -> tuple[Path, str]:
+    """Map a canonical CFR ID to its directory and on-disk filename.
+
+    ``45_CFR_46.111`` -> (corpus/cfr_45_46, ``46_111.md``)
+    ``21_CFR_50.25``  -> (corpus/cfr_21,    ``50_25.md``)
+    ``21_CFR_312``    -> (corpus/cfr_21,    ``312.md``) — a whole-part index.
+    """
+    parent = parent_section_id(section_id)
+    for prefix, directory in CFR_TITLE_DIRS.items():
+        if parent.startswith(prefix):
+            number = parent[len(prefix):]
+            return directory, number.replace(".", "_") + ".md"
+    raise SectionNotFound(f"unrecognized section id format: {section_id}")
+
+
 def section_id_to_filename(section_id: str) -> str:
-    """Map a canonical ID to the on-disk filename.
+    """Map a canonical ID to the on-disk filename (without its directory).
 
     ``45_CFR_46.111`` -> ``46_111.md``
     """
-    parent = parent_section_id(section_id)
-    if not parent.startswith("45_CFR_"):
-        raise SectionNotFound(f"unrecognized section id format: {section_id}")
-    section_number = parent[len("45_CFR_"):]
-    return section_number.replace(".", "_") + ".md"
+    return section_dir_and_filename(section_id)[1]
 
 
 @cache
@@ -143,8 +179,8 @@ def load_section(section_id: str) -> RegulationSection:
                 f"no OHRP guidance file for {section_id} (looked in {OHRP_DIR})"
             )
         return _read_file(path)
-    filename = section_id_to_filename(section_id)
-    path = CFR_DIR / filename
+    directory, filename = section_dir_and_filename(section_id)
+    path = directory / filename
     if not path.exists():
         raise SectionNotFound(f"no corpus file for {section_id} (looked at {path})")
     return _read_file(path)
@@ -173,9 +209,13 @@ def citation_label(section_id: str) -> str:
 def list_sections() -> list[str]:
     """Return all canonical section IDs present in the corpus, sorted."""
     ids: list[str] = []
-    for path in sorted(CFR_DIR.glob("*.md")):
-        section = _read_file(path)
-        ids.append(section.section_id)
+    for directory in CFR_TITLE_DIRS.values():
+        if not directory.exists():
+            continue
+        for path in sorted(directory.glob("*.md")):
+            if path.name.startswith("_") or path.name == "README.md":
+                continue
+            ids.append(_read_file(path).section_id)
     ids.extend(sorted(_ohrp_index()))
     return ids
 

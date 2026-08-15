@@ -123,6 +123,15 @@ REVIEWED_SAFE_KEYS = frozenset(
         "blob_ref",
         "blobs_deleted",
         "check_id",
+        # brand.contrast_override (2026-08-15, SME ask 8.2 Q4). Colour token
+        # names, their measured WCAG ratios, and a boolean. The `reason` an
+        # admin types alongside them is free text and is classified as PII
+        # above, so a redacted export keeps the fact and the numbers and drops
+        # the prose — which is the right split: "a kit shipped at 2.1:1
+        # against a 4.5:1 threshold" is the auditable claim.
+        "contrast_overridden",
+        "failing_tokens",
+        "ratios",
         "chosen_primary",
         "clause_version",
         "closed_at",

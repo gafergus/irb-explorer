@@ -106,6 +106,24 @@ DOCS: tuple[GuidanceDoc, ...] = (
         url="https://www.hhs.gov/ohrp/regulations-and-policy/guidance/faq/index.html",
         citation="OHRP Guidance: Frequently Asked Questions (index)",
     ),
+    GuidanceDoc(
+        # Added 2026-08-15 under SME ask 1.1 — the SME named this URL directly
+        # ("OHRP has an excellent FAQ that should be referenced") as the
+        # authority for WHEN limited IRB review is triggered. It anchors the
+        # `limited_irb_review` check, which runs for exempt submissions only.
+        section_id="OHRP_GUIDANCE_limited_irb_review_faq",
+        filename="ohrp_limited_irb_review_faq.md",
+        url=(
+            "https://www.hhs.gov/ohrp/regulations-and-policy/"
+            "requests-for-comments/draft-guidance-frequently-asked-questions-"
+            "limited-institutional-review-board-review-related-exemptions/"
+            "index.html"
+        ),
+        citation=(
+            "OHRP Draft Guidance: Frequently Asked Questions — Limited "
+            "Institutional Review Board Review and Related Exemptions"
+        ),
+    ),
 )
 
 

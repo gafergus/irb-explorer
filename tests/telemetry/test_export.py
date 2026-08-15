@@ -445,7 +445,19 @@ class TestContentFreeBundle:
 #: These are what let a cohort see "this check draws analyst corrections far
 #: more often than the median" — the most valuable signal the product produces,
 #: and content-free by construction.
-CURRENT_CLAUSE_VERSION = "v2"
+#:
+#: v2 → v3 (2026-08-15) REMOVED input_mode_counts. It measured typed versus
+#: dictated versus dictated-then-edited, which is a real read on speech-model
+#: quality and also, faintly, a measure of how analysts work. SME ask 8.5 Q2
+#: put exactly that question and got no answer ("1-4. I have no idea what
+#: these questions are asking me"). An unanswered question about whether it is
+#: acceptable to export a measure of how staff work is not consent to export
+#: it. The value is still recorded locally on element_feedback.input_mode; it
+#: simply does not travel.
+#:
+#: This is the mechanism doing its job: dropping a field failed this test
+#: until the clause was re-read and re-versioned.
+CURRENT_CLAUSE_VERSION = "v3"
 
 EXPECTED_BUNDLE_FIELDS = frozenset(
     {
@@ -469,9 +481,48 @@ EXPECTED_AGGREGATE_FIELDS = frozenset(
         "feedback_count",
         "steer_count",
         "steer_round_counts",
-        "input_mode_counts",
     }
 )
+
+
+def test_the_clause_version_matches_the_module_that_defines_it():
+    """The pinned constant here and the clause the operator actually reads
+    must not drift apart — the whole point is that consent names a field
+    set."""
+    from telemetry.consent_clause import CLAUSE_VERSION
+
+    assert CLAUSE_VERSION == CURRENT_CLAUSE_VERSION
+
+
+def test_the_clause_admits_it_is_unreviewed():
+    """SME ask 8.5 asked for this wording and got "I have no idea what these
+    questions are asking me". Engineering drafted it so a pilot is not blocked;
+    an operator is entitled to know that before agreeing to anything."""
+    from telemetry.consent_clause import (
+        CLAUSE_TEXT,
+        REQUIRES_COUNSEL_SIGNOFF,
+    )
+
+    assert REQUIRES_COUNSEL_SIGNOFF is True
+    assert "has not been reviewed by counsel" in CLAUSE_TEXT
+
+
+def test_the_clause_names_every_exported_field():
+    """A clause that describes fewer fields than the bundle carries is worse
+    than no clause: it is a specific false statement."""
+    from telemetry.consent_clause import CLAUSE_TEXT
+
+    lowered = CLAUSE_TEXT.lower()
+    for phrase in (
+        "how many times it was raised",
+        "reason codes",
+        "asked the system to reconsider",
+        "how many rounds",
+        "identifier for this installation",
+    ):
+        assert phrase in lowered, phrase
+    # ...and it says plainly that the dropped field is gone.
+    assert "typed rather than" in lowered
 
 
 def test_bundle_field_set_is_pinned_to_the_consent_clause():
@@ -484,7 +535,7 @@ def test_bundle_field_set_is_pinned_to_the_consent_clause():
     """
     assert set(ExportBundle.model_fields) == EXPECTED_BUNDLE_FIELDS
     assert set(SuggestionAggregate.model_fields) == EXPECTED_AGGREGATE_FIELDS
-    assert CURRENT_CLAUSE_VERSION == "v2"
+    assert CURRENT_CLAUSE_VERSION == "v3"
 
 
 def test_new_aggregate_fields_carry_no_prose():
@@ -504,11 +555,9 @@ def test_new_aggregate_fields_carry_no_prose():
         feedback_count=2,
         steer_count=1,
         steer_round_counts={"0": 1, "1": 1},
-        input_mode_counts={"typed": 1, "dictated": 1},
     )
     for histogram in (
         agg.steer_round_counts,
-        agg.input_mode_counts,
         agg.reason_code_counts,
     ):
         assert all(isinstance(v, int) for v in histogram.values())

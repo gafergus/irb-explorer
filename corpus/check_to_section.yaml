@@ -2,6 +2,22 @@
 # Every citation listed here must resolve to a corpus file via
 # src/corpus/loader.py. The mapping validator (src/corpus/check_mapping.py)
 # enforces this at test time.
+#
+# `fda_citations` (added 2026-08-15) ride ALONGSIDE `citations` when the
+# submission's review type puts an FDA-regulated article under study. They are
+# never a replacement. Authority — SME final answer packet (MR edits
+# 08.15.26), ask 2.3, verbatim:
+#
+#   "Yes, but these checks need to be done in tandem with the HHS
+#   regulations. They will apply any time an FDA regulated product is under
+#   study. The tool should be able to distinguish between drug-specific
+#   regulations (21 CFR 312) and device-specific regulations (21 CFR 812). It
+#   should know that the HHS approval criteria are mirrored at 21 CFR 56, and
+#   that 21 CFR 50 include the FDA's informed consent requirements."
+#
+# That is why every § 46.111 check carries 21 CFR 56.111 (the mirror), the two
+# consent checks additionally carry 21 CFR 50.20/.25/.27, and the framework
+# key selects 21 CFR 312 (drug) or 21 CFR 812 (device).
 
 # Stage 2 — Jurisdictional gates. Citation list signed off in SME answer
 # packet A1; OHRP guidance ingestion approved in A2 (2026-06-10).
@@ -31,10 +47,16 @@ institution_engaged:
 # mis-cited and under-stated. `risks_minimized` no longer claims (a)(2)
 # (that is the risk/benefit criterion, owned by risks_reasonable_to_benefits),
 # and the (a)(2) description now carries the regulation's two limiting
-# clauses. PENDING SME RATIFICATION — see SME_ASKS.md A1/D1.
+# clauses.
+# RATIFIED 2026-08-15 — SME final answer packet (MR edits 08.15.26), ask 1.1:
+# "These citations of the criteria at .111 are correct." All three 08-02
+# corrections stand; no fourth problem was reported.
 risks_minimized:
   citations:
     - 45_CFR_46.111(a)(1)
+  fda_citations:
+    drug: [21_CFR_56.111, 21_CFR_312]
+    device: [21_CFR_56.111, 21_CFR_812]
   description: |
     Risks to subjects are minimized: (i) by using procedures that are
     consistent with sound research design and that do not unnecessarily expose
@@ -45,6 +67,9 @@ risks_minimized:
 risks_reasonable_to_benefits:
   citations:
     - 45_CFR_46.111(a)(2)
+  fda_citations:
+    drug: [21_CFR_56.111, 21_CFR_312]
+    device: [21_CFR_56.111, 21_CFR_812]
   description: |
     Risks to subjects are reasonable in relation to anticipated benefits, if
     any, to subjects, and the importance of the knowledge that may reasonably
@@ -57,6 +82,9 @@ risks_reasonable_to_benefits:
 equitable_selection:
   citations:
     - 45_CFR_46.111(a)(3)
+  fda_citations:
+    drug: [21_CFR_56.111, 21_CFR_312]
+    device: [21_CFR_56.111, 21_CFR_812]
   description: |
     Selection of subjects is equitable, taking into account the purposes of the
     research and the setting in which it will be conducted.
@@ -65,6 +93,9 @@ informed_consent:
   citations:
     - 45_CFR_46.111(a)(4)
     - 45_CFR_46.116
+  fda_citations:
+    drug: [21_CFR_56.111, 21_CFR_50.20, 21_CFR_50.25, 21_CFR_50.27, 21_CFR_312]
+    device: [21_CFR_56.111, 21_CFR_50.20, 21_CFR_50.25, 21_CFR_50.27, 21_CFR_812]
   description: |
     Informed consent will be sought from each prospective subject or the
     subject's legally authorized representative, in accordance with and to the
@@ -74,6 +105,9 @@ documentation_of_consent:
   citations:
     - 45_CFR_46.111(a)(5)
     - 45_CFR_46.117
+  fda_citations:
+    drug: [21_CFR_56.111, 21_CFR_50.20, 21_CFR_50.25, 21_CFR_50.27, 21_CFR_312]
+    device: [21_CFR_56.111, 21_CFR_50.20, 21_CFR_50.25, 21_CFR_50.27, 21_CFR_812]
   description: |
     Informed consent will be appropriately documented or appropriately waived
     in accordance with § 46.117.
@@ -81,6 +115,9 @@ documentation_of_consent:
 data_monitoring:
   citations:
     - 45_CFR_46.111(a)(6)
+  fda_citations:
+    drug: [21_CFR_56.111, 21_CFR_312]
+    device: [21_CFR_56.111, 21_CFR_812]
   description: |
     When appropriate, the research plan makes adequate provision for monitoring
     the data collected to ensure the safety of subjects.
@@ -88,6 +125,9 @@ data_monitoring:
 privacy_confidentiality:
   citations:
     - 45_CFR_46.111(a)(7)
+  fda_citations:
+    drug: [21_CFR_56.111, 21_CFR_312]
+    device: [21_CFR_56.111, 21_CFR_812]
   description: |
     When appropriate, there are adequate provisions to protect the privacy of
     subjects and to maintain the confidentiality of data.
@@ -95,6 +135,9 @@ privacy_confidentiality:
 vulnerable_populations_protections:
   citations:
     - 45_CFR_46.111(b)
+  fda_citations:
+    drug: [21_CFR_56.111, 21_CFR_312]
+    device: [21_CFR_56.111, 21_CFR_812]
   description: |
     When some or all of the subjects are likely to be vulnerable to coercion or
     undue influence (children, prisoners, individuals with impaired
@@ -103,23 +146,43 @@ vulnerable_populations_protections:
     and welfare.
 
 # Triage / pathway eligibility
-# CHANGED 2026-08-02 — added § 46.111(a)(8). The description already claimed
-# limited-IRB-review coverage, but (a)(8) — the criteria set that REPLACES
-# (a)(1)-(7) for § 46.104(d)(7) broad consent — was cited nowhere in this
-# file. PENDING SME RATIFICATION.
+# RATIFIED 2026-08-15 (SME final answer packet, ask 1.1): "These citations of
+# the criteria at .111 are correct." Ask 1.1 Q3 additionally split limited IRB
+# review out of this check into its own `limited_irb_review` entry below, so
+# § 46.111(a)(8) no longer rides here.
 exempt_eligibility:
   citations:
     - 45_CFR_46.104
-    - 45_CFR_46.111(a)(8)
   description: |
-    Eligibility for one of the exempt categories under § 46.104, and any
-    required limited IRB review elements. Where limited IRB review under
-    § 46.104(d)(7) applies, § 46.111(a)(8) displaces the (a)(1)-(7)
-    determinations with three specific ones: broad consent obtained per
-    § 46.116(a)(1)-(4), (a)(6), and (d); broad consent documented or
-    documentation waived per § 46.117; and adequate privacy/confidentiality
-    provisions if the storage or maintenance of the identifiable private
-    information or biospecimens changes for research purposes.
+    Eligibility for one of the exempt categories under § 46.104. Whether a
+    claimed category also triggers limited IRB review — and whether the
+    submission carries what that review needs — is the separate
+    `limited_irb_review` check.
+
+# NEW 2026-08-15 — SME final answer packet, ask 1.1 Q3. Limited IRB review
+# stands as its own check because it is the one place in § 46.111 where a
+# criteria set is substituted wholesale rather than added to. It routes for
+# `exempt` submissions ONLY, per the SME: "If the study is non-exempt, it
+# should never be considered."
+limited_irb_review:
+  citations:
+    - 45_CFR_46.104
+    - 45_CFR_46.111(a)(7)
+    - 45_CFR_46.111(a)(8)
+    - 45_CFR_46.116
+    - 45_CFR_46.117
+  description: |
+    Whether a claimed exempt category triggers limited IRB review, and if so
+    whether the submission contains what the IRB needs to make the required
+    determinations. § 46.104(d)(2)(iii), (d)(3)(i)(C) and (d)(8)(iii) require
+    the § 46.111(a)(7) privacy/confidentiality determination; (d)(8) also
+    requires a within-scope-of-broad-consent determination. § 46.104(d)(7)
+    requires the three § 46.111(a)(8) determinations INSTEAD of (a)(1)-(7):
+    broad consent obtained per § 46.116(a)(1)-(4), (a)(6) and (d); broad
+    consent documented or documentation waived per § 46.117; and adequate
+    privacy/confidentiality provisions if the storage or maintenance of the
+    identifiable private information or biospecimens changes for research
+    purposes.
 
 expedited_eligibility:
   citations:

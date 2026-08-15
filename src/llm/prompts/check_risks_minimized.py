@@ -2,16 +2,10 @@
 
 engineering v1 — D1 'where to look' guidance is SME-approved
 (Rossano/Scotti, 2026-06-08, 'Agree with Melissa's additions'); the D1
-Q4 false-positives guidance is pending and will land as a PROMPT_VERSION
-bump. # OPEN: SME asks D1 Q4 (false-positive guidance).
-#
-# NOTE, so the mechanism does not quietly close the ask: an institution can
-# now publish local calibration examples that land in the
-# `institution_examples` slot of the shared user prompt (src/learning/).
-# That is layer (a) — local only. D1 Q4 is layer (b) and must still land HERE
-# as a PROMPT_VERSION bump, so every institution benefits. If each site
-# reinvents false-positive guidance through the example mechanism, the shipped
-# product never improves and this ask dies unanswered.
+Q4 false-positive guidance ANSWERED 2026-08-15 (SME final answer packet,
+ask 2.2) and encoded in DO_NOT_FLAG below. The SME answered generally, for
+any IRB, on explicit request — so it ships here in the product prompt rather
+than in an institution addendum.
 
 The runtime injects the pinned regulatory text per CITATION_IDS via
 `corpus.loader`; this module never embeds regulation text.
@@ -22,7 +16,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_risks_minimized"
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 CHECK_ID = "risks_minimized"
 # v2 (2026-08-02): dropped the stray "45_CFR_46.111(a)(2)". (a)(2) is the
 # risk/benefit criterion and belongs to `risks_reasonable_to_benefits`;
@@ -49,10 +43,29 @@ WHERE_TO_LOOK = (
     "label, IB, device IFU, etc."
 )
 
+# SME ask 2.2 Q1 (2026-08-15), verbatim: "A protocol may not explicitly state
+# HOW they plan to minimize risks, so the tool needs to be able to read into
+# things a bit. For example, a blood draw conducted by a qualified
+# professional is generally minimal risk and should be treated as such,
+# without the specific need for the investigator to state how they're
+# minimizing risk of a blood draw."
+DO_NOT_FLAG = (
+    "- Silence is not a failure. A protocol need not state HOW it minimizes "
+    "risk for every procedure. Read the procedures for what they are: a "
+    "blood draw performed by a qualified professional is minimal risk and "
+    "is to be treated as such, with no explicit minimisation statement "
+    "required. The same holds for other routine, competently-performed "
+    "clinical procedures.\n"
+    "- Flag this criterion when a procedure carries risk the design does "
+    "not address, or when a less risky procedure would answer the same "
+    "research question — not merely because the word 'minimize' is absent."
+)
+
 SYSTEM = check_shared.build_system(
     check_label=CHECK_LABEL,
     criterion=CRITERION,
     where_to_look=WHERE_TO_LOOK,
+    do_not_flag=DO_NOT_FLAG,
 )
 
 render_user_prompt = check_shared.render_user_prompt

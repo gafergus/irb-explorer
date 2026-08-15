@@ -291,7 +291,13 @@ def test_get_state_required_docs_missing_required_serializes(
     reasoning = body["required_docs"]["reasoning"]
     assert "complete application" in reasoning
     assert "=[" not in reasoning and "']" not in reasoning
-    assert "does not block" in reasoning
+    # ...and it does not describe the software's own control flow. SME ask 7.5
+    # (2026-08-15): "I don't want users seeing phrases like 'advisory – this
+    # does not block the review.'" The policy is unchanged (ask 1.3, "Surface,
+    # not block"); what changed is that the analyst is no longer told about it.
+    assert "does not block" not in reasoning
+    assert "Advisory" not in reasoning
+    assert reasoning.startswith("Not included:")
     # required_docs is NOT in the LLM checks list.
     assert all(c["check_id"] != REQUIRED_DOCS_CHECK_ID for c in body["checks"])
 
@@ -615,7 +621,7 @@ def test_lint_follows_the_analyst_replacement_not_the_model_text(
             "action": "modify",
             "reason_code": "analyst_judgment",
             "modified_text": (
-                "The IRB determined the study is greater than minimal risk."
+                "The Board determined the study is greater than minimal risk."
             ),
         },
     )

@@ -1,13 +1,57 @@
 # CLAUDE.md
 
 Orientation for Claude Code working in this repo. The full design lives in
-[design.md](design.md); the SME validation packet lives in
-[SME_REVIEW.md](SME_REVIEW.md); the forward-looking phase plan is
-[SME_ROADMAP.md](SME_ROADMAP.md). This file is the operational quick-ref.
+[design.md](design.md). This file is the operational quick-ref.
+
+## The SME review cycle is closed
+
+The subject-matter reviewers returned their final answer packet on
+**2026-08-15** and confirmed no further input is coming. The three tracking
+documents that existed to run that cycle — the review packet, the phase
+roadmap, and the consolidated open-question list — were removed with it. A
+list of open questions and a plan for getting them answered no longer describe
+anything.
+
+What the answers changed is recorded where each change lives: in the prompt
+modules, `src/review/routing.py`, `corpus/check_to_section.yaml`,
+`src/letters/stipulation_conventions.py`, `src/learning/policy.py` and
+design.md. Every one of those carries the ask number and, where it matters,
+the SME's words verbatim — so a decision that looks arbitrary can be traced to
+who made it.
+
+**Do not re-create an open-asks document.** If a new question arises, it is an
+engineering decision to make and document, not an ask to file.
+
+### What the final packet changed, in one place
+
+- **§ 46.111 on every submission** (ask 1.1). The reported defect: "the tool
+  did not evaluate the test protocol for ANY of the .111 criteria." Every
+  review type now walks all eight criteria; `limited_irb_review` was split out
+  as its own check, routed for `exempt` only.
+- **Draft stipulations** (asks 1.1 + 2.1). Nothing generated them. Four
+  verbatim SME exemplars now define the conventions, and
+  `determination/stipulation_drafting.py` proposes one draft per kept finding.
+- **Per-criterion false positives** (ask 2.2). All eight answered; encoded as
+  `DO_NOT_FLAG` in each check prompt.
+- **FDA in scope** (ask 2.3). 21 CFR 50/56/312/812 pinned under `corpus/cfr_21/`,
+  riding *alongside* 45 CFR 46 for drug and device review types.
+- **Device boundary** (ask 1.2). "Approved device used in accordance with its
+  labeling"; the discriminator is whether it is evaluated for safety/efficacy.
+- **Learning loop declined** (ask 4.2), hard-gated in `learning/policy.py`.
+- **KB opened at every stage** (ask 6.1); past determinations refused (ask 6.2).
+- **Reviewer role** (ask 4.3), **steer cap 5 / 0 = unlimited** (ask 4.1),
+  **dictation off by default** (ask 5.2), **contrast override** (ask 8.2).
 
 ## Status snapshot (R6 determination + revision loop; desktop app; ML packs; audit admin screen)
 
 **Newest work (on `main`):**
+
+- **Final SME answer packet applied (2026-08-15)** — the largest single
+  content change since R5, and the reason the SME tracking documents are
+  gone. Summarised under "The SME review cycle is closed" above; the two
+  structural pieces are `src/review/routing.py` (every review type now walks
+  the eight § 46.111 checks) and `corpus/cfr_21/` (21 CFR 50/56/312/812
+  pinned, injected alongside 45 CFR 46 for drug and device types).
 
 - **Audit trail admin screen + hash chaining** — `audit_events` gains
   `seq`/`prev_hash`/`row_hash` + a singleton `audit_chain_head`
@@ -29,8 +73,9 @@ Orientation for Claude Code working in this repo. The full design lives in
   deterministic suggested outcome from confirmed Stage-4 findings
   (`src/determination/workflow.py`), Jinja letter generator with
   corpus-resolved citations + draft-then-confirm (`src/letters/generator.py`;
-  E2 stipulation-wording placeholder in `stipulation_conventions.py`),
-  determination API + `DeterminationPanel`.
+  stipulation conventions in `stipulation_conventions.py`, defined 2026-08-15
+  from the SME's four verbatim exemplars), determination API +
+  `DeterminationPanel`.
 - **R6 Contingent revision loop** — `revisions` table + stipulation adequacy
   (migration 0016); record-revision / mark-adequacy / finalize-after-revision
   (the one sanctioned `contingent → approved` transition, gated on all
@@ -125,29 +170,30 @@ branding work and the in-flight v0.3.x work merged out of order; see
 the file's `down_revision`).
 
 The partner's IRB application form arrived 2026-05-25 (OneAegis xForm
-export, PR #9), and the SMEs approved the jurisdictional gates (B1),
-all six letter templates (B2 + E1), the per-check "where to look"
-guidance (D1), and the v0.1 OHRP guidance scope (A2) on 2026-06-10.
-**R3 is now built** — gate prompts A/B shipped at v1 under B1 approval;
-jurisdictional letters are deferred to R6 with the rest of letter
-drafting. **R4 is now built on this branch** — Stage 3 triage shipped
-under the C2/C3 answers (SME-resolved 2026-06-08), and retention is
-re-anchored on study closure per G4 ("retain 3 years after the study
-closes", OHRP 45 CFR 46.115(b)); G4 sub-questions 2–5 (per-kind
-windows, tombstone-after-determination, PHI tier, cadence) remain open
-with documented defaults. **R5 is now built on this branch** — Stage 4
-review checks shipped v1 from the D1 approved "where to look" guidance
-(the Melissa-merged artifact was collected and back-ported into the
-SME_ASKS D1.2 table); the D1 Q4 false-positives ask remains OPEN as
-prompt-iteration input. R6 (Stage 5 determination + letters) is next —
-the six letter templates are SME-approved (B2 + E1), but the letter
-`generator` and the `determinations` / `letters` tables are R6 work;
-R6 lacks only stipulation conventions (E2). Still open: E2, B3
-(override reason codes — note R5's findings store no free-text
-`analyst_notes`, the content-free B3 posture), D1 Q4 (review-check
-false-positives), D3 (FDA citations in checks), D4 (advisory
-required-docs gap — new, needs SME sign-off), G7 (signal consent
-clause).
+export, PR #9). The SMEs approved the jurisdictional gates, all six
+letter templates, the per-check "where to look" guidance and the v0.1
+OHRP guidance scope on 2026-06-10, and returned the **final answer
+packet on 2026-08-15** — see "The SME review cycle is closed" above.
+R3, R4, R5 and R6 are all built, and everything the final packet
+changed is in.
+
+**What remains genuinely unanswered**, recorded here so it is not
+mistaken for settled and not left as a phantom ask:
+
+- **Register exemplars.** The house style block was never read ("I have
+  no idea what these items are referring to") and the 5–10 prose
+  exemplars never arrived ("WILL ADD LATER"). The four verbatim
+  stipulations in `letters/stipulation_conventions.SME_EXEMPLARS` are
+  the whole corpus of real IRB prose this product has, and they are
+  pinned as the register baseline in `evals/letters/`.
+- **Dictation accuracy.** No recording arrived, so the speech model
+  size is an engineering guess; `feedback/transcribe.IRB_VOCABULARY`
+  biases toward the terms the SME did name as damaging to get wrong.
+- **Routed elsewhere, not to engineering:** the vendor account for the
+  branding vision call and the de-identification verification call
+  (Privacy), macOS microphone policy and ML-pack distribution (IT), and
+  the signal consent clause (counsel — engineering has drafted one in
+  `src/telemetry/consent_clause.py`, marked as needing review).
 
 ## The 6-Stage Architecture
 
@@ -416,8 +462,10 @@ pinned to.
 ## When to leave a marker
 
 When you encounter behavior that depends on an open dependency
-(design.md §10 + §10 extensions in SME_ROADMAP.md), leave a `# OPEN:
-<which question>` comment instead of guessing. Active markers:
+(design.md §10), leave a `# OPEN: <which question>` comment instead of
+guessing. With the SME cycle closed, most such dependencies are now
+engineering decisions to make and document rather than questions to
+file. Active markers:
 
 - `OPEN-B1` in `src/web/brand_routes.py` and `src/config.py` — replace
   `BRAND_ADMIN_ENABLED` env-flag with admin-role check from `users`
@@ -497,7 +545,5 @@ for the ML deps (scikit-learn, spacy, Pillow, etc.).
   document kinds each review type requires.
 - `design.md` — architectural source of truth. Update only when scope
   or conventions change, with a reason. Bump revision history at top.
-- `SME_REVIEW.md`, `SME_ROADMAP.md` — versioned for SME review cycles.
-  Mark version bumps explicitly.
 - `src/letters/templates/*.md` — letter copy is SME-owned. Engineering
   edits the slot syntax; SMEs edit the prose.

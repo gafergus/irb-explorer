@@ -7,7 +7,7 @@ The **partner form** (`Example of an IRB application - OMH.pdf`) is the
 canonical schema for Phase R3+ field extraction. It is an export from the
 **OneAegis** enterprise IRB platform used by the NYSPI/NKI/OMH IRB
 ecosystem (Columbia / New York State Office of Mental Health). This drop
-resolves [design.md §10 Q1 + Q2](../../../design.md) and SME_REVIEW.md §8
+resolves [design.md §10 Q1 + Q2](../../../design.md)
 deps #1 and #2 (partner IRB application form + eIRB export format).
 
 The SJSU and SIU forms are kept as **comparators** — smaller

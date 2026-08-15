@@ -28,7 +28,7 @@ from sqlalchemy import select
 
 from audit.log import record_event
 from config import get_settings
-from db.models import User, UserRole
+from db.models import CONTENT_REVIEWER_ROLES, User, UserRole
 from db.session import SessionLocal
 
 from . import local as local_auth
@@ -50,6 +50,14 @@ class AuthUser(BaseModel):
     @property
     def is_admin(self) -> bool:
         return self.role == UserRole.ADMIN
+
+    @property
+    def is_content_reviewer(self) -> bool:
+        """May change what every future review sees — the KB, the house voice.
+
+        True for `reviewer` and for `admin`. See `require_content_reviewer`.
+        """
+        return self.role in CONTENT_REVIEWER_ROLES
 
 
 def to_auth_user(row: User) -> AuthUser:
@@ -188,5 +196,36 @@ def require_admin(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin role required",
+        )
+    return current_user
+
+
+def require_content_reviewer(
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
+) -> AuthUser:
+    """403 unless the caller is a `reviewer` OR an `admin`.
+
+    Gates the surfaces that change what every future review sees: the
+    institution knowledge base, and the house-voice addendum that shapes all
+    generated prose.
+
+    Added 2026-08-15. SME ask 4.3 Q2 asked whether the software should grow a
+    subject-matter reviewer role distinct from system administrator, and
+    answered "Yes." Before it, the person who administered the software was
+    also the person who decided what the system was taught and how letters
+    read — at an IRB those are not the same person.
+
+    Admin is included because an admin can already reach these settings. The
+    point of the reviewer role is to let an institution grant this WITHOUT
+    granting admin, per the SME's "the IRB director or designee".
+
+    This is not separation of duties. Ask 4.3 Q3 asked whether an analyst may
+    approve their own proposal and answered "Analyst can approve it
+    themselves" — so do not add a different-person rule on top of this.
+    """
+    if current_user.role not in CONTENT_REVIEWER_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Reviewer or admin role required",
         )
     return current_user
