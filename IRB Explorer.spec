@@ -25,12 +25,13 @@ datas = [
     ("alembic.ini", "."),
     ("src/web/static", "src/web/static"),
     ("src/letters/templates", "src/letters/templates"),
-    # Usage docs served by the in-app /docs viewer.
+    # Usage docs served by the in-app /docs viewer. Keep in step with
+    # `_DOCS` in src/api/docs.py — a file listed there but not bundled here
+    # silently vanishes from the viewer in the packaged app, and one bundled
+    # here but not listed there is dead weight. The three SME documents were
+    # removed on 2026-08-15 when that review cycle closed.
     ("README.md", "."),
     ("DEMO.md", "."),
-    ("SME_REVIEW.md", "."),
-    ("SME_ROADMAP.md", "."),
-    ("SME_ASKS.md", "."),
     ("design.md", "."),
 ]
 binaries = []
