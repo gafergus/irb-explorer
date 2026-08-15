@@ -86,6 +86,44 @@ cases:
         text: "Provide the HIPAA waiver justification required for the record review"
         citation: "45_CFR_46.116"
 
+  - id: contingent_sme_exemplars
+    description: >
+      THE REGISTER BASELINE. All four stipulations here are verbatim SME prose
+      from the final answer packet (MR edits 08.15.26, ask 2.1) — the only IRB
+      stipulation language the SMEs ever supplied, and the closest thing this
+      product has to a specification of how a stipulation should read.
+
+      Ask 3.1 asked for 5-10 prose exemplars and was answered "WILL ADD
+      LATER"; nothing followed and the ask cycle closed. So these four carry
+      that weight too. Read the golden file and ask one question: does this
+      sound like an IRB analyst? If a template edit makes the answer worse,
+      this diff is where it shows up.
+
+      Note the range they cover: directive (1, 4), a directive pair (2), and
+      interrogative (3). Ask 2.1 Q2 explicitly declined to pick a tone — "It
+      doesn't matter, whatever helps get the answers we need to meet the .111
+      criteria" — so a renderer that normalised these into one voice would be
+      losing something the SME chose to leave open.
+    outcome: contingent
+    review_type: convened_drug
+    study_title: "Open-Label Extension Study of Investigational Compound in Adults"
+    pi_name: "Dr. Ruth Ellery"
+    analyst_name: "Jordan Ellis"
+    rationale: ""
+    stipulations:
+      - seq: 1
+        text: "The consent form is missing the risks associated with the blood draw. Please see the consent form template and add these risks accordingly."
+        citation: "45_CFR_46.116"
+      - seq: 2
+        text: "Please clarify which team members will obtain consent. Additionally, revise the protocol to include the location in which you plan to obtain consent."
+        citation: "45_CFR_46.117"
+      - seq: 3
+        text: "Will the investigational drug be administered at intervals consistent with SOC guidelines? Please add this information to the protocol."
+        citation: "45_CFR_46.111(a)(1)"
+      - seq: 4
+        text: "The IFU for the device was not included in your submission. Please attach it for review."
+        citation: "45_CFR_46.111(a)(1)"
+
   - id: deferred
     description: >
       Deferred determination. Exercises the {% if outcome == 'deferred' %}

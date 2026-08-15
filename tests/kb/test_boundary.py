@@ -87,29 +87,47 @@ def test_no_kb_id_can_reach_a_citation_column() -> None:
 # --- stage policy ------------------------------------------------------------
 
 
-def test_stage_2_and_3_are_forbidden_in_code_not_merely_unconfigured() -> None:
-    """'Is this research under §46.102(l)?' is a federal-definition question.
+def test_every_stage_may_see_institutional_context() -> None:
+    """SME ask 6.1 (KB1), answered 2026-08-15: "The system should be as deeply
+    familiar with local context as possible."
 
-    Injecting local precedent there is how an institution's habit becomes a
-    regulatory conclusion. Enforced in code so an operator cannot enable it by
-    editing a setting. See SME ask KB1.
+    Engineering had REFUSED the jurisdictional gates and triage in code — "is
+    this research under §46.102(l)?" is a federal-definition question, and
+    injecting local precedent there is how an institution's habit becomes a
+    regulatory conclusion. The restriction was flagged for ratification rather
+    than assumed, and the SME lifted it.
+
+    What must not follow from that is the subject of the next test.
     """
-    assert "jurisdictional" in FORBIDDEN_STAGES
-    assert "triage" in FORBIDDEN_STAGES
+    for stage in ("jurisdictional", "triage", "review", "determination"):
+        assert stage in RETRIEVABLE_STAGES
     assert not (FORBIDDEN_STAGES & RETRIEVABLE_STAGES)
 
 
-@pytest.mark.parametrize("stage", sorted(FORBIDDEN_STAGES))
-def test_forbidden_stage_stays_off_even_when_settings_enable_it(stage: str) -> None:
-    set_group(
-        SettingsGroup.KB,
-        KBSettings(
-            enabled=True,
-            retrieval_enabled=True,
-            stages_enabled=[stage, "review", "determination"],
-        ),
-    )
-    assert retrieval_enabled_for(stage) is False
+def test_widening_the_stages_did_not_widen_what_local_practice_may_BE() -> None:
+    """The refusal is lifted; the never-citable-as-regulation rule is not.
+
+    Hard constraint #1 does not soften because retrieval reaches more stages.
+    The fence that says what the block is NOT still says it, and still says it
+    in the prompt rather than in a comment.
+    """
+    from llm.prompts.check_shared import _KB_FENCE
+
+    preamble = _KB_FENCE[0]
+    assert "NOT regulation" in preamble
+    assert "Never cite it" in preamble
+    assert "REGULATIONS block governs" in preamble
+
+
+def test_the_forbidden_set_is_still_an_enforcement_point() -> None:
+    """Empty, not deleted. Restoring a refusal for some future stage should be
+    a one-line change, not a re-derivation of the control."""
+    import inspect
+
+    from kb import retrieve
+
+    source = inspect.getsource(retrieve.retrieval_enabled_for)
+    assert "FORBIDDEN_STAGES" in source
 
 
 def test_retrieval_is_off_by_default() -> None:
@@ -205,3 +223,31 @@ def test_kb_tables_have_no_retention_purge_column() -> None:
 def test_sweeper_documents_what_it_does_not_cover() -> None:
     source = (SRC / "retention" / "sweeper.py").read_text()
     assert "NOT covered" in source
+
+
+# --- past determinations are out (SME ask 6.2) -------------------------------
+
+
+def test_past_determinations_are_not_ingestible() -> None:
+    """SME ask 6.2 mostly went unanswered — the questions were not understood —
+    but one sentence in it was unambiguous: "The system will have no knowledge
+    of prior determinations."
+
+    They were also the most identity-bearing category on offer and the most
+    useful, which is exactly the trade the ask was posing. The answer settles
+    it: out.
+    """
+    from db.models import INGESTIBLE_KB_KINDS, KBDocumentKind
+
+    assert KBDocumentKind.PAST_DETERMINATION.value not in INGESTIBLE_KB_KINDS
+    # ...and every other kind still is.
+    for kind in ("sop", "precedent", "board_convention", "other"):
+        assert kind in INGESTIBLE_KB_KINDS
+
+
+def test_the_enum_value_survives_for_rows_that_predate_the_refusal() -> None:
+    """An installation that ingested one before 2026-08-15 must still read
+    back coherently. The refusal is on creating, not on parsing history."""
+    from db.models import KBDocumentKind
+
+    assert KBDocumentKind.PAST_DETERMINATION.value == "past_determination"

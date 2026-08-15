@@ -2,16 +2,10 @@
 
 engineering v1 — D1 'where to look' guidance is SME-approved
 (SME, 2026-06-08, 'Agree with the additions'); the D1
-Q4 false-positives guidance is pending and will land as a PROMPT_VERSION
-bump. # OPEN: SME asks D1 Q4 (false-positive guidance).
-#
-# NOTE, so the mechanism does not quietly close the ask: an institution can
-# now publish local calibration examples that land in the
-# `institution_examples` slot of the shared user prompt (src/learning/).
-# That is layer (a) — local only. D1 Q4 is layer (b) and must still land HERE
-# as a PROMPT_VERSION bump, so every institution benefits. If each site
-# reinvents false-positive guidance through the example mechanism, the shipped
-# product never improves and this ask dies unanswered.
+Q4 false-positive guidance ANSWERED 2026-08-15 (SME final answer packet,
+ask 2.2) and encoded in DO_NOT_FLAG below. The SME answered generally, for
+any IRB, on explicit request — so it ships here in the product prompt rather
+than in an institution addendum.
 
 The § 46.116 required-elements list is NOT embedded here — the runtime
 injects the pinned regulatory text per CITATION_IDS via `corpus.loader`;
@@ -23,7 +17,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_informed_consent"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 CHECK_ID = "informed_consent"
 CITATION_IDS = ["45_CFR_46.111(a)(4)", "45_CFR_46.116"]
 
@@ -42,10 +36,27 @@ WHERE_TO_LOOK = (
     "justified."
 )
 
+# SME ask 2.2 Q4 (2026-08-15), verbatim: "If waivers are not properly applied
+# for, it could appear that the study fails this criterion. Waivers of consent
+# must be applied for properly, and the study would not meet the criteria for
+# approval if the criteria for the waiver are unmet, when they are needed.
+# Once correctly applied for, the waiver itself would satisfy this criterion."
+DO_NOT_FLAG = (
+    "- A properly applied-for waiver SATISFIES this criterion. Where the "
+    "submission requests a waiver or alteration of consent and meets the "
+    "waiver criteria, the absence of a signed consent form is not a "
+    "deficiency — the waiver is the mechanism the regulation provides.\n"
+    "- Flag instead when a waiver is needed and has not been requested, or "
+    "has been requested and its criteria are not met on the facts given.\n"
+    "- Do not flag a consent form for omitting an element that does not "
+    "apply to this study."
+)
+
 SYSTEM = check_shared.build_system(
     check_label=CHECK_LABEL,
     criterion=CRITERION,
     where_to_look=WHERE_TO_LOOK,
+    do_not_flag=DO_NOT_FLAG,
 )
 
 render_user_prompt = check_shared.render_user_prompt

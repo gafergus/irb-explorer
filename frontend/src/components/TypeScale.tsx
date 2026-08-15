@@ -1,14 +1,24 @@
 /**
- * Reading-size control.
+ * Reading-size control. **Not currently mounted.**
  *
- * An analyst reads long protocol text for hours, on whatever screen the
- * institution issued. Browser zoom scales the whole layout including chrome;
- * this scales the TYPE, so more text fits at a comfortable size rather than
- * everything simply getting bigger.
+ * SME ask 7.6 Q4 (2026-08-15) asked whether an independent text-size control
+ * was worth having or clutter, and the answer was "Clutter." So
+ * `TypeScaleControl` is no longer rendered in `AppShell`.
  *
- * Implemented as a root font-size multiplier, which works because the token
- * layer and Tailwind sizes are in rem. Persisted per user, and announced to
- * screen readers on change.
+ * Flagged rather than silently dropped, because this was the only in-app
+ * text-size affordance: an analyst who wants larger type now uses browser or
+ * OS zoom, which scales the whole layout including chrome. That is a real
+ * reduction, and it is the SME's call to make.
+ *
+ * The component is kept, working and tested, so re-mounting it is one import
+ * and one line — this is not a decision that needs rebuilding to revisit.
+ *
+ * What it does when mounted: an analyst reads long protocol text for hours, on
+ * whatever screen the institution issued. Browser zoom scales the whole layout
+ * including chrome; this scales the TYPE, so more text fits at a comfortable
+ * size rather than everything simply getting bigger. Implemented as a root
+ * font-size multiplier, which works because the token layer and Tailwind sizes
+ * are in rem. Persisted per user, and announced to screen readers on change.
  */
 
 import { useEffect, useState } from "react";

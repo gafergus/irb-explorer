@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 #: Bump on any change to RULES. Recorded alongside ``house_style_version``.
-VOCABULARY_VERSION = "v1"
+VOCABULARY_VERSION = "v2"
 
 Severity = Literal["error", "warning"]
 
@@ -76,12 +76,32 @@ _BANNED: tuple[VocabularyRule, ...] = (
         "error",
     ),
     _rule(
+        # DOWNGRADED error → warning 2026-08-15. SME ask 3.4 Q3, verbatim:
+        # "'Low risk' is not an official IRB determination. Something could be
+        # described in a protocol as 'low risk' though." Both halves are load
+        # bearing: the term is still wrong as a determination (so the rule
+        # stays), and still legitimate as description (so it cannot be an
+        # error). Ask 3.4 Q6 makes the same point about risk language
+        # generally — "investigators need to be able to describe the risks of
+        # their study" — which is what the quoted-text exemption in
+        # style/lint.py protects.
         "vocab.low_risk",
         r"\blow\s+risk\b",
         "minimal risk",
-        '"Low risk" is not a regulatory category; the term of art is '
-        '"minimal risk".',
-        "error",
+        '"Low risk" is not an official IRB determination — the determination '
+        'vocabulary is "minimal risk" and "greater than minimal risk". It is '
+        "legitimate when describing something a protocol says, so this is a "
+        "flag to check, not an error.",
+        "warning",
+    ),
+    _rule(
+        # SME ask 3.4 Q2: "Let's use convened."
+        "vocab.full_board",
+        r"\bfull[-\s]board\b",
+        "convened",
+        'The term is "convened". "Full board" is internal shorthand and does '
+        "not appear in 45 CFR 46.",
+        "warning",
     ),
     _rule(
         # Negative lookahead so "adverse event reporting requirements imposed by
@@ -102,11 +122,45 @@ _BANNED: tuple[VocabularyRule, ...] = (
 
 _REGISTER: tuple[VocabularyRule, ...] = (
     _rule(
+        # SME ask 3.4 Q1: "Let's use subject." The v1 suggestion hedged with
+        # "(or participant)"; the SME picked, so the hedge goes.
         "register.user",
         r"\b(?:end[-\s]?)?users?\b",
-        "subject (or participant)",
-        '45 CFR 46 says "subject". An IRB letter that calls a research '
-        'subject a "user" reads as software documentation.',
+        "subject",
+        '45 CFR 46 says "subject", and so does this office. An IRB letter '
+        'that calls a research subject a "user" reads as software '
+        "documentation.",
+        "warning",
+    ),
+    _rule(
+        # SME ask 3.4 Q1: "participant" is not wrong everywhere, but it is not
+        # what this product uses. A warning, not an error — many offices have
+        # moved to it and an analyst quoting one is not making a mistake.
+        "register.participant",
+        r"\bparticipants?\b",
+        "subject",
+        '45 CFR 46 says "subject". Many offices use "participant"; this one '
+        "does not.",
+        "warning",
+    ),
+    _rule(
+        # SME ask 3.4 Q4: "Let's use stipulation." Finding / deficiency /
+        # contingency are internal words; the investigator reads
+        # "stipulation".
+        "register.internal_deficiency_word",
+        r"\b(?:finding|deficienc(?:y|ies)|contingenc(?:y|ies))\b",
+        "stipulation",
+        "In prose the investigator reads, the word is \"stipulation\". "
+        '"Finding", "deficiency" and "contingency" are internal vocabulary.',
+        "warning",
+    ),
+    _rule(
+        # SME ask 3.4 Q5: "Let's use 'the Board determined…'".
+        "register.board_voice",
+        r"\b(?:we\s+determined|the\s+IRB\s+determined)\b",
+        "the Board determined",
+        'This office writes "the Board determined". First-person plural is '
+        "not used to an investigator.",
         "warning",
     ),
     _rule(
@@ -172,8 +226,8 @@ _REGISTER: tuple[VocabularyRule, ...] = (
         "register.the_system",
         r"\bthe\s+(?:system|model|tool|algorithm|AI)\s+"
         r"(?:determin\w+|conclud\w+|decid\w+|found|assess\w+)\b",
-        "the IRB determined",
-        "A determination is made by the IRB, never by the software. Hard "
+        "the Board determined",
+        "A determination is made by the Board, never by the software. Hard "
         "constraint #3: no automated determination.",
         "error",
     ),

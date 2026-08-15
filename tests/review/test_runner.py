@@ -27,6 +27,7 @@ from db.models import (
 )
 from db.session import SessionLocal
 from llm.prompts import check_shared
+from review.routing import CHECKS_111, ROUTING
 from review.runner import (
     REQUIRED_DOCS_CHECK_ID,
     ReviewRunnerError,
@@ -149,18 +150,36 @@ def test_payload_outcome_matches_review_outcome_enum():
 # --------------------------------------------------------------------------
 
 
-def test_routing_exempt_runs_only_eligibility_plus_required_docs():
+def test_every_review_type_walks_the_eight_111_checks():
+    """SME ask 1.1 (2026-08-15): "the tool should be evaluating every single
+    submission against the IRB criteria for approval at 45 CFR 46.111."
+
+    The prior routing ran § 46.111 for convened submissions only, which is the
+    defect the SME reported. This test is the regression guard.
+    """
+    for review_type in ROUTING:
+        assert set(CHECKS_111) <= set(checks_for(review_type)), review_type
+
+
+def test_routing_exempt_runs_111_plus_eligibility_and_limited_review():
     submission_id = _seed("exempt", docs=_default_docs())
     run_review(submission_id, provider_factory=make_factory(_seq()))
     checks = _checks(submission_id)
-    assert set(checks) == {"exempt_eligibility", REQUIRED_DOCS_CHECK_ID}
+    assert set(checks) == set(CHECKS_111) | {
+        "exempt_eligibility",
+        "limited_irb_review",
+        REQUIRED_DOCS_CHECK_ID,
+    }
 
 
-def test_routing_expedited_runs_only_eligibility_plus_required_docs():
+def test_routing_expedited_runs_111_plus_eligibility():
     submission_id = _seed("expedited_drug", docs=_default_docs())
     run_review(submission_id, provider_factory=make_factory(_seq()))
     checks = _checks(submission_id)
-    assert set(checks) == {"expedited_eligibility", REQUIRED_DOCS_CHECK_ID}
+    assert set(checks) == set(CHECKS_111) | {
+        "expedited_eligibility",
+        REQUIRED_DOCS_CHECK_ID,
+    }
 
 
 def test_routing_convened_runs_eight_111_checks_plus_required_docs():
@@ -169,6 +188,16 @@ def test_routing_convened_runs_eight_111_checks_plus_required_docs():
     checks = _checks(submission_id)
     assert set(checks) == set(checks_for("convened_other")) | {REQUIRED_DOCS_CHECK_ID}
     assert len(checks_for("convened_other")) == 8
+
+
+def test_limited_irb_review_routes_for_exempt_and_only_exempt():
+    """SME ask 1.1 Q3: "If the study is non-exempt, it should never be
+    considered." """
+    assert "limited_irb_review" in checks_for("exempt")
+    for review_type in ROUTING:
+        if review_type == "exempt":
+            continue
+        assert "limited_irb_review" not in checks_for(review_type), review_type
 
 
 def test_checks_for_unknown_review_type_raises():
@@ -279,7 +308,9 @@ def test_fenced_json_parses_without_retry():
     submission_id = _seed("exempt", docs=_default_docs())
     stub = _seq([_FENCED_PASS])
     run_review(submission_id, provider_factory=make_factory(stub))
-    assert len(stub.calls) == 1
+    # One call per routed check and no retries: the fenced payload parsed
+    # first time.
+    assert len(stub.calls) == len(checks_for("exempt"))
     assert _checks(submission_id)["exempt_eligibility"].outcome == "pass"
 
 
@@ -316,14 +347,16 @@ def test_strict_retry_success():
     submission_id = _seed("exempt", docs=_default_docs())
     stub = _seq([_GARBAGE, _PASS])
     run_review(submission_id, provider_factory=make_factory(stub))
-    assert len(stub.calls) == 2
+    # The first check needed one retry; every later check parsed first time.
+    expected_calls = len(checks_for("exempt")) + 1
+    assert len(stub.calls) == expected_calls
     assert "CRITICAL: your previous reply" in stub.calls[1]["messages"][0]["content"]
     assert _checks(submission_id)["exempt_eligibility"].outcome == "pass"
     with SessionLocal() as s:
         calls = s.scalars(
             select(LLMCall).where(LLMCall.submission_id == submission_id)
         ).all()
-    assert len(calls) == 2  # both audit-logged
+    assert len(calls) == expected_calls  # every attempt audit-logged
 
 
 def test_double_parse_failure_skips_row_continues_and_raises():
@@ -518,7 +551,8 @@ def test_rerun_replaces_undecided_rows_in_place():
     # Re-run: now passes → row replaced in place, pending finding removed.
     run_review(submission_id, provider_factory=make_factory(_seq([_PASS])))
     checks = _checks(submission_id)
-    assert len(checks) == 2  # exempt_eligibility + required_docs (no dup)
+    # The whole exempt route + required_docs, each row once (no duplicates).
+    assert len(checks) == len(checks_for("exempt")) + 1
     assert checks["exempt_eligibility"].id == first.id
     assert checks["exempt_eligibility"].outcome == "pass"
     assert _findings(submission_id) == []

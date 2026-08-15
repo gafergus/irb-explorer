@@ -15,12 +15,20 @@ from resources import resource_root
 router = APIRouter(prefix="/api/docs", tags=["docs"])
 
 # slug → (title, repo-relative filename). Order defines the sidebar order.
+#
+# The three SME documents (review packet, roadmap, open asks) were removed on
+# 2026-08-15: the subject-matter review cycle closed with the final answer
+# packet, so a list of open questions and a plan for getting them answered no
+# longer describe anything. What the answers changed is recorded where the
+# change lives — in the prompts, the routing, the citation registry, and
+# design.md.
+#
+# `list_docs` skips any entry whose file is absent, so a stale slug here is
+# harmless; they are removed anyway, because a sidebar that quietly omits
+# things is harder to reason about than one that lists what exists.
 _DOCS: list[tuple[str, str, str]] = [
     ("overview", "Overview & Usage", "README.md"),
     ("walkthrough", "Walkthrough & Demo", "DEMO.md"),
-    ("sme-review", "SME Review Packet", "SME_REVIEW.md"),
-    ("roadmap", "Roadmap", "SME_ROADMAP.md"),
-    ("asks", "Open Questions (SME Asks)", "SME_ASKS.md"),
     ("architecture", "Architecture (design.md)", "design.md"),
 ]
 _BY_SLUG = {slug: (title, fname) for slug, title, fname in _DOCS}

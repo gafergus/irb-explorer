@@ -4,7 +4,9 @@
 **Author:** Engineering (with SME input)
 **Status:** Draft, awaiting user approval before plan-writing
 **Scope:** Data model + intake UX + API + corpus matrix. Stages 2–6 logic unchanged.
-**Related docs:** [SME_REVIEW.md §10](../../../SME_REVIEW.md), [SME_ROADMAP.md](../../../SME_ROADMAP.md), [design.md](../../../design.md), [CLAUDE.md](../../../CLAUDE.md).
+**Related docs:** [design.md](../../../design.md), [CLAUDE.md](../../../CLAUDE.md).
+(This spec predates the close of the SME review cycle on 2026-08-15; the
+review packet and roadmap it referenced were removed with that cycle.)
 
 ## Motivation
 
@@ -474,7 +476,7 @@ Total: ~22 new files, ~8 modified, ~3 deleted.
 
 ## Section 9 — Open questions for the SME / reviewer
 
-Carried forward to SME_REVIEW.md §5 items 8, 9, 11:
+Carried forward to the SME review packet (since removed), §5 items 8, 9, 11:
 
 - **Q1.** Is the 7-type slate complete, or are there further splits the institution makes (e.g. Convened — Biospecimens, Convened — Behavioral)?
 - **Q2.** For each `M` (conditional) cell in `corpus/document_requirements.yaml`, what is the trigger condition? E.g. consent form is `M` for exempt research — required when consent is being collected, otherwise N.

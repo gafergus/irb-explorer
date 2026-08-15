@@ -1,8 +1,7 @@
 /**
  * "What was this check actually given?" — the analyst-facing provenance view.
  *
- * Two rules this component exists to enforce. Both come from the plan's safety
- * section and neither is cosmetic:
+ * Two rules this component exists to enforce, neither cosmetic:
  *
  * 1. **Institutional context never renders as a citation.** Different border,
  *    different label, a permanent "local practice — not regulation" tag, and
@@ -10,10 +9,17 @@
  *    confuses precedent for regulation once will do it again, and the letter
  *    goes out.
  *
- * 2. **Collapsed by default, never auto-opened.** Showing the model's *inputs*
- *    is auditability. Leading with them would be anchoring — the line
- *    signal-and-moat.md §6 draws. The analyst reads the proposal on its own
- *    terms first.
+ * 2. **The analyst reads the proposal first, then the inputs.** This panel
+ *    starts closed and opens when asked. Showing what the model was given is
+ *    how an analyst checks it; putting it first would tell them what to think
+ *    before they had read the finding.
+ *
+ * Ask 6.3 Q1 (2026-08-15) had engineering's description of rule 2 — "collapsed,
+ * inspectable, never summarized as a recommendation" — and the SME's reply was
+ * "sounds ridiculous and exactly like it came from an LLM". They were right,
+ * and it is worth being precise about what was wrong with it: three adjectives
+ * describing a control, none of them naming who the control is for. The
+ * behaviour was never in question and has not changed; the sentence has.
  */
 
 import { useState } from "react";
@@ -182,7 +188,7 @@ export function ContextDisclosure({
             )}
             {data.steer_round !== null && data.steer_round !== undefined && (
               <>
-                <dt>Analyst steer</dt>
+                <dt>Analyst review</dt>
                 <dd className="font-mono">round {data.steer_round}</dd>
               </>
             )}

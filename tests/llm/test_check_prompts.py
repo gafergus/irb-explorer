@@ -1,4 +1,7 @@
-"""Tests for the ten Stage 4 review-check prompt modules (R5 Task 2)."""
+"""Tests for the eleven Stage 4 review-check prompt modules (R5 Task 2).
+
+`limited_irb_review` joined the set 2026-08-15 under SME ask 1.1 Q3.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +10,9 @@ import pytest
 from corpus.check_mapping import load_check_mapping
 from llm.prompts import check_shared
 
-ALL_CHECK_IDS = [
+#: The eight § 46.111 approval criteria — the set the SME requires EVERY
+#: submission to be evaluated against (ask 1.1).
+CHECKS_111 = [
     "risks_minimized",
     "risks_reasonable_to_benefits",
     "equitable_selection",
@@ -16,12 +21,16 @@ ALL_CHECK_IDS = [
     "data_monitoring",
     "privacy_confidentiality",
     "vulnerable_populations_protections",
+]
+
+ALL_CHECK_IDS = CHECKS_111 + [
     "exempt_eligibility",
     "expedited_eligibility",
+    "limited_irb_review",
 ]
 
 
-def test_registry_covers_all_ten_check_ids():
+def test_registry_covers_all_check_ids():
     assert sorted(check_shared.CHECK_PROMPTS) == sorted(ALL_CHECK_IDS)
     assert sorted(check_shared.check_ids()) == sorted(ALL_CHECK_IDS)
 
@@ -30,8 +39,9 @@ def test_registry_matches_check_to_section_stage4_keys():
     """The prompt registry must cover exactly the Stage-4 check keys in the
     SME-owned check_to_section.yaml — a check added there but forgotten in
     the registry (or vice versa) fails here, closing the double-maintenance
-    gap. Stage-4 = the 8 .111 checks + the 2 pathway-eligibility checks;
-    jurisdictional gates and subpart-applicability flags are not Stage 4."""
+    gap. Stage-4 = the 8 .111 checks + the 2 pathway-eligibility checks +
+    limited IRB review; jurisdictional gates and subpart-applicability flags
+    are not Stage 4."""
     mapping_keys = set(load_check_mapping())
     non_stage4 = {
         "is_research",
@@ -60,25 +70,44 @@ def test_get_prompt_unknown_raises():
 #
 # Every check moved up one on 2026-08-04: the shared user template gained the
 # house-style / examples / KB / prior-output / steer slots and the REGULATIONS
-# fence is now labelled AUTHORITATIVE, so the rendered user prompt changed for
-# all ten. The three now-v3 entries additionally carry the 2026-08-02
-# SME-reported .111 criteria corrections (see the regression tests below).
+# fence is now labelled AUTHORITATIVE, so the rendered user prompt changed.
+#
+# Every check moved up again on 2026-08-15 (SME final answer packet): the
+# eight § 46.111 checks and `expedited_eligibility` gained the ask-2.2
+# false-positive guidance in DO_NOT_FLAG; `exempt_eligibility` shed limited
+# IRB review to the new `limited_irb_review` check (ask 1.1 Q3); and the
+# shared severity rubric dropped the "moves forward to the convened meeting"
+# clause per ask 1.4 Q2.
 #
 # Note what a bump does NOT cover: which register filled the house-style slot
 # on a given call. PROMPT_VERSION names the template; the filled value is on
 # llm_calls.house_style_version.
 EXPECTED_PROMPT_VERSIONS = {
-    "risks_minimized": "v3",
-    "risks_reasonable_to_benefits": "v3",
-    "exempt_eligibility": "v3",
+    "risks_minimized": "v4",
+    "risks_reasonable_to_benefits": "v4",
+    "equitable_selection": "v3",
+    "informed_consent": "v3",
+    "documentation_of_consent": "v3",
+    "data_monitoring": "v3",
+    "privacy_confidentiality": "v3",
+    "vulnerable_populations_protections": "v3",
+    "exempt_eligibility": "v4",
+    "expedited_eligibility": "v3",
+    "limited_irb_review": "v1",
 }
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_every_check_has_a_pinned_version(check_id):
+    """No check may fall back to a default — a bump must be edited in here."""
+    assert check_id in EXPECTED_PROMPT_VERSIONS
 
 
 @pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
 def test_module_has_required_attributes(check_id):
     mod = check_shared.get_prompt(check_id)
     assert mod.PROMPT_ID == f"check_{check_id}"
-    assert mod.PROMPT_VERSION == EXPECTED_PROMPT_VERSIONS.get(check_id, "v2")
+    assert mod.PROMPT_VERSION == EXPECTED_PROMPT_VERSIONS[check_id]
     assert mod.CHECK_ID == check_id
     assert isinstance(mod.CITATION_IDS, list) and mod.CITATION_IDS
     assert isinstance(mod.SYSTEM, str) and mod.SYSTEM
@@ -127,19 +156,34 @@ def test_risk_benefit_criterion_carries_both_limiting_clauses():
     assert "should not consider possible long-range effects" in criterion
 
 
-def test_exempt_eligibility_cites_limited_irb_review_criteria():
-    """Limited IRB review (§ 46.111(a)(8)) must be cited, not just § 46.104.
+def test_limited_irb_review_owns_the_a7_and_a8_criteria():
+    """Limited IRB review is its own check, not a clause inside exempt.
 
-    Regression guard (2026-08-02): (a)(8) is the one criteria set that
-    REPLACES (a)(1)-(7) rather than supplementing them, so a submission under
-    § 46.104(d)(7) broad consent must not be judged against criteria the
-    regulation excuses.
+    SME ask 1.1 Q3 (2026-08-15): it is the only place in § 46.111 where a
+    criteria set is substituted wholesale, so it stands alone. (a)(8) moved
+    off `exempt_eligibility` in the same change.
     """
     mapping = load_check_mapping()
-    assert "45_CFR_46.111(a)(8)" in mapping["exempt_eligibility"].citations
-    mod = check_shared.get_prompt("exempt_eligibility")
-    assert mod.CITATION_IDS == mapping["exempt_eligibility"].citations
+    citations = mapping["limited_irb_review"].citations
+    assert "45_CFR_46.111(a)(7)" in citations
+    assert "45_CFR_46.111(a)(8)" in citations
+    mod = check_shared.get_prompt("limited_irb_review")
+    assert mod.CITATION_IDS == citations
     assert "46.111(a)(8)" in mod.CRITERION
+
+    # ...and exempt_eligibility no longer carries it.
+    assert "45_CFR_46.111(a)(8)" not in mapping["exempt_eligibility"].citations
+
+
+def test_limited_irb_review_missing_elements_is_major():
+    """SME ask 1.1 Q4, verbatim: "For studies in which limited IRB review is
+    required, and the elements necessary to satisfy that review are not
+    present in the submission, it would be a major finding." """
+    system = check_shared.get_prompt("limited_irb_review").SYSTEM
+    assert "fail_major" in system
+    assert "not present in the submission" in system
+    # ...and the converse: when it is not required, there is nothing to check.
+    assert "not_applicable" in system
 
 
 @pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
@@ -151,6 +195,56 @@ def test_system_contains_severity_rubric(check_id):
     assert "FAILS the criterion" in system
     assert "does NOT defeat" in system
     assert "no 'informational' tier" in system
+    assert "no per-criterion exceptions" in system
+
+
+@pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
+def test_rubric_does_not_claim_to_move_the_submission(check_id):
+    """SME ask 1.4 Q2: "the tool's job is not to move anything forward right
+    now. It will simply prompt the analyst to move the submission forward via
+    a recommendation."
+
+    The v1 rubric told the model a minor finding "can move forward to the
+    convened meeting" — the tool describing an action it does not take.
+    """
+    system = check_shared.get_prompt(check_id).SYSTEM
+    assert "move forward to the convened meeting" not in system
+    assert "Nothing you output moves a submission anywhere" in system
+
+
+@pytest.mark.parametrize("check_id", CHECKS_111)
+def test_every_111_check_carries_false_positive_guidance(check_id):
+    """SME ask 2.2 (2026-08-15) answered all eight criteria. Each must carry
+    its "where this only looks like it fails" block — that guidance is the
+    difference between a check an analyst reads and one they skim past."""
+    mod = check_shared.get_prompt(check_id)
+    assert mod.DO_NOT_FLAG.strip()
+    assert "WHERE THIS CRITERION ONLY LOOKS LIKE IT FAILS" in mod.SYSTEM
+    assert mod.DO_NOT_FLAG.strip() in mod.SYSTEM
+
+
+def test_privacy_confidentiality_distinguishes_people_from_data():
+    """SME ask 2.2 Q7 named the conflation as the dominant false positive:
+    "privacy is for people ... and confidentiality is for data"."""
+    system = check_shared.get_prompt("privacy_confidentiality").SYSTEM
+    assert "PRIVACY is about people" in system
+    assert "CONFIDENTIALITY is about data" in system
+
+
+def test_informed_consent_treats_a_proper_waiver_as_satisfying():
+    """SME ask 2.2 Q4: "Once correctly applied for, the waiver itself would
+    satisfy this criterion"."""
+    system = check_shared.get_prompt("informed_consent").SYSTEM
+    assert "SATISFIES this criterion" in system
+
+
+def test_risks_minimized_does_not_require_an_explicit_statement():
+    """SME ask 2.2 Q1: a blood draw by a qualified professional is minimal
+    risk "without the specific need for the investigator to state how they're
+    minimizing risk"."""
+    system = check_shared.get_prompt("risks_minimized").SYSTEM
+    assert "Silence is not a failure" in system
+    assert "blood draw" in system
 
 
 @pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
@@ -252,15 +346,22 @@ def test_informed_consent_does_not_inline_46_116_elements():
 
 
 @pytest.mark.parametrize("check_id", ALL_CHECK_IDS)
-def test_modules_import_cleanly(check_id):
-    """Every module is importable and exposes a docstring with the v1
-    engineering provenance note."""
+def test_modules_import_cleanly_and_state_their_provenance(check_id):
+    """Every module is importable and its docstring says where its content
+    came from — SME-approved guidance, or an engineering draft that has not
+    been through an SME. Which one it is must be readable from the module."""
     mod = check_shared.get_prompt(check_id)
     assert mod.__doc__
-    assert "engineering v1" in mod.__doc__ or "engineering draft" in mod.__doc__.lower()
+    doc = mod.__doc__.lower()
+    assert any(
+        marker in doc
+        for marker in ("engineering v1", "engineering draft", "sme", "d1 ")
+    ), f"{check_id} docstring does not state its provenance"
 
 
 def test_exempt_eligibility_flagged_engineering_drafted():
+    """Its 'where to look' line never went through an SME, and the ask cycle
+    has now closed. The module must keep saying so."""
     mod = check_shared.get_prompt("exempt_eligibility")
     assert "engineering" in mod.__doc__.lower()
     assert "not D1" in mod.__doc__ or "ENGINEERING DRAFT" in mod.__doc__

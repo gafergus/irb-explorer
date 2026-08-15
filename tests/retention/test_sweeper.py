@@ -367,3 +367,72 @@ def test_recent_orphan_llm_call_is_kept():
         row = s.get(LLMCall, call_id)
         assert row is not None
         assert row.retention_purged_at is None
+
+
+# --- what the sweep must never reach (SME ask 8.1, 2026-08-15) ---------------
+
+
+def test_the_review_record_is_never_purged() -> None:
+    """SME ask 8.1: "The system must focus on retaining the
+    stipulations/outcomes/determinations of its review", for the "Full record
+    retention period".
+
+    The ask went out asking for twelve per-document-kind windows. The answer
+    said those were the wrong question — what must survive is the record of
+    the review itself. This is that, enforced: no determination, stipulation,
+    letter or revision may ever be reached by a sweep.
+    """
+    import inspect
+
+    from retention import sweeper
+
+    source = inspect.getsource(sweeper)
+    body = source.split("NEVER_PURGED_TABLES", 1)[1].split(")", 1)[1]
+    for model in ("Determination", "Stipulation", "DeterminationLetter", "Revision"):
+        assert model not in body, (
+            f"the sweeper references {model}; the SME requires the review "
+            "record to survive for the full retention period"
+        )
+
+
+def test_the_review_record_tables_have_no_purge_column() -> None:
+    """Belt and braces: even a sweeper that tried could not tombstone them."""
+    from db.models import Determination, DeterminationLetter, Revision, Stipulation
+
+    for model in (Determination, Stipulation, DeterminationLetter, Revision):
+        columns = {c.name for c in model.__table__.columns}
+        assert "retention_purged_at" not in columns, model.__name__
+
+
+def test_never_purged_tables_names_the_review_record() -> None:
+    from retention.sweeper import NEVER_PURGED_TABLES
+
+    assert {"determinations", "stipulations", "determination_letters", "revisions"} <= (
+        NEVER_PURGED_TABLES
+    )
+
+
+def test_the_sweep_is_on_demand_not_scheduled() -> None:
+    """SME ask 8.1 Q5, asked how often the deletion sweep should run:
+    "Only when needed?"
+
+    So nothing schedules it. A cron entry or a startup timer appearing here
+    would be a decision nobody made.
+    """
+    import ast
+    import inspect
+
+    from retention import sweeper
+
+    # Parse rather than grep: the module docstring says the word "scheduled"
+    # while explaining that nothing is scheduled, and a substring check cannot
+    # tell those apart. Strip every docstring and look at the code.
+    tree = ast.parse(inspect.getsource(sweeper))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)):
+            doc = ast.get_docstring(node, clean=False)
+            if doc and node.body and isinstance(node.body[0], ast.Expr):
+                node.body = node.body[1:] or [ast.Pass()]
+    code = ast.unparse(tree)
+    for marker in ("cron", "schedule", "BackgroundScheduler", "repeat_every"):
+        assert marker not in code, f"the sweeper appears to self-schedule ({marker!r})"

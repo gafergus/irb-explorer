@@ -2,16 +2,10 @@
 
 engineering v1 — D1 'where to look' guidance is SME-approved
 (SME, 2026-06-08, 'Agree with the additions'); the D1
-Q4 false-positives guidance is pending and will land as a PROMPT_VERSION
-bump. # OPEN: SME asks D1 Q4 (false-positive guidance).
-#
-# NOTE, so the mechanism does not quietly close the ask: an institution can
-# now publish local calibration examples that land in the
-# `institution_examples` slot of the shared user prompt (src/learning/).
-# That is layer (a) — local only. D1 Q4 is layer (b) and must still land HERE
-# as a PROMPT_VERSION bump, so every institution benefits. If each site
-# reinvents false-positive guidance through the example mechanism, the shipped
-# product never improves and this ask dies unanswered.
+Q4 false-positive guidance ANSWERED 2026-08-15 (SME final answer packet,
+ask 2.2) and encoded in DO_NOT_FLAG below. The SME answered generally, for
+any IRB, on explicit request — so it ships here in the product prompt rather
+than in an institution addendum.
 
 The runtime injects the pinned regulatory text per CITATION_IDS via
 `corpus.loader`; this module never embeds regulation text.
@@ -22,7 +16,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_equitable_selection"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 CHECK_ID = "equitable_selection"
 CITATION_IDS = ["45_CFR_46.111(a)(3)"]
 
@@ -38,10 +32,30 @@ WHERE_TO_LOOK = (
     "sections describing the subject population."
 )
 
+# SME ask 2.2 Q3 (2026-08-15), with the SME's own example: "If the specific
+# disease under study is not considered, it could appear that the study fails
+# this criterion (i.e. 'why aren't women included in this study re: prostate
+# cancer?')."
+DO_NOT_FLAG = (
+    "- Read the exclusion against the disease or condition under study "
+    "before flagging it. An exclusion that follows from the science is not "
+    "inequitable selection: a prostate cancer study excluding women, a "
+    "pregnancy study excluding men, a paediatric condition studied only in "
+    "children. Ask whether the excluded group could benefit from or be "
+    "harmed by the research at all.\n"
+    "- Eligibility criteria that exclude on safety grounds stated in the "
+    "protocol (contraindications, drug interactions, comorbidities) are "
+    "ordinary scientific design, not inequity.\n"
+    "- The criterion is about who bears the burdens and who receives the "
+    "benefits of research — flag when a population is selected for "
+    "convenience, or excluded without a reason the protocol supports."
+)
+
 SYSTEM = check_shared.build_system(
     check_label=CHECK_LABEL,
     criterion=CRITERION,
     where_to_look=WHERE_TO_LOOK,
+    do_not_flag=DO_NOT_FLAG,
 )
 
 render_user_prompt = check_shared.render_user_prompt

@@ -77,7 +77,7 @@ export default function SignInPage() {
           <span className="font-heading text-lg font-semibold">IRB Explorer</span>
           <div>
             <h1 className="max-w-md font-heading text-4xl leading-tight">
-              Pre-review that shows its working.
+              Every submission, against every criterion.
             </h1>
             <p className="mt-4 max-w-md text-sm leading-relaxed opacity-80">
               Every finding carries the quotation it rests on and a citation

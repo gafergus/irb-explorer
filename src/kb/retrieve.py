@@ -36,14 +36,35 @@ from settings.store import SettingsGroup, get_group
 
 log = logging.getLogger(__name__)
 
-#: Stages where institutional practice legitimately informs a judgement.
-#: Stage 2 is absent BY CONSTRUCTION, not by configuration — see below.
-RETRIEVABLE_STAGES: frozenset[str] = frozenset({"review", "determination"})
+#: Stages where institutional practice may inform a judgement.
+#:
+#: CHANGED 2026-08-15 — SME ask 6.1 (KB1). Engineering had made a restrictive
+#: choice and asked for it to be ratified rather than assumed: institutional
+#: documents were REFUSED at the jurisdictional gates and at triage, in code
+#: rather than in a setting, on the reasoning that "is this activity research
+#: under § 46.102(l)?" is a federal-definition question and injecting local
+#: precedent there is how an institution's habit becomes a regulatory
+#: conclusion.
+#:
+#: The SME answered all three sub-questions with one line: "The system should
+#: be as deeply familiar with local context as possible." So the refusal is
+#: lifted and every stage is retrievable.
+#:
+#: What did NOT change, and must not: local practice can still never be cited
+#: as regulation. That is enforced structurally — the ``_KB_FENCE`` preamble in
+#: ``llm/prompts/check_shared.py`` says so in the prompt, findings carry a
+#: ``citation_section_id`` that resolves against the corpus loader or the
+#: letter refuses to render, and ``tests/kb/`` pins both. Widening WHERE local
+#: context is visible does not widen what it is allowed to be.
+RETRIEVABLE_STAGES: frozenset[str] = frozenset(
+    {"jurisdictional", "triage", "review", "determination"}
+)
 
-#: Stage 2 jurisdictional gates ask federal-definition questions. Local
-#: precedent has no business there, and this is enforced in code rather than
-#: left to a settings value an operator could flip. See SME ask KB1.
-FORBIDDEN_STAGES: frozenset[str] = frozenset({"jurisdictional", "triage"})
+#: Empty since 2026-08-15 (see above). Kept as a live enforcement point rather
+#: than deleted: ``retrieval_enabled_for`` still consults it, so restoring a
+#: refusal for some future stage is a one-line change to this set and not a
+#: re-derivation of the control.
+FORBIDDEN_STAGES: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)

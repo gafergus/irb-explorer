@@ -86,8 +86,40 @@ class LLMCallStatus(StrEnum):
 
 
 class UserRole(StrEnum):
+    """Who a person is in this system.
+
+    ``REVIEWER`` was added 2026-08-15. SME ask 4.3 Q2 asked whether the
+    software should grow a subject-matter reviewer role distinct from system
+    administrator, and answered "Yes." Until then the person who administers
+    the software was also the person who decided what the system was taught,
+    how letters read, and which of the institution's documents it may consult
+    — at an IRB those are not the same person.
+
+    The role's owner is stated generally, not per-institution: "generally, the
+    IRB director or designee should be approving a teaching example."
+
+    What this role does NOT do: enforce separation of duties. Ask 4.3 Q3 asked
+    whether an analyst may approve their own proposed example and answered
+    "Analyst can approve it themselves." So `reviewer` gates WHO may change
+    shared content, not whether the same person may both propose and approve.
+
+    Ask 8.4 settled the other end: admin stays one undivided role ("No need
+    for finer roles"), held by both the IRB Director and an IT security
+    officer. `reviewer` is the one new tier, and that is the end of it.
+    """
+
     USER = "user"
+    REVIEWER = "reviewer"
     ADMIN = "admin"
+
+
+#: Roles permitted to change content that affects every future review — the
+#: institution knowledge base and the house-voice addendum. Admin is included
+#: because an admin can already reach these settings; the point of the reviewer
+#: role is to let an institution grant this WITHOUT granting admin.
+CONTENT_REVIEWER_ROLES: frozenset[str] = frozenset(
+    {UserRole.REVIEWER.value, UserRole.ADMIN.value}
+)
 
 
 class ElementType(StrEnum):
@@ -877,11 +909,21 @@ class StipulationAdequacy(StrEnum):
 
 
 class Stipulation(Base):
-    """A numbered Contingent-approval stipulation (analyst-authored until E2).
+    """A numbered Contingent-approval stipulation, as the analyst confirmed it.
 
-    ``citation_section_id`` resolves against the corpus loader. Wording
-    conventions are SME-owned (# OPEN: E2) — see
+    Every row here is analyst-confirmed. The system proposes drafts from the
+    kept Stage 4 findings (``determination/stipulation_drafting.py``), but a
+    draft is not a row — it becomes one only when the analyst POSTs it back.
+
+    ``citation_section_id`` resolves against the corpus loader; the letter
+    generator refuses to render an unresolved one. Wording conventions are
+    SME-owned and were answered in ask 2.1 (2026-08-15) — see
     ``src/letters/stipulation_conventions.py``.
+
+    No deadline column, deliberately. SME ask 2.1 Q4: "No deadlines are needed
+    for this tool. If the user(s) want to add deadlines on their own, they
+    can" — so a deadline is text an analyst types, not state this system
+    tracks.
     """
 
     __tablename__ = "stipulations"
@@ -1027,9 +1069,15 @@ class ElementRevision(Base):
     that would otherwise be destroyed by that in-place update.
 
     ``revision > 0`` is the queryable fact behind the required UI labelling
-    ("revised after analyst steer, round N"). Without it the audit trail would
-    show an AI-proposed finding that an analyst actually argued into existence —
-    hard constraint #3 failing in the inverse direction.
+    ("Revised after analyst review" — the SME's wording, ask 4.1 Q1). Without
+    it the audit trail would show an AI-proposed finding that an analyst
+    actually argued into existence — hard constraint #3 failing in the inverse
+    direction.
+
+    This table carries more weight since 2026-08-15 than it did when it was
+    written. SME ask 4.1 Q3 removed the requirement for a hard round cap, so
+    the retained history IS the safeguard: however many rounds a finding went
+    through, every one of them is here.
     """
 
     __tablename__ = "element_revisions"
@@ -1077,6 +1125,17 @@ class KBDocumentKind(StrEnum):
     The kind is descriptive, not a permission: everything here goes through
     the same parse + de-identification pipeline regardless. See
     ``kb.ingest`` for why there is no "SOPs aren't PHI" carve-out.
+
+    ``PAST_DETERMINATION`` is the exception, and it is a REFUSAL rather than a
+    permission. SME ask 6.2 largely went unanswered — the questions were not
+    understood — but one sentence in it was unambiguous: "The system will have
+    no knowledge of prior determinations." Past determinations were also the
+    most identity-bearing category on offer, so this is the right way for that
+    ask to have landed. ``kb.ingest`` refuses this kind outright.
+
+    The value is retained rather than deleted so an installation that ingested
+    one before 2026-08-15 still reads back coherently; ``INGESTIBLE_KINDS`` is
+    what may be created.
     """
 
     SOP = "sop"
@@ -1084,6 +1143,18 @@ class KBDocumentKind(StrEnum):
     PRECEDENT = "precedent"
     BOARD_CONVENTION = "board_convention"
     OTHER = "other"
+
+
+#: KB document kinds an institution may actually upload. Excludes
+#: ``PAST_DETERMINATION`` per SME ask 6.2 — see :class:`KBDocumentKind`.
+INGESTIBLE_KB_KINDS: frozenset[str] = frozenset(
+    {
+        KBDocumentKind.SOP.value,
+        KBDocumentKind.PRECEDENT.value,
+        KBDocumentKind.BOARD_CONVENTION.value,
+        KBDocumentKind.OTHER.value,
+    }
+)
 
 
 class KBDocument(Base):

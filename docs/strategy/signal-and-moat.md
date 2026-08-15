@@ -161,4 +161,5 @@ asks packet); the mechanism is already built and demonstrable.
   consent gate, future emitter call sites).
 - `src/telemetry/` — models, emit chokepoint, instance identity, export.
 - `corpus/suggestion_catalog.yaml` — the taxonomy asset, SME-reviewable.
-- SME_ASKS.md B3 — reason-code ratification; G7 — consent-clause wording.
+- Reason codes ratified 2026-08-15 (SME ask 2.4). The consent clause is an
+  engineering draft in `src/telemetry/consent_clause.py` pending counsel.

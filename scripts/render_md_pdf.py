@@ -1,7 +1,7 @@
 """Render a repo markdown document to PDF, images and all.
 
-    PYTHONPATH=src .venv/bin/python scripts/render_md_pdf.py SME_ASKS.md
-    PYTHONPATH=src .venv/bin/python scripts/render_md_pdf.py SME_ASKS.md -o /tmp/asks.pdf
+    PYTHONPATH=src .venv/bin/python scripts/render_md_pdf.py design.md
+    PYTHONPATH=src .venv/bin/python scripts/render_md_pdf.py design.md -o /tmp/design.pdf
 
 **Why not pandoc.** Pandoc resolves image paths relative to its working
 directory and then hands them to a PDF engine that resolves them again from

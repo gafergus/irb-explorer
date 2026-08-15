@@ -23,17 +23,31 @@ history instead, and costs nothing downstream.
 **The safety property.** Hard constraint #3 polices one direction: the machine
 must not decide. Steer-rerun opens the inverse — an analyst who argues with the
 model until it agrees, leaving an audit trail that credits the model with a
-finding the analyst authored. Three mitigations, all required and all here:
+finding the analyst authored. Four mitigations, all required and all here:
 
-1. a hard round cap (:data:`MAX_STEER_ROUNDS_CEILING`);
+1. a round cap (:data:`MAX_STEER_ROUNDS_CEILING`), which an institution may
+   lift — see below;
 2. ``element_revisions.revision`` and ``llm_calls.steer_round``, making the fact
    queryable rather than buried in a blob;
-3. the prompt itself instructing the model to keep its outcome if it still
+3. every version retained, including the original, so the sequence is
+   reconstructable whatever the cap;
+4. the prompt itself instructing the model to keep its outcome if it still
    believes it (``check_shared._STEER_FENCE``).
 
+**The cap, and who sets it.** SME ask 4.1 Q3 (2026-08-15) asked whether two
+re-runs was too few, about right, or too many, and the answer was "I don't see
+a need to cap it at any number." The cap therefore moved from 2 to 5, and
+``max_steer_rounds = 0`` now means unlimited and is settable from the admin
+panel. Note what did NOT change: (2) and (3). An uncapped loop is only
+defensible because every version is kept and the round count rides the record,
+so an auditor can see exactly how many times a finding was sent back and read
+each version. Remove either and the cap has to come back.
+
 The UI obligation that completes it — labelling any revision > 0 as
-"revised after analyst steer (round N)" wherever the finding appears — is
-enforced in the frontend, and is the subject of SME ask SP1.
+"Revised after analyst review" wherever the finding appears — is enforced in
+the frontend. That wording is the SME's (ask 4.1 Q1: "I like 'Revised after
+analyst review' Better"), and ask 4.1 Q2 settled that the investigator never
+sees it: internal only.
 """
 
 from __future__ import annotations
@@ -83,10 +97,15 @@ from telemetry.models import ElementFeedbackRecorded
 
 log = logging.getLogger(__name__)
 
-#: Absolute ceiling on steer re-runs, regardless of settings. Three total
-#: versions of an element (original + 2 re-runs) is already generous; beyond
-#: that the analyst is not correcting the model, they are negotiating with it.
-MAX_STEER_ROUNDS_CEILING = 3
+#: Ceiling on steer re-runs when a cap is in force. Raised 3 → 5 on
+#: 2026-08-15 (SME ask 4.1 Q3). An institution that wants no cap at all sets
+#: ``max_steer_rounds = 0``; this ceiling then does not apply.
+MAX_STEER_ROUNDS_CEILING = 5
+
+#: ``max_steer_rounds = 0`` means unlimited, not "no re-runs allowed". Zero is
+#: the natural "off" value for a LIMIT, and there is no coherent reading of
+#: this feature in which an institution enables it and permits zero uses.
+UNLIMITED_STEER_ROUNDS = 0
 
 _STEER_MAX_TOKENS = 1500
 
@@ -123,14 +142,28 @@ def _sha256(text: str) -> str:
 
 
 def _max_rounds() -> int:
-    """Configured cap, clamped to the ceiling. Settings cannot raise it."""
+    """Effective cap, clamped to the ceiling. 0 means unlimited.
+
+    ``0`` is returned as-is rather than clamped: it is the institution's
+    explicit choice to run uncapped, which SME ask 4.1 Q3 sanctioned.
+    """
     settings = cast(FeedbackSettings, get_group(SettingsGroup.FEEDBACK))
-    return min(settings.max_steer_rounds, MAX_STEER_ROUNDS_CEILING - 1)
+    if settings.max_steer_rounds == UNLIMITED_STEER_ROUNDS:
+        return UNLIMITED_STEER_ROUNDS
+    return min(settings.max_steer_rounds, MAX_STEER_ROUNDS_CEILING)
 
 
 def max_steer_rounds() -> int:
-    """Public accessor for the effective cap, so the UI and server agree."""
+    """Public accessor for the effective cap, so the UI and server agree.
+
+    Returns 0 for unlimited. Callers that render a cap must handle that —
+    ``max_steer_rounds() or None`` reads naturally at a call site.
+    """
     return _max_rounds()
+
+
+def steer_rounds_are_unlimited() -> bool:
+    return _max_rounds() == UNLIMITED_STEER_ROUNDS
 
 
 def _next_round(session: Session, element_type: str, element_id: str, locator: str) -> int:
@@ -390,9 +423,12 @@ def rerun_with_steer(
 
         locator = feedback.element_locator or ""
         current = _current_revision(session, element_type.value, row.id, locator)
-        if current >= _max_rounds():
+        cap = _max_rounds()
+        # cap == 0 is unlimited (SME ask 4.1 Q3). Every round is still stored
+        # and counted, so an uncapped loop is visible rather than invisible.
+        if cap != UNLIMITED_STEER_ROUNDS and current >= cap:
             raise SteerRoundsExhaustedError(
-                f"steer round cap reached ({current}/{_max_rounds()}). Further "
+                f"steer round cap reached ({current}/{cap}). Further "
                 "disagreement is an analyst decision to record, not a re-run."
             )
 

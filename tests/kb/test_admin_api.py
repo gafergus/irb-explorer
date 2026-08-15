@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.admin import reviewer_router as admin_reviewer_router
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
 from db.models import UserRole
@@ -16,13 +17,16 @@ from kb.embed import to_bytes
 
 @pytest.fixture
 def app() -> FastAPI:
-    """Admin router with an admin user injected.
+    """Admin + reviewer routers with an admin user injected.
 
-    Mirrors tests/api/admin/test_mlpacks_api.py — these routes sit behind
-    require_admin, so an authenticated admin has to be supplied.
+    The KB routes moved behind `require_content_reviewer` on 2026-08-15 (SME
+    ask 4.3 Q2), which admin also satisfies. Both routers are mounted because
+    the real app mounts both — a test app with only one would exercise a URL
+    space that does not exist.
     """
     a = FastAPI()
     a.include_router(admin_router)
+    a.include_router(admin_reviewer_router)
     a.dependency_overrides[get_current_user] = lambda: AuthUser(
         id="admin-1",
         subject_id="local:admin",

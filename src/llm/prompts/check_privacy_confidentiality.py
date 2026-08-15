@@ -2,16 +2,10 @@
 
 engineering v1 — D1 'where to look' guidance is SME-approved
 (SME, 2026-06-08, 'Agree with the additions'); the D1
-Q4 false-positives guidance is pending and will land as a PROMPT_VERSION
-bump. # OPEN: SME asks D1 Q4 (false-positive guidance).
-#
-# NOTE, so the mechanism does not quietly close the ask: an institution can
-# now publish local calibration examples that land in the
-# `institution_examples` slot of the shared user prompt (src/learning/).
-# That is layer (a) — local only. D1 Q4 is layer (b) and must still land HERE
-# as a PROMPT_VERSION bump, so every institution benefits. If each site
-# reinvents false-positive guidance through the example mechanism, the shipped
-# product never improves and this ask dies unanswered.
+Q4 false-positive guidance ANSWERED 2026-08-15 (SME final answer packet,
+ask 2.2) and encoded in DO_NOT_FLAG below. The SME answered generally, for
+any IRB, on explicit request — so it ships here in the product prompt rather
+than in an institution addendum.
 
 The runtime injects the pinned regulatory text per CITATION_IDS via
 `corpus.loader`; this module never embeds regulation text.
@@ -22,7 +16,7 @@ from __future__ import annotations
 from . import check_shared
 
 PROMPT_ID = "check_privacy_confidentiality"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 CHECK_ID = "privacy_confidentiality"
 CITATION_IDS = ["45_CFR_46.111(a)(7)"]
 
@@ -41,10 +35,31 @@ WHERE_TO_LOOK = (
     "whether a HIPAA Authorization is present/needed."
 )
 
+# SME ask 2.2 Q7 (2026-08-15), verbatim: "An incorrect understanding of
+# privacy vs confidentiality could make it appear as if a study does not meet
+# the criterion. However, if the tool remembers that privacy is for people
+# (i.e. where consent is taking place, in a private location) and
+# confidentiality is for data (how secure are study records), this wont
+# happen."
+DO_NOT_FLAG = (
+    "- Privacy and confidentiality are two different things and this "
+    "criterion covers both. PRIVACY is about people — where the research "
+    "and the consent conversation take place, whether the setting is "
+    "private, who can see or overhear a subject participating. "
+    "CONFIDENTIALITY is about data — how study records are stored, who can "
+    "access them, how identifiers are handled.\n"
+    "- Do not fail one for the absence of the other. A protocol with "
+    "thorough data-security provisions has not failed on privacy, and a "
+    "protocol describing a private consent setting has not failed on "
+    "confidentiality. Name which of the two is deficient when you flag.\n"
+    "- Conflating the two is the dominant false positive on this criterion."
+)
+
 SYSTEM = check_shared.build_system(
     check_label=CHECK_LABEL,
     criterion=CRITERION,
     where_to_look=WHERE_TO_LOOK,
+    do_not_flag=DO_NOT_FLAG,
 )
 
 render_user_prompt = check_shared.render_user_prompt

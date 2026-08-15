@@ -24,9 +24,31 @@ from auth.dependency import AuthUser, require_admin
 from db.session import SessionLocal
 from settings.models import TelemetrySettings
 from settings.store import SettingsGroup, get_group, set_group
+from telemetry import consent_clause
 from telemetry.export import ExportBundle, build_export_bundle
 
 router = APIRouter(prefix="/signal")
+
+
+class ConsentClauseOut(BaseModel):
+    """The wording an operator reads before consenting, and its provenance.
+
+    The `requires_counsel_signoff` flag is not decoration: SME ask 8.5 asked
+    for this wording and the answer was "I have no idea what these questions
+    are asking me". Engineering drafted it so a pilot is not blocked, and an
+    operator is entitled to know that before they agree to anything.
+    """
+
+    version: str
+    text: str
+    requires_counsel_signoff: bool
+    signoff_note: str
+
+
+@router.get("/consent/clause", response_model=ConsentClauseOut)
+def get_consent_clause() -> ConsentClauseOut:
+    """The current clause. The admin screen renders this, never a hardcoded copy."""
+    return ConsentClauseOut(**consent_clause.clause())
 
 
 class ConsentRequest(BaseModel):
