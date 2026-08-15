@@ -76,8 +76,28 @@ fi
   | grep -viE "$DENY_RE" \
   > "$LOCK"
 echo "locked $(wc -l < "$LOCK" | tr -d ' ') packages (dropped: torch/torchvision/docling-parse)"
-arch -x86_64 "$VENV/bin/pip" install --upgrade pip
-arch -x86_64 "$VENV/bin/pip" install --no-deps -r "$LOCK"
+
+# Prove pip is actually runnable BEFORE trusting anything it reports.
+#
+# This script runs under `set -uo pipefail` without `-e`, so a failing pip is
+# not fatal on its own — and that bit once. Moving the repo left every console
+# script in $VENV/bin with a shebang pointing at the old absolute path, so
+# `pip install` died with "posix_spawnp: No such file or directory", the
+# install silently no-oped, and the build carried on against a stale venv. It
+# surfaced ten minutes later as a frozen app missing a module, which is a long
+# way from the cause.
+if ! arch -x86_64 "$VENV/bin/pip" --version >/dev/null 2>&1; then
+  echo "ERROR: $VENV/bin/pip is not runnable." >&2
+  echo "  shebang: $(head -1 "$VENV/bin/pip" 2>/dev/null || echo '<unreadable>')" >&2
+  echo "  Usually means the repo moved and the venv's launchers still point at" >&2
+  echo "  the old path. Recreate it:  rm -rf $VENV && $0" >&2
+  exit 1
+fi
+
+arch -x86_64 "$VENV/bin/pip" install --upgrade pip \
+  || { echo "ERROR: pip self-upgrade failed" >&2; exit 1; }
+arch -x86_64 "$VENV/bin/pip" install --no-deps -r "$LOCK" \
+  || { echo "ERROR: locked dependency install failed" >&2; exit 1; }
 # The de-id spaCy model is pinned by direct URL (not name==version), so it's not
 # in the lock — install it explicitly. It MUST be bundled or Presidio tries to
 # download a model at runtime and hangs de-id in the frozen app (see the spec).
