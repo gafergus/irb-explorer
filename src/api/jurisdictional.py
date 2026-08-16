@@ -55,7 +55,8 @@ from jurisdictional.decisions import (
     GateNotRunError,
     decide_gate,
 )
-from jurisdictional.runner import GATE_ORDER, run_gates
+from jurisdictional.runner import GATE_ORDER, PROGRESS_STAGE, run_gates
+import run_progress as progress
 
 router = APIRouter(
     prefix="/api",
@@ -132,8 +133,15 @@ def build_jurisdictional_state(
         )
         outcome_preview = SHORT_CIRCUIT[GateName(latest_no.gate)].outcome
 
+    # Position from the database, liveness from the process — see
+    # run_progress.py for why those are two different questions.
+    run = progress.state(PROGRESS_STAGE, submission_id)
     return JurisdictionalState(
         submission_id=submission_id,
+        running=run.running,
+        current_step=run.current_step,
+        gates_done=len(checks),
+        gates_expected=len(GATE_ORDER),
         checks=checks,
         stage_applicability=(
             juris_stage.applicability
@@ -202,11 +210,16 @@ def run_jurisdictional_gates(
             ),
         )
 
-    # RACE: two rapid POSTs can both pass the checks above and queue
-    # concurrently — the unique constraint on (submission_id, gate) keeps
-    # data coherent, but the double run burns duplicate LLM spend and may
-    # produce a spurious juris.gate_failed event on the second writer.
-    # Real fix: an in-progress marker (Redis / DB flag) at the R8 Arq move.
+    # Claim the run BEFORE queueing. Two rapid POSTs used to both pass the
+    # checks above and queue concurrently: the unique constraint on
+    # (submission_id, gate) kept the data coherent, but the second run burned
+    # duplicate LLM spend and could emit a spurious juris.gate_failed. The
+    # claim and the check happen under one lock, so the second click cannot
+    # get past it. `run_gates` releases it in a finally.
+    try:
+        progress.begin(PROGRESS_STAGE, submission_id)
+    except progress.AlreadyRunning as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     background_tasks.add_task(run_gates, submission_id)
     return {"status": "queued"}
 

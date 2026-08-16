@@ -71,12 +71,18 @@ REGISTRY: dict[ElementType, ElementSpec] = {
         suggestion_id=None,
         rerunnable=True,
     ),
+    # `rerunnable` claimed True with no adapter behind it: the UI offered the
+    # steer checkbox and the server then raised SteerNotSupportedError, so
+    # ticking it produced an error instead of a re-run. False is what is
+    # actually true today — feedback on a triage classification is captured,
+    # not acted on. `test_rerunnable_flags_match_the_adapters` pins this to
+    # `service._STEER_ADAPTERS` so the two cannot disagree again.
     ElementType.TRIAGE_CLASSIFICATION: ElementSpec(
         model=TriageClassification,
         key_attr=None,
         suggestion_prefix=None,
         suggestion_id="triage.classification",
-        rerunnable=True,
+        rerunnable=False,
     ),
     ElementType.REVIEW_CHECK: ElementSpec(
         model=ReviewCheck,
@@ -85,12 +91,16 @@ REGISTRY: dict[ElementType, ElementSpec] = {
         suggestion_id=None,
         rerunnable=True,
     ),
+    # Same lie, worse failure: a Finding has no `outcome`, so the review-check
+    # snapshot would have raised AttributeError mid-steer. A finding is derived
+    # from its check — the check is the thing to steer, and doing so already
+    # rewrites the pending finding with it (`service._apply_payload`).
     ElementType.FINDING: ElementSpec(
         model=Finding,
         key_attr="check_id",
         suggestion_prefix=REVIEW_CHECK_SUGGESTION_PREFIX,
         suggestion_id=None,
-        rerunnable=True,
+        rerunnable=False,
     ),
     # --- capture-only below this line ---------------------------------------
     # OPEN: SME asks B3 + a new catalog ask — Stage 5 and letters have NO entry

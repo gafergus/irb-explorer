@@ -24,6 +24,8 @@ regulation text.
 
 from __future__ import annotations
 
+from llm.prompts import steer as steer_mod
+
 # Output schema every Stage 4 review check returns. Keep aligned with the
 # ReviewCheck columns + ReviewOutcome enum in src/db/models.py.
 RESPONSE_SCHEMA_DESCRIPTION = """{
@@ -191,40 +193,12 @@ the REGULATIONS block, the REGULATIONS block governs.""",
     "----- END INSTITUTIONAL CONTEXT -----",
 )
 
-_PRIOR_OUTPUT_FENCE = (
-    "----- YOUR PRIOR OUTPUT -----",
-    "----- END YOUR PRIOR OUTPUT -----",
-)
-
-_STEER_FENCE = (
-    """----- ANALYST STEER -----
-An IRB analyst reviewed your prior output and reported the following.""",
-    """----- END ANALYST STEER -----
-
-Re-evaluate the criterion. The analyst's statement is a CORRECTION TO YOUR
-PRIOR OUTPUT, not a new fact about the protocol: it may not be used as
-evidence. evidence_excerpt must still be quoted verbatim from the SUBMISSION
-block. If after re-reading you still believe the prior outcome is correct,
-keep it and say why — do not change the outcome merely because the analyst
-disagrees.""",
-)
-
-
-def _block(body: str, opening: str = "", closing: str = "") -> str:
-    """Wrap ``body`` in a labelled block, or return "" when there is no body.
-
-    An empty *labelled* block would be worse than no block: it teaches the
-    model that "no institutional context" / "no examples" is a meaningful
-    signal about this submission, which it is not. Absent means absent.
-
-    An empty fence inserts the body with newline padding only, for content that
-    already carries its own delimiters.
-    """
-    body = (body or "").strip()
-    if not body:
-        return ""
-    parts = [p for p in (opening, body, closing) if p]
-    return "\n" + "\n".join(parts) + "\n"
+# The steer wording lives in `steer.py` — the gates use the identical text,
+# and two copies would drift silently. Aliased to the old private names so
+# every call site below is unchanged.
+_PRIOR_OUTPUT_FENCE = steer_mod.PRIOR_OUTPUT_FENCE
+_STEER_FENCE = steer_mod.steer_fence("criterion")
+_block = steer_mod.block
 
 
 def render_user_prompt(

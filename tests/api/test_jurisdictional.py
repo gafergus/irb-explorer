@@ -524,3 +524,73 @@ def test_jurisdictional_check_out_confidence_literals_match_gate_result_payload(
     assert _literal_args(JurisdictionalCheckOut, "confidence") == _literal_args(
         GateResultPayload, "confidence"
     )
+
+
+# ---------------------------------------------------------------------------
+# Progress reporting + the double-POST race
+# ---------------------------------------------------------------------------
+
+
+def test_state_reports_no_run_in_flight_by_default(client: TestClient) -> None:
+    sub_id = _create_submission(client)
+    body = client.get(f"/api/submissions/{sub_id}/jurisdictional").json()
+    assert body["running"] is False
+    assert body["current_step"] is None
+    assert body["gates_expected"] == len(GATE_ORDER)
+
+
+def test_state_reports_a_live_run_and_the_gate_in_flight(
+    client: TestClient,
+) -> None:
+    import run_progress
+
+    sub_id = _create_submission(client)
+    run_progress.begin("jurisdictional", sub_id)
+    run_progress.step("jurisdictional", sub_id, "human_subjects")
+
+    body = client.get(f"/api/submissions/{sub_id}/jurisdictional").json()
+    assert body["running"] is True
+    assert body["current_step"] == "human_subjects"
+    assert body["gates_done"] == 0
+
+
+def test_a_second_run_while_one_is_in_flight_is_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The documented double-POST race — two clicks, two full gate runs."""
+    sub_id = _create_submission(client)
+    _complete_intake(sub_id)
+    calls = _patch_run_gates(monkeypatch)
+
+    first = client.post(f"/api/submissions/{sub_id}/jurisdictional/run")
+    assert first.status_code == 202, first.text
+
+    second = client.post(f"/api/submissions/{sub_id}/jurisdictional/run")
+    assert second.status_code == 409, second.text
+    assert calls == [sub_id], "the second POST must not queue a second run"
+
+
+def test_run_gates_releases_the_claim_even_when_a_gate_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercises the real wrapper, not a stand-in.
+
+    `run_gates` raises `GateRunnerError` after attempting every gate. If the
+    claim survived that, a transient provider failure would lock the
+    submission out of ever being re-run.
+    """
+    import run_progress
+    from jurisdictional import runner as juris_runner
+
+    sub_id = "submission-under-test"
+    run_progress.begin("jurisdictional", sub_id)
+    monkeypatch.setattr(
+        juris_runner,
+        "_run_gates",
+        lambda sid, **kw: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+
+    with pytest.raises(RuntimeError):
+        juris_runner.run_gates(sub_id)
+
+    assert run_progress.is_running("jurisdictional", sub_id) is False

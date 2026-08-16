@@ -97,12 +97,26 @@ def test_dictation_is_off_at_a_new_installation() -> None:
     assert "turned off" in cap.reason
 
 
-def test_capability_reason_points_at_the_fix() -> None:
+def test_capability_reason_points_at_the_fix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unavailable capability must say what to do about it.
+
+    The absent-pack state is forced rather than assumed. This test used to
+    rely on the developer's machine not having the speech pack installed, so
+    it passed in CI and failed for anyone who had actually installed one —
+    reporting a defect in the machine, not in the code.
+    """
+    from feedback import transcribe as transcribe_mod
     from settings.models import FeedbackSettings
     from settings.store import SettingsGroup, set_group
 
     set_group(SettingsGroup.FEEDBACK, FeedbackSettings(dictation_enabled=True))
+    monkeypatch.setattr(
+        transcribe_mod, "complete_marker", lambda spec: Path("/nonexistent")
+    )
     cap = dictation_capability()
+    assert cap.available is False
     assert "Components" in cap.reason or "platform" in cap.reason.lower()
 
 

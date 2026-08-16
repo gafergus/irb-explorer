@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { RunProgress } from "@/components/RunProgress";
 import {
   useReview,
   useRunReview,
@@ -860,6 +861,19 @@ export function ReviewPanel({
     });
   }
 
+  // The same progress block serves both branches below: the first run has no
+  // checks yet (pre-run card), a re-run has them (banner). Either way the
+  // analyst needs to see that something is happening.
+  const progress = (
+    <RunProgress
+      running={state.running}
+      currentStep={state.current_step ? checkLabel(state.current_step) : null}
+      done={state.checks_done}
+      total={state.checks_expected}
+      unit="checks"
+    />
+  );
+
   return (
     <div className="space-y-4">
       {/* Panel heading */}
@@ -891,13 +905,16 @@ export function ReviewPanel({
           <CardContent className="flex flex-col gap-3">
             <div>
               <Button
-                disabled={run.isPending}
+                disabled={run.isPending || state.running}
                 title="Run the Stage 4 review checks"
                 onClick={runReview}
               >
-                {run.isPending ? "Queuing…" : "Run review"}
+                {run.isPending || state.running
+                  ? "Running…"
+                  : "Run review"}
               </Button>
             </div>
+            {progress}
             {runError && (
               <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 {runError}
@@ -912,10 +929,11 @@ export function ReviewPanel({
         <>
           {/* Completion banner (also carries the re-run affordance when some
            *  checks did not run; re-run is blocked once the review completes). */}
+          {progress}
           <CompletionBanner
             state={state}
             onRerun={runReview}
-            rerunPending={run.isPending}
+            rerunPending={run.isPending || state.running}
           />
           {runError && (
             <p className="text-xs text-destructive">{runError}</p>

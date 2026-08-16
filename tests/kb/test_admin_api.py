@@ -150,16 +150,31 @@ def test_delete_removes_the_document_and_its_chunks(client: TestClient) -> None:
 
 def test_capability_reports_awaiting_embedding_without_the_pack(
     client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The honest state for most installs: content stored, not yet searchable.
 
-    The counts hold on every platform. The *reason* does not: the embedding
-    pack is published for macOS only, so a Linux host is told the pack does not
-    support this platform rather than being pointed at Admin → Components. This
-    test asserted the macOS wording unconditionally and so passed only on a Mac.
-    See `docs/postgres.md` — the Docker deployment is Linux, and today it cannot
-    embed at all.
+    The capability is stubbed absent rather than assumed absent. This test
+    twice reported a defect in the machine instead of the code: first it
+    asserted macOS wording and so passed only on a Mac (the pack is published
+    for macOS only — see `docs/postgres.md`; the Linux Docker deployment
+    cannot embed at all), and the platform branch that fixed that still left
+    it failing for anyone who had actually installed the pack. Forcing the
+    state removes both dependencies, and the wording assertion becomes a real
+    assertion about the endpoint rather than about the host.
     """
+    from api.admin import kb as kb_admin
+    from kb.embed import Capability
+
+    monkeypatch.setattr(
+        kb_admin,
+        "embedding_capability",
+        lambda: Capability(
+            False, "Embedding model is not installed. Install it from "
+            "Admin → Components.", None
+        ),
+    )
+
     _seed_doc()
     body = client.get("/api/admin/kb/capability").json()
     assert body["retrieval_available"] is False
@@ -167,21 +182,21 @@ def test_capability_reports_awaiting_embedding_without_the_pack(
     assert body["embedded_chunks"] == 0
     assert body["awaiting_embedding"] == 1
 
-    # Whatever the platform, the operator must be told why — never a blank.
+    # The operator must be told why, and be pointed at the fix — never a blank.
     assert body["reason"].strip()
-    if embedding_capability_has_pack_for_this_platform():
-        assert "Components" in body["reason"]
-    else:
-        assert "platform" in body["reason"].lower()
+    assert "Components" in body["reason"]
 
 
-def embedding_capability_has_pack_for_this_platform() -> bool:
-    """Whether a publishable embedding pack exists for the running platform."""
-    from kb.embed import EMBED_PACK_ID
-    from mlpacks.catalog import get_spec, platform_matches
+def test_capability_reason_is_never_blank_on_this_host() -> None:
+    """The real probe, unstubbed: whatever it decides, it must explain itself.
 
-    spec = get_spec(EMBED_PACK_ID)
-    return spec is not None and platform_matches(spec)
+    This is the half of the old test that genuinely depended on the host, kept
+    as its own assertion — one that holds with the pack installed or absent,
+    on macOS or Linux.
+    """
+    from kb.embed import embedding_capability
+
+    assert embedding_capability().reason.strip()
 
 
 def test_search_returns_nothing_without_an_embedding_pack(

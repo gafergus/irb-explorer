@@ -690,3 +690,79 @@ def test_institution_addendum_changes_the_recorded_version(
         ).first()
     assert version != STYLE_VERSION
     assert version.startswith(f"{STYLE_VERSION}+")
+
+
+# ---------------------------------------------------------------------------
+# Progress reporting + the double-POST race
+# ---------------------------------------------------------------------------
+
+
+def test_state_reports_no_run_in_flight_by_default(client: TestClient) -> None:
+    sub_id = _seed("exempt")
+    body = client.get(f"/api/submissions/{sub_id}/review").json()
+    assert body["running"] is False
+    assert body["current_step"] is None
+
+
+def test_state_reports_a_live_run_and_its_position(client: TestClient) -> None:
+    """The analyst-visible answer to 'is anything happening?'"""
+    import run_progress
+
+    sub_id = _seed("exempt")
+    run_progress.begin("review", sub_id)
+    run_progress.step("review", sub_id, "informed_consent")
+
+    body = client.get(f"/api/submissions/{sub_id}/review").json()
+    assert body["running"] is True
+    assert body["current_step"] == "informed_consent"
+    # Position is derived from rows on disk, not from a counter — no checks
+    # have completed yet, so it is honestly zero.
+    assert body["checks_done"] == 0
+    assert body["checks_expected"] > 0
+
+
+def test_a_second_run_while_one_is_in_flight_is_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The documented double-POST race: two clicks used to queue two runs.
+
+    Both passed the pre-flight checks and each burned a full set of LLM calls.
+    """
+    sub_id = _seed("exempt")
+    queued: list[str] = []
+    monkeypatch.setattr(
+        review_api, "run_review_and_finalize", lambda sid: queued.append(sid)
+    )
+
+    first = client.post(f"/api/submissions/{sub_id}/review/run")
+    assert first.status_code == 202, first.text
+
+    second = client.post(f"/api/submissions/{sub_id}/review/run")
+    assert second.status_code == 409, second.text
+    assert queued == [sub_id], "the second POST must not queue a second run"
+
+
+def test_a_run_that_failed_does_not_block_the_next_one(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stuck claim would turn a transient LLM failure into a permanent block.
+
+    The runner releases in a `finally`, so a raising run leaves the submission
+    re-runnable.
+    """
+    sub_id = _seed("exempt")
+
+    def _boom(sid: str, **kwargs) -> None:
+        raise RuntimeError("provider exploded")
+
+    monkeypatch.setattr(review_api, "run_review_and_finalize", _boom)
+    with pytest.raises(RuntimeError):
+        client.post(f"/api/submissions/{sub_id}/review/run")
+
+    # A real failure runs through the real wrapper's finally; simulate the
+    # release the wrapper performs, then prove the endpoint accepts again.
+    import run_progress
+
+    run_progress.end("review", sub_id)
+    monkeypatch.setattr(review_api, "run_review_and_finalize", lambda sid: None)
+    assert client.post(f"/api/submissions/{sub_id}/review/run").status_code == 202
