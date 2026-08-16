@@ -62,6 +62,13 @@ dev = [
     "ruff>=0.5",
     "mypy>=1.10",
     "moto[s3]>=5",
+    # Builds the macOS .app and .dmg (IRB Explorer.spec, scripts/build_*.sh).
+    # Declared rather than assumed: it was only ever present because a local
+    # venv happened to have it, so a fresh clone could not cut a release, and
+    # tests/desktop/test_spec_collects_dynamic_imports.py — which checks the
+    # spec collects the modules the frozen app imports dynamically — errored
+    # out in CI instead of running.
+    "pyinstaller>=6,<7",
     "ecfr-mcp",  # invoked via `uvx ecfr-mcp`; pinned in dev deps for refresh
     "federal-register-mcp",  # invoked via `uvx federal-register-mcp`; comparison-only
 ]

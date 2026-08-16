@@ -78,3 +78,26 @@ def test_the_removed_sme_documents_are_not_referenced() -> None:
     for gone in ("SME_REVIEW.md", "SME_ROADMAP.md", "SME_ASKS.md"):
         assert gone not in bundled
         assert not (REPO_ROOT / gone).exists()
+
+
+def test_pyinstaller_is_a_declared_dev_dependency() -> None:
+    """`test_spec_collects_dynamic_imports.py` skips itself without PyInstaller.
+
+    That skip is right for a minimal install and wrong for CI: a whole file
+    quietly not running looks exactly like a whole file passing, and those
+    checks are the only thing standing between us and shipping another .app
+    that cannot start.
+
+    This guard lives HERE, in a module that imports nothing from PyInstaller,
+    precisely so it still runs when that one skips. Putting it in the same
+    file — which is what I did first — would have made it skip too, and
+    guarded nothing.
+    """
+    import tomllib
+
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    dev = data["project"]["optional-dependencies"]["dev"]
+    assert any(d.lower().startswith("pyinstaller") for d in dev), (
+        "pyinstaller is no longer a declared dev dependency, so the .app "
+        "packaging checks silently skip and protect nothing"
+    )
