@@ -28,8 +28,23 @@ from app import create_app
 
 FRONTEND_SRC = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
-#: The URL argument of a `fetch(...)` call.
-_FETCH = re.compile(r"""fetch\(\s*[`"'](?P<url>/api/[^`"'?]*)[`"']""")
+#: The URL argument of a `fetch(...)` call — either a literal starting with
+#: `/api/`, or one starting with a `${BASE}` interpolation of a module-level
+#: constant. Most of this frontend uses the second form
+#: (``const BASE = "/api/admin/kb"`` … ``fetch(`${BASE}/documents`)``), so a
+#: scanner that only understood literals would have covered 15 of 69 calls
+#: and quietly reported success for the rest.
+_FETCH = re.compile(
+    r"""fetch\(\s*[`"'](?P<url>(?:/api/|\$\{[A-Za-z_][A-Za-z0-9_]*\})[^`"'?]*)[`"']"""
+)
+
+#: `const ADMIN = "/api/admin"` — a module-level API base.
+_BASE_CONST = re.compile(
+    r"""const\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*["'](?P<value>/api/[^"']*)["']"""
+)
+
+#: A leading `${NAME}` to resolve against those constants.
+_LEADING_CONST = re.compile(r"^\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)\}")
 
 #: `method: "POST"` in the options object. Searched in a bounded window after
 #: the URL rather than "up to the closing paren": request bodies routinely
@@ -46,12 +61,19 @@ _INTERPOLATION = re.compile(r"\$\{[^}]*\}")
 
 
 def _frontend_calls() -> set[tuple[str, str]]:
-    """(path, method) pairs the frontend calls, with interpolations masked."""
+    """(path, method) pairs the frontend calls, with interpolations masked.
+
+    Unresolvable calls are dropped rather than guessed at — but
+    :func:`test_scanner_resolves_almost_every_call` holds the drop rate down,
+    so a refactor that hides the API surface from this test fails loudly
+    instead of silently shrinking its coverage.
+    """
     calls: set[tuple[str, str]] = set()
     for path in FRONTEND_SRC.rglob("*.ts*"):
         if path.name.endswith((".test.ts", ".test.tsx")) or path.name == "types.gen.ts":
             continue
         source = path.read_text()
+        bases = {m.group("name"): m.group("value") for m in _BASE_CONST.finditer(source)}
         for match in _FETCH.finditer(source):
             window = source[match.end() : match.end() + _OPTIONS_WINDOW]
             # Only trust a method found before the next fetch( in the window.
@@ -59,10 +81,29 @@ def _frontend_calls() -> set[tuple[str, str]]:
             if next_fetch != -1:
                 window = window[:next_fetch]
             found = _METHOD.search(window)
-            url = _INTERPOLATION.sub("{}", match.group("url")).rstrip("/")
+
+            url = match.group("url")
+            lead = _LEADING_CONST.match(url)
+            if lead:
+                base = bases.get(lead.group("name"))
+                if base is None:
+                    continue  # a base we cannot resolve; counted by the test below
+                url = base + url[lead.end() :]
+
+            url = _INTERPOLATION.sub("{}", url).rstrip("/")
             method = (found.group("method") if found else "GET").upper()
             calls.add((url or "/", method))
     return calls
+
+
+def _total_fetch_calls() -> int:
+    """Every `fetch(` in the frontend, resolvable or not."""
+    total = 0
+    for path in FRONTEND_SRC.rglob("*.ts*"):
+        if path.name.endswith((".test.ts", ".test.tsx")) or path.name == "types.gen.ts":
+            continue
+        total += path.read_text().count("fetch(")
+    return total
 
 
 def _route_table() -> list[tuple[list[str], set[str]]]:
@@ -97,6 +138,28 @@ def test_the_scanner_finds_the_frontends_calls() -> None:
     calls = _frontend_calls()
     assert len(calls) > 10, f"only found {len(calls)} fetch calls; scanner broken?"
     assert any(p.startswith("/api/auth") for p, _ in calls)
+
+
+def test_scanner_resolves_almost_every_call() -> None:
+    """Coverage is the thing that quietly rots, so it is asserted.
+
+    The first version of this scanner only understood URLs written as string
+    literals. This frontend mostly writes them as ``fetch(`${BASE}/…`)``
+    against a module-level constant, so that version resolved 15 of 69 calls
+    and reported a clean pass for the rest — a test that looked like it
+    covered the class while covering a fifth of it.
+
+    Dropping below this floor means a refactor has hidden the API surface
+    again. Fix the scanner; do not lower the number.
+    """
+    resolved = len(_frontend_calls())
+    total = _total_fetch_calls()
+    assert total > 40, f"only {total} fetch calls seen; is the scan path right?"
+    ratio = resolved / total
+    assert ratio > 0.55, (
+        f"only {resolved}/{total} ({ratio:.0%}) of fetch calls resolve to a "
+        "checkable path. The rest are invisible to this test."
+    )
 
 
 @pytest.mark.parametrize("call", sorted(_frontend_calls()))
