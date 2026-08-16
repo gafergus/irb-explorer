@@ -41,6 +41,29 @@ ENV PATH="/opt/venv/bin:$PATH"
 # itself yet — we want only its declared deps cached; src/ is copied in
 # the runtime stage so a code change doesn't re-resolve dependencies.
 #
+# Render the declared dependencies to a requirements FILE, one per line.
+#
+# This used to be `pip install $(python -c "... ' '.join(deps)")`, which
+# word-splits on whitespace and therefore destroys any dependency carrying
+# an environment marker. `ocrmac>=1.0,<2; sys_platform == 'darwin'` reached
+# pip as four separate arguments —
+#
+#     ocrmac>=1.0,<2;   sys_platform   ==   'darwin'
+#
+# and the build died with `Invalid requirement: '=='`. The marker is also
+# exactly what should have excluded ocrmac (macOS Vision OCR) from this
+# Linux image, so the splat broke the mechanism that made it unnecessary.
+#
+# A requirements file needs no shell quoting and pip evaluates markers
+# itself, so both problems go away and stay away.
+RUN python - <<'PY'
+import pathlib, tomllib
+
+deps = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["dependencies"]
+pathlib.Path("/tmp/requirements.txt").write_text("\n".join(deps) + "\n")
+print(f"wrote {len(deps)} dependencies")
+PY
+
 # torch + torchvision are installed FIRST from the CPU-only PyTorch index
 # so that when docling's transitive `torch` dep resolves later, pip finds
 # the CPU build already satisfied and skips the multi-GB CUDA stack
@@ -49,9 +72,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --upgrade pip setuptools wheel \
     && pip install --index-url https://download.pytorch.org/whl/cpu \
         torch torchvision \
-    && pip install $(python -c "import tomllib,sys; \
-        d=tomllib.loads(open('pyproject.toml','rb').read().decode()); \
-        print(' '.join(d['project']['dependencies']))")
+    && pip install -r /tmp/requirements.txt
 
 
 # ─── 3. Runtime ────────────────────────────────────────────────────────────
@@ -75,6 +96,18 @@ WORKDIR /app
 COPY --chown=app:app src/ ./src/
 COPY --chown=app:app alembic/ ./alembic/
 COPY --chown=app:app alembic.ini ./
+# The pinned regulatory corpus. NOT optional: `resource_root()` resolves to
+# /app here, and every review check, jurisdictional gate and letter citation
+# loads its text through corpus/loader.py. Without it the image starts and
+# serves, then fails on the first check with SectionNotFound — hard
+# constraint #1 (no unresolved citations) is unenforceable.
+#
+# It was missing entirely. Nobody noticed because the image build itself had
+# never succeeded, so no one got as far as running a review in a container.
+#
+# corpus/protocols (test PDFs) is excluded via .dockerignore; what ships is
+# 45 CFR 46, 21 CFR 50/56/312/812, the OHRP guidance and the YAML registries.
+COPY --chown=app:app corpus/ ./corpus/
 COPY --chown=app:app --from=frontend-builder /build/frontend/dist ./frontend/dist
 
 # Storage volume mount-point (used only when STORAGE_BACKEND=local; S3
