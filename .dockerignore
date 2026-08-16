@@ -1,0 +1,65 @@
+# Keep the build context to what the image actually needs.
+#
+# There was no .dockerignore at all, so every build shipped the whole working
+# tree to the daemon — two virtualenvs, node_modules, built .app bundles and
+# .dmg files among them. Slow, and it makes it easy to bake something into an
+# image by accident.
+
+# Version control and tooling
+.git
+.gitignore
+.github
+.worktrees
+.claude
+
+# Virtualenvs and caches
+.venv
+.venv-x86
+.venv-x86-lock.txt
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Node: package.json + lockfile are copied explicitly; the rest is installed
+# and built inside the frontend-builder stage.
+**/node_modules
+frontend/dist
+
+# macOS desktop build outputs — hundreds of MB, and nothing to do with the
+# container image.
+dist
+dist-x86
+build
+*.dmg
+*.app
+*.spec
+entitlements.plist
+
+# Test protocols: ~11 MB of study PDFs used by the test suite. Real documents
+# arrive through the API at runtime, so a production image has no use for
+# them. The regulatory corpus itself IS needed and is copied — see the
+# runtime stage.
+corpus/protocols
+
+# Local databases and data
+*.db
+*.db-shm
+*.db-wal
+data
+irb_explorer.egg-info
+
+# Not needed at runtime
+tests
+docs
+evals
+scripts
+
+# `**/` is load-bearing: a bare `*.pdf` matches only the context root, so
+# the stray sample PDF and spreadsheet under corpus/ shipped anyway. Real
+# documents arrive through the API at runtime; none belong in the image.
+**/*.pdf
+**/*.docx
+**/*.xlsx
+**/.DS_Store
