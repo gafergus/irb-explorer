@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from api.schemas import (
     DocumentOut,
+    DocumentRemoveIn,
     StageOut,
     StudyClosed,
     StudyCreate,
@@ -26,6 +27,7 @@ from api.stages import derive_current_stage, get_stages, initialize_stages
 from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user
 from db.models import (
+    Document,
     DocumentKind,
     StageApplicability,
     StageName,
@@ -111,7 +113,14 @@ def list_studies(
         if latest_sub is not None:
             stages = get_stages(session, latest_sub.id)
             current_stage = derive_current_stage(stages)
-            doc_count = sum(len(sub.documents) for sub in s.submissions)
+            # Removed documents are not counted: the list badge must agree
+            # with what the study page shows when it is opened.
+            doc_count = sum(
+                1
+                for sub in s.submissions
+                for d in sub.documents
+                if d.removed_at is None
+            )
         out.append(
             StudySummary(
                 id=s.id,
@@ -200,7 +209,11 @@ def get_study(
                 triage_classification=sub.triage_classification,
                 corpus_version=sub.corpus_version,
                 created_at=sub.created_at,
-                documents=[DocumentOut.model_validate(d) for d in sub.documents],
+                documents=[
+                    DocumentOut.model_validate(d)
+                    for d in sub.documents
+                    if d.removed_at is None
+                ],
                 stages=[StageOut.model_validate(s) for s in stages],
             )
         )
@@ -307,6 +320,72 @@ async def attach_document_to_study(
     session.refresh(document)
 
     background.add_task(parse_and_deidentify, document.id)
+    return DocumentOut.model_validate(document)
+
+
+@router.post(
+    "/{study_id}/documents/{document_id}/remove", response_model=DocumentOut
+)
+def remove_document(
+    study_id: str,
+    document_id: str,
+    body: DocumentRemoveIn,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    session: Session = Depends(get_session),
+) -> DocumentOut:
+    """Take a document off the study without destroying it.
+
+    There was no way to remove a misfiled upload, a superseded consent form,
+    or a document attached to the wrong study — it stayed, and stayed in front
+    of the model.
+
+    Deletion is not the answer. A document that was in front of the model when
+    a finding was made is part of why that finding says what it says, and an
+    audit trail whose evidence can be made to disappear is not an audit trail.
+    So the row and the bytes both stay, an admin keeps seeing them, and an
+    admin can put the document back.
+
+    What removal changes is what the product reads: the document leaves the
+    submission text, the required-docs check, and the analyst's view. Those
+    have to move together — a document that still counted as present while
+    the model could no longer read it would let a review claim coverage from
+    something nobody can see.
+
+    Unlike upload, this is not restricted to DRAFT studies: the reason to
+    remove a document usually surfaces *during* review, which is exactly when
+    the study is no longer draft.
+    """
+    study = session.get(Study, study_id)
+    if study is None:
+        raise HTTPException(status_code=404, detail="study not found")
+
+    document = session.get(Document, document_id)
+    if document is None or document.submission.study_id != study_id:
+        raise HTTPException(
+            status_code=404, detail="document not found on this study"
+        )
+    if document.removed_at is not None:
+        raise HTTPException(status_code=409, detail="document already removed")
+
+    document.removed_at = datetime.utcnow()
+    document.removed_by_user_id = user.id
+    document.removed_reason = (body.reason or "").strip() or None
+    record_event(
+        event_type="study.document_removed",
+        user_id=user.id,
+        submission_id=document.submission_id,
+        payload={
+            "study_id": study_id,
+            "submission_id": document.submission_id,
+            "document_id": document.id,
+            "kind": document.kind,
+            "filename": document.filename,
+            "reason": document.removed_reason,
+        },
+        session=session,
+    )
+    session.commit()
+    session.refresh(document)
     return DocumentOut.model_validate(document)
 
 

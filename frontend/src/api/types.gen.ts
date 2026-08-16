@@ -79,6 +79,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/documents/removed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Removed
+         * @description Every removed document, newest removal first.
+         */
+        get: operations["list_removed_api_admin_documents_removed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/documents/{document_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore
+         * @description Put a removed document back on its study.
+         *
+         *     The restored document re-enters the submission text and the required-docs
+         *     check. It does NOT re-run anything: a review that ran without this
+         *     document still ran without it, and silently changing the inputs under a
+         *     completed review would make the record say something that never happened.
+         *     Re-running is the analyst's decision, taken in the open.
+         */
+        post: operations["restore_api_admin_documents__document_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings/auth": {
         parameters: {
             query?: never;
@@ -1420,6 +1466,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/studies/{study_id}/documents/{document_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Document
+         * @description Take a document off the study without destroying it.
+         *
+         *     There was no way to remove a misfiled upload, a superseded consent form,
+         *     or a document attached to the wrong study — it stayed, and stayed in front
+         *     of the model.
+         *
+         *     Deletion is not the answer. A document that was in front of the model when
+         *     a finding was made is part of why that finding says what it says, and an
+         *     audit trail whose evidence can be made to disappear is not an audit trail.
+         *     So the row and the bytes both stay, an admin keeps seeing them, and an
+         *     admin can put the document back.
+         *
+         *     What removal changes is what the product reads: the document leaves the
+         *     submission text, the required-docs check, and the analyst's view. Those
+         *     have to move together — a document that still counted as present while
+         *     the model could no longer read it would let a review claim coverage from
+         *     something nobody can see.
+         *
+         *     Unlike upload, this is not restricted to DRAFT studies: the reason to
+         *     remove a document usually surfaces *during* review, which is exactly when
+         *     the study is no longer draft.
+         */
+        post: operations["remove_document_api_studies__study_id__documents__document_id__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/studies/{study_id}/close": {
         parameters: {
             query?: never;
@@ -2097,6 +2183,17 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * DocumentRemoveIn
+         * @description Why a document is being taken off the study.
+         *
+         *     Optional, but asked for: an admin deciding whether to restore a removed
+         *     document is otherwise reading a timestamp and guessing.
+         */
+        DocumentRemoveIn: {
+            /** Reason */
+            reason?: string | null;
         };
         /**
          * DraftStipulationOut
@@ -2917,6 +3014,40 @@ export interface components {
         RejectIn: {
             /** Reason Code */
             reason_code: string;
+        };
+        /**
+         * RemovedDocumentOut
+         * @description A removed document, with enough context to decide about it.
+         */
+        RemovedDocumentOut: {
+            /** Id */
+            id: string;
+            /** Submission Id */
+            submission_id: string;
+            /** Study Id */
+            study_id: string;
+            /** Study Title */
+            study_title: string;
+            /** Kind */
+            kind: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Removed At
+             * Format: date-time
+             */
+            removed_at: string;
+            /** Removed By User Id */
+            removed_by_user_id: string | null;
+            /** Removed Reason */
+            removed_reason: string | null;
+            /** Retention Purged At */
+            retention_purged_at: string | null;
         };
         /**
          * RequiredDocsOut
@@ -3759,6 +3890,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_removed_api_admin_documents_removed_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedDocumentOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_api_admin_documents__document_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedDocumentOut"];
                 };
             };
             /** @description Validation Error */
@@ -6625,6 +6824,46 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_document_api_studies__study_id__documents__document_id__remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentRemoveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

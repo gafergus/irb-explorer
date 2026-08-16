@@ -35,7 +35,11 @@ def get_submission(
         status=submission.status,
         current_stage=derive_current_stage(stages),
         created_at=submission.created_at,
-        documents=[DocumentOut.model_validate(d) for d in submission.documents],
+        documents=[
+            DocumentOut.model_validate(d)
+            for d in submission.documents
+            if d.removed_at is None
+        ],
         stages=[StageOut.model_validate(s) for s in stages],
         corpus_version=submission.corpus_version,
         jurisdictional=build_jurisdictional_state(session, submission.id),

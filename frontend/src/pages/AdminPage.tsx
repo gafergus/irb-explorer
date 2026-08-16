@@ -24,6 +24,7 @@ import type {
   StorageSettings,
 } from "@/api/admin";
 import { AuditPanel } from "@/components/audit/AuditPanel";
+import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
 import LearningTab from "@/pages/admin/LearningTab";
 import { Button } from "@/components/ui/button";
@@ -126,6 +127,7 @@ export default function AdminPage() {
           <TabsTrigger value="components">Components</TabsTrigger>
           <TabsTrigger value="kb">Knowledge Base</TabsTrigger>
           <TabsTrigger value="calibration">Calibration</TabsTrigger>
+          <TabsTrigger value="documents">Documents</TabsTrigger>
           <TabsTrigger value="audit">Audit</TabsTrigger>
         </TabsList>
 
@@ -159,6 +161,10 @@ export default function AdminPage() {
 
         <TabsContent value="calibration">
           <LearningTab />
+        </TabsContent>
+
+        <TabsContent value="documents">
+          <RemovedDocumentsPanel />
         </TabsContent>
 
         <TabsContent value="audit">

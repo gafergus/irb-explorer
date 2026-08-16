@@ -95,6 +95,8 @@ def build_triage_state(session: Session, submission_id: str) -> TriageState:
             kind
             for (kind,) in session.query(Document.kind)
             .filter_by(submission_id=submission_id)
+            # Same rule as the required-docs check: removed means missing.
+            .filter(Document.removed_at.is_(None))
             .all()
         ]
         gaps = evaluate_requirements(review_type, attached_kinds)

@@ -117,6 +117,10 @@ REVIEWED_SAFE_KEYS = frozenset(
         "adequacy",
         "all_pass",
         "analyst_decision",
+        # `admin.document_restored`. A timestamp and a boolean — neither
+        # identifies anyone. The document's `filename` and the analyst's
+        # `reason` are PII above and are redacted from the same events.
+        "blobs_purged",
         "anchor",
         "applicability",
         "backend",
@@ -235,6 +239,7 @@ REVIEWED_SAFE_KEYS = frozenset(
         "to_role",
         "url",
         "version_id",
+        "was_removed_at",
     }
 )
 

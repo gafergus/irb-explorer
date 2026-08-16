@@ -42,6 +42,13 @@ def assemble_submission_text(session: Session, submission_id: str) -> str:
     documents = (
         session.query(Document)
         .filter_by(submission_id=submission_id, deid_status=DeidStatus.DONE.value)
+        # A removed document is out of everything the product reads. This is
+        # the first of the three read paths that have to move together — the
+        # others are the required-docs check (review/runner.py) and the
+        # document-requirements gaps (api/triage.py). If they diverged, a
+        # review could report a document as present while the model could not
+        # see a word of it.
+        .filter(Document.removed_at.is_(None))
         .order_by(Document.created_at, Document.id)
         .all()
     )

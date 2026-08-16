@@ -262,6 +262,16 @@ class StageOut(BaseModel):
     completed_at: datetime | None = None
 
 
+class DocumentRemoveIn(BaseModel):
+    """Why a document is being taken off the study.
+
+    Optional, but asked for: an admin deciding whether to restore a removed
+    document is otherwise reading a timestamp and guessing.
+    """
+
+    reason: str | None = None
+
+
 class DocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
