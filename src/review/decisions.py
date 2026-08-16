@@ -155,6 +155,7 @@ def decide_finding(
     reason_code: str | None,
     modified_text: str | None = None,
     modified_severity: str | None = None,
+    clarification_request: str | None = None,
     user_id: str | None,
     user_id_fk: str | None = None,
 ) -> Finding:
@@ -194,6 +195,7 @@ def decide_finding(
     _validate_modify(action=action, modified_text=modified_text)
     _validate_severity(action=action, modified_severity=modified_severity)
     _validate_reason_code(action=action, reason_code=reason_code)
+    _validate_clarification(action=action, clarification_request=clarification_request)
 
     now = datetime.utcnow()
     finding.status = _ACTION_TO_STATUS[action].value
@@ -204,6 +206,8 @@ def decide_finding(
         finding.modified_text = modified_text
         if modified_severity is not None:
             finding.severity = modified_severity
+    if action is FindingAction.NEEDS_CLARIFICATION:
+        finding.clarification_request = (clarification_request or "").strip()
 
     record_event(
         event_type="review.finding_dispositioned",
@@ -242,6 +246,76 @@ def decide_finding(
     return finding
 
 
+def reopen_finding(
+    session: Session,
+    *,
+    submission_id: str,
+    finding_id: str,
+    reason: str | None = None,
+    user_id: str | None,
+    user_id_fk: str | None = None,
+) -> Finding:
+    """Undo a disposition, returning the finding to `pending`.
+
+    **Why this exists.** Terminal dispositions were immutable: one click on
+    Accept, Modify or Reject and the finding could never be revisited. That is
+    defensible as a record-keeping stance and indefensible as an interface —
+    a mis-click was permanent, and `needs_pi_clarification` was worse, because
+    it left the check unresolved so the review could never complete either.
+    Pressing a button once should not trap a submission.
+
+    **What immutability was protecting, and how that is preserved.** The point
+    was never that an analyst cannot change their mind; it was that the record
+    must not quietly rewrite itself. So this does not erase anything. The
+    original `review.finding_dispositioned` event stays in the audit trail,
+    this adds a `review.finding_reopened` event carrying the status being
+    undone, and a later re-disposition adds its own. Accept → reopen → reject
+    reads as three deliberate acts in order, which is a better record than a
+    single accept that someone was stuck with.
+
+    Idempotent on an already-pending finding: reopening one is a no-op rather
+    than an error, because the button may be clicked twice.
+    """
+    finding = (
+        session.query(Finding)
+        .filter_by(id=finding_id, submission_id=submission_id)
+        .one_or_none()
+    )
+    if finding is None:
+        raise FindingNotFoundError(
+            f"finding {finding_id} not found for submission {submission_id}"
+        )
+    if finding.status == FindingStatus.PENDING.value:
+        return finding
+
+    previous_status = finding.status
+    previous_reason = finding.analyst_reason_code
+
+    finding.status = FindingStatus.PENDING.value
+    finding.analyst_reason_code = None
+    finding.analyst_user_id = None
+    finding.analyst_decided_at = None
+    # `modified_text` and `clarification_request` are deliberately KEPT. An
+    # analyst reopening a finding to adjust their wording should not have to
+    # retype it, and the audit trail records what the disposition was either
+    # way.
+
+    record_event(
+        event_type="review.finding_reopened",
+        submission_id=submission_id,
+        user_id=user_id,
+        payload={
+            "check_id": finding.check_id,
+            "previous_status": previous_status,
+            "previous_reason_code": previous_reason,
+            "reason": (reason or "").strip()[:200] or None,
+        },
+        session=session,
+    )
+    session.flush()
+    return finding
+
+
 def _validate_modify(*, action: FindingAction, modified_text: str | None) -> None:
     """`modify` requires a non-empty replacement finding text; the other
     actions must not carry replacement text."""
@@ -255,6 +329,31 @@ def _validate_modify(*, action: FindingAction, modified_text: str | None) -> Non
         raise FindingDecisionError(
             f"modified_text is only valid for action 'modify'; "
             f"got it on action {action.value!r}"
+        )
+
+
+def _validate_clarification(
+    *, action: FindingAction, clarification_request: str | None
+) -> None:
+    """`needs_clarification` requires the question; nothing else accepts one.
+
+    Requiring the text is what turns this status from a dead end into a step:
+    the analyst has to say what they are asking before the submission can sit
+    waiting on an answer.
+    """
+    if action is FindingAction.NEEDS_CLARIFICATION:
+        if clarification_request is None or not clarification_request.strip():
+            raise FindingDecisionError(
+                "clarification_request is required for action "
+                "'needs_clarification' — say what you are asking the "
+                "investigator, so the finding is not left waiting on a "
+                "question nobody wrote down"
+            )
+        return
+    if clarification_request is not None:
+        raise FindingDecisionError(
+            f"clarification_request is only valid for action "
+            f"'needs_clarification'; got it on action {action.value!r}"
         )
 
 

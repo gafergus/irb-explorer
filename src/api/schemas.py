@@ -168,6 +168,10 @@ class FindingOut(BaseModel):
     ]
     finding_text: str
     modified_text: str | None
+    #: What the analyst is asking the investigator, when the disposition is
+    #: `needs_pi_clarification`. Required for that action, so a finding can
+    #: never sit waiting on a question nobody wrote down.
+    clarification_request: str | None = None
     evidence_excerpt: str | None
     citation_section_id: str | None
     analyst_reason_code: str | None

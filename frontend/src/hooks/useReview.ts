@@ -65,6 +65,41 @@ export function useRunReview(submissionId: string, studyId: string) {
 
 /** POST .../review/findings/{finding_id}/disposition — records the analyst's
  *  HITL disposition on one finding. */
+/**
+ * Undo a disposition, returning the finding to pending.
+ *
+ * Dispositions used to be permanent — one click on Accept, Modify or Reject
+ * and the finding could never be revisited, so a mis-click was unrecoverable.
+ * Nothing is erased when you undo: the original decision stays in the audit
+ * trail and the reversal is recorded beside it.
+ */
+export function useReopenFinding(submissionId: string, studyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      findingId,
+      reason,
+    }: {
+      findingId: string;
+      reason?: string;
+    }) =>
+      jsonOrThrow<FindingOut>(
+        await fetch(
+          `${BASE}/${submissionId}/review/findings/${findingId}/reopen`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reason: reason ?? null }),
+          },
+        ),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["review", submissionId] });
+      qc.invalidateQueries({ queryKey: ["studies", studyId] });
+    },
+  });
+}
+
 export function useDisposeFinding(submissionId: string, studyId: string) {
   const qc = useQueryClient();
   return useMutation({

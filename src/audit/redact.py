@@ -135,6 +135,13 @@ REVIEWED_SAFE_KEYS = frozenset(
         # anything derived from a submission.
         "ok",
         "detail",
+        # review.finding_reopened (2026-08-16). Both are closed enum
+        # vocabularies — a FindingStatus and a catalog reason code. The free
+        # text an analyst may add explaining the undo is `reason`, which is
+        # classified as PII above, so a redacted export keeps what changed and
+        # drops the prose.
+        "previous_status",
+        "previous_reason_code",
         "contrast_overridden",
         "failing_tokens",
         "ratios",

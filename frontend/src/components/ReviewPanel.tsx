@@ -39,6 +39,7 @@ import {
   useReview,
   useRunReview,
   useDisposeFinding,
+  useReopenFinding,
 } from "@/hooks/useReview";
 import type { components } from "@/api/types.gen";
 import { LintBadge, LintFlagList, LintMarkedText } from "@/components/LintFlags";
@@ -248,6 +249,7 @@ function FindingControls({
   studyId,
 }: FindingControlsProps) {
   const dispose = useDisposeFinding(submissionId, studyId);
+  const [clarifyText, setClarifyText] = useState("");
   const [mode, setMode] = useState<"modify" | "reject" | "clarify" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -323,15 +325,27 @@ function FindingControls({
       );
       return;
     }
+    // The question is required by the server too. Requiring it is what turns
+    // this from a dead end into a step: the finding then sits waiting on a
+    // question somebody actually wrote down.
+    if (!clarifyText.trim()) {
+      setError("Say what you are asking the investigator.");
+      return;
+    }
     setError(null);
     dispose.mutate(
       {
         findingId: finding.id,
-        body: { action: "needs_clarification", reason_code: clarifyReason },
+        body: {
+          action: "needs_clarification",
+          reason_code: clarifyReason,
+          clarification_request: clarifyText.trim(),
+        },
       },
       { onError: onErr },
     );
   }
+
 
   function toggle(next: "modify" | "reject" | "clarify") {
     setError(null);
@@ -464,9 +478,24 @@ function FindingControls({
             value={clarifyReason}
             onChange={setClarifyReason}
           />
+          <Label htmlFor={`clarify-text-${finding.id}`}>
+            What are you asking the investigator?
+          </Label>
+          <textarea
+            id={`clarify-text-${finding.id}`}
+            value={clarifyText}
+            onChange={(e) => setClarifyText(e.target.value)}
+            placeholder="Please clarify which team members will obtain consent, and where."
+            className="min-h-[80px] w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            Recorded on the finding and available to put in a letter. The
+            finding stays open until you answer it — you are genuinely waiting
+            on the investigator — and you can undo this at any point.
+          </p>
           <Button
             size="sm"
-            disabled={isPending || !clarifyReason}
+            disabled={isPending || !clarifyReason || !clarifyText.trim()}
             onClick={handleClarify}
           >
             {isPending ? "Saving…" : "Confirm — needs PI clarification"}
@@ -485,15 +514,39 @@ function FindingControls({
 
 // ─── Finding read-only summary ────────────────────────────────────────────────
 
-function FindingDecisionSummary({ finding }: { finding: FindingOut }) {
+function FindingDecisionSummary({
+  finding,
+  onReopen,
+  reopening,
+}: {
+  finding: FindingOut;
+  onReopen: () => void;
+  reopening: boolean;
+}) {
   const decidedAt = finding.analyst_decided_at
     ? new Date(finding.analyst_decided_at).toLocaleString()
     : null;
   return (
     <div className="border-t border-border pt-4 space-y-1.5">
-      <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-        Analyst disposition
-      </p>
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+          Analyst disposition
+        </p>
+        {/* Undo.
+            Dispositions used to be permanent — one click and the finding could
+            never be revisited, so a mis-click was unrecoverable. Nothing is
+            erased by undoing: the original decision stays in the audit trail
+            and the reversal is recorded beside it. */}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={reopening}
+          onClick={onReopen}
+          title="Return this finding to pending so you can decide again. Your original decision stays in the audit trail."
+        >
+          {reopening ? "Undoing…" : "Undo"}
+        </Button>
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <FindingStatusBadge status={finding.status} />
         {finding.analyst_reason_code && (
@@ -505,6 +558,14 @@ function FindingDecisionSummary({ finding }: { finding: FindingOut }) {
           <span className="text-xs text-muted-foreground">{decidedAt}</span>
         )}
       </div>
+      {finding.clarification_request && (
+        <div className="mt-2 rounded-md border-l-4 border-warning/60 bg-warning/5 p-3">
+          <p className="text-xs font-medium text-warning">
+            Awaiting the investigator's answer to:
+          </p>
+          <p className="mt-1 text-sm">{finding.clarification_request}</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -518,6 +579,7 @@ interface FindingBlockProps {
 }
 
 function FindingBlock({ finding, submissionId, studyId }: FindingBlockProps) {
+  const reopenFinding = useReopenFinding(submissionId, studyId);
   const isModified = finding.status === "modified" && finding.modified_text;
   const displayText = isModified
     ? finding.modified_text ?? finding.finding_text
@@ -578,7 +640,11 @@ function FindingBlock({ finding, submissionId, studyId }: FindingBlockProps) {
           studyId={studyId}
         />
       ) : (
-        <FindingDecisionSummary finding={finding} />
+        <FindingDecisionSummary
+          finding={finding}
+          onReopen={() => reopenFinding.mutate({ findingId: finding.id })}
+          reopening={reopenFinding.isPending}
+        />
       )}
     </div>
   );

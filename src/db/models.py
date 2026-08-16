@@ -718,6 +718,15 @@ class Finding(Base):
     )
     # analyst's replacement finding text (product content, local only)
     modified_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: What the analyst wants to ask the investigator, when the disposition is
+    #: `needs_pi_clarification`.
+    #:
+    #: Without this the status was a dead end: it left the check unresolved —
+    #: so the review never completed and the determination never opened — while
+    #: offering nowhere to write the question and no way to send it. The only
+    #: escape was to re-disposition as though clarification had never been
+    #: needed.
+    clarification_request: Mapped[str | None] = mapped_column(Text, nullable=True)
     analyst_reason_code: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )

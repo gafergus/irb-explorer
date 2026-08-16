@@ -155,6 +155,7 @@ def _decide(
     reason_code: str | None = None,
     modified_text: str | None = None,
     modified_severity: str | None = None,
+    clarification_request: str | None = None,
 ) -> Finding:
     with SessionLocal() as s:
         finding = decide_finding(
@@ -165,6 +166,7 @@ def _decide(
             reason_code=reason_code,
             modified_text=modified_text,
             modified_severity=modified_severity,
+            clarification_request=clarification_request,
             user_id="analyst-1",
         )
         s.commit()
@@ -349,6 +351,9 @@ def test_needs_clarification_is_non_terminal_then_redecidable():
         finding_id,
         FindingAction.NEEDS_CLARIFICATION,
         reason_code="evidence_insufficient",
+        # Required since 2026-08-16 — the status used to be a dead end with
+        # nowhere to write what was being asked.
+        clarification_request="Which team members will obtain consent?",
     )
     assert finding.status == FindingStatus.NEEDS_PI_CLARIFICATION.value
 
@@ -461,6 +466,9 @@ def test_needs_pi_clarification_blocks_completion():
         finding_id,
         FindingAction.NEEDS_CLARIFICATION,
         reason_code="evidence_insufficient",
+        # Required since 2026-08-16 — the status used to be a dead end with
+        # nowhere to write what was being asked.
+        clarification_request="Which team members will obtain consent?",
     )
     state = _completion(submission_id)
     assert state.complete is False
