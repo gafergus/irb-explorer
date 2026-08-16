@@ -60,6 +60,16 @@ print(json.dumps({{pkg: collect_submodules(pkg) for pkg in {packages!r}}}))
 """
 
 
+#: PyInstaller is a dev dependency because it builds the shipped .app. If it
+#: is ever absent, skip rather than error — but
+#: `test_pyinstaller_is_a_declared_dev_dependency` below fails loudly in that
+#: case, so this cannot quietly become a file that never runs.
+pytest.importorskip(
+    "PyInstaller",
+    reason="PyInstaller is a dev dependency; install with `pip install -e .[dev]`",
+)
+
+
 def _collect_under_build_conditions() -> dict[str, list[str]]:
     """Collect submodules the way the build does: clean env, no PYTHONPATH.
 
