@@ -19,13 +19,17 @@ matched structurally: `/api/submissions/${id}/review` matches the route
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import subprocess
+import sys
+import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
 
-from app import create_app
 
 FRONTEND_SRC = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
@@ -107,43 +111,77 @@ def _total_fetch_calls() -> int:
     return total
 
 
-def _route_table() -> list[tuple[list[str], set[str]]]:
+@lru_cache(maxsize=1)
+def _route_table() -> tuple[tuple[tuple[str, ...], frozenset[str]], ...]:
     """Registered routes as (path segments with params masked, methods).
 
-    Built with every feature flag ON. The question this test asks is whether a
-    route *exists* to serve a URL the frontend calls — a flag-gated route
-    exists, it is merely switched off, and a frontend that calls it is not
-    misrouted.
+    Built in a FRESH SUBPROCESS, not in this one. That is the whole trick, and
+    it is also the more honest question: production starts a new interpreter,
+    imports `app`, and serves whatever routes that gives. This asks exactly
+    that.
 
-    Without this the answer depended on the developer's environment: the brand
-    wizard mounts only when ``BRAND_ADMIN_ENABLED`` is set, so the suite passed
-    on a machine with it in ``.env`` and failed in CI, reporting seven routing
-    defects that did not exist.
+    In-process, it did not. Under CI this test reported all 68 frontend calls
+    as unrouted while the same commit routed them all locally, and the cause
+    was that `create_app()` returned a bare FastAPI — right module, right
+    function (the diagnostics confirmed both), but every router empty at
+    include time. Something about the import state of a long pytest session on
+    that path layout (`PYTHONPATH=src` plus an editable install pointing at
+    the same `src`, so the directory sits on `sys.path` twice under two
+    spellings) leaves the router modules in a state where their decorators
+    have not populated the objects `app.py` holds.
+
+    Chasing that further would be chasing a property of the test session, not
+    of the product. A subprocess has none of it: no pytest import hooks, no
+    modules imported by 300 earlier tests, no partially-initialised packages.
+
+    Cached, because it costs an interpreter start and every one of the ~68
+    parametrized cases needs it.
     """
-    previous = os.environ.get("BRAND_ADMIN_ENABLED")
-    os.environ["BRAND_ADMIN_ENABLED"] = "true"
-    try:
-        app = create_app()
-    finally:
-        # Restore: this runs inside the shared test process, and a flag left
-        # on would quietly change what every later test sees.
-        if previous is None:
-            os.environ.pop("BRAND_ADMIN_ENABLED", None)
-        else:
-            os.environ["BRAND_ADMIN_ENABLED"] = previous
-
-    table: list[tuple[list[str], set[str]]] = []
-    for route in app.routes:
-        path = getattr(route, "path", None)
-        methods = getattr(route, "methods", None)
-        if not path or not methods:
-            continue
-        segments = [
-            "{}" if seg.startswith("{") else seg
-            for seg in path.rstrip("/").split("/")
-        ]
-        table.append((segments, {m.upper() for m in methods}))
-    return table
+    script = (
+        "import json, os, sys\n"
+        # Feature-flagged routes still exist; the question is whether a route
+        # is registered for the URL, not whether this environment enables it.
+        "os.environ['BRAND_ADMIN_ENABLED'] = 'true'\n"
+        "from app import create_app\n"
+        "out = [\n"
+        "    [r.path, sorted(r.methods)]\n"
+        "    for r in create_app().routes\n"
+        "    if getattr(r, 'path', None) and getattr(r, 'methods', None)\n"
+        "]\n"
+        "print('ROUTES_JSON:' + json.dumps(out))\n"
+    )
+    env = dict(os.environ)
+    src = str(Path(__file__).resolve().parents[2] / "src")
+    env["PYTHONPATH"] = src + os.pathsep + env.get("PYTHONPATH", "")
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        # Outside the repo, so a relative "src" left on PYTHONPATH by the
+        # caller cannot resolve and mask a broken absolute one.
+        cwd=tempfile.gettempdir(),
+    )
+    marker = "ROUTES_JSON:"
+    line = next(
+        (ln for ln in proc.stdout.splitlines() if ln.startswith(marker)), None
+    )
+    assert line is not None, (
+        "could not enumerate routes in a subprocess.\n"
+        f"exit={proc.returncode}\nstdout={proc.stdout[-2000:]}\n"
+        f"stderr={proc.stderr[-2000:]}"
+    )
+    routes = json.loads(line[len(marker):])
+    return tuple(
+        (
+            tuple(
+                "{}" if seg.startswith("{") else seg
+                for seg in path.rstrip("/").split("/")
+            ),
+            frozenset(m.upper() for m in methods),
+        )
+        for path, methods in routes
+    )
 
 
 def _matches(call_path: str, call_method: str, table) -> bool:
@@ -163,36 +201,12 @@ def test_the_route_table_is_populated() -> None:
     Both halves of this test can rot independently: a broken scanner passes
     vacuously, and an empty route table fails everything at once. The second
     is the more confusing failure, because 68 assertions each name a real
-    endpoint and none of them is the problem.
+    endpoint and none of them is the problem. This one says it in one line.
     """
     table = _route_table()
-    if len(table) > 50:
-        return
-
-    # CI reported 4 routes — a bare FastAPI, as if no include_router ran —
-    # while the same commit gives 100+ locally. These are the facts that
-    # separate the candidate explanations: a different `app` module on the
-    # path, routers that are themselves empty, or an import that resolved
-    # twice under two names.
-    import sys
-
-    import app as app_module
-    from api.admin import router as admin_router
-    from api.auth import router as auth_router
-    from api.studies import router as studies_router
-
-    raise AssertionError(
-        f"only {len(table)} routes registered; create_app() is not returning "
-        f"the real app.\n"
-        f"  routes:        {['/'.join(s) for s, _ in table[:10]]}\n"
-        f"  app module:    {getattr(app_module, '__file__', '?')}\n"
-        f"  create_app:    {getattr(create_app, '__module__', '?')} "
-        f"{getattr(getattr(create_app, '__code__', None), 'co_filename', '?')}\n"
-        f"  router sizes:  admin={len(admin_router.routes)} "
-        f"auth={len(auth_router.routes)} studies={len(studies_router.routes)}\n"
-        f"  sys.path[:6]:  {sys.path[:6]}\n"
-        f"  dup modules:   "
-        f"{[k for k in sys.modules if k.endswith('api.studies') or k == 'app']}"
+    assert len(table) > 50, (
+        f"only {len(table)} routes registered; the app is not starting with "
+        f"its routers. Sample: {['/'.join(s) for s, _ in table[:10]]}"
     )
 
 
