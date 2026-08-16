@@ -2479,6 +2479,10 @@ export interface components {
          * @description Wire shape of one gate's LLM result + analyst decision.
          */
         JurisdictionalCheckOut: {
+            /** Id */
+            id: string;
+            /** Llm Call Id */
+            llm_call_id?: string | null;
             /**
              * Gate
              * @enum {string}
@@ -2520,6 +2524,23 @@ export interface components {
         JurisdictionalState: {
             /** Submission Id */
             submission_id: string;
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+            /** Current Step */
+            current_step?: string | null;
+            /**
+             * Gates Done
+             * @default 0
+             */
+            gates_done: number;
+            /**
+             * Gates Expected
+             * @default 0
+             */
+            gates_expected: number;
             /** Checks */
             checks: components["schemas"]["JurisdictionalCheckOut"][];
             /** Stage Applicability */
@@ -3075,6 +3096,23 @@ export interface components {
             submission_id: string;
             /** Review Type */
             review_type: string | null;
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+            /** Current Step */
+            current_step?: string | null;
+            /**
+             * Checks Done
+             * @default 0
+             */
+            checks_done: number;
+            /**
+             * Checks Expected
+             * @default 0
+             */
+            checks_expected: number;
             /** Checks */
             checks: components["schemas"]["ReviewCheckOut"][];
             required_docs: components["schemas"]["RequiredDocsOut"] | null;

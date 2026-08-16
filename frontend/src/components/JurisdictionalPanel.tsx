@@ -22,6 +22,14 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { RunProgress } from "@/components/RunProgress";
+import {
+  FeedbackControl,
+  RevisionCompare,
+  SteeredBadge,
+} from "@/components/ElementFeedback";
+import { ContextDisclosure } from "@/components/ContextDisclosure";
+import { useElementHistory } from "@/hooks/useFeedback";
 import { Label } from "@/components/ui/label";
 import {
   useJurisdictional,
@@ -360,6 +368,16 @@ interface GateCardProps {
 function GateCard({ gate, check, submissionId, studyId }: GateCardProps) {
   const meta = GATE_META[gate];
 
+  // Provenance must be visible without expanding anything: a revised gate
+  // that looks identical to a first-pass one is a worse record than no
+  // revision at all.
+  const history = useElementHistory(
+    submissionId,
+    "jurisdictional_check",
+    check.id,
+  );
+  const steerRound = history.data?.current_revision ?? 0;
+
   return (
     <Card>
       <CardHeader className="pb-3">
@@ -374,6 +392,7 @@ function GateCard({ gate, check, submissionId, studyId }: GateCardProps) {
             <CardDescription className="mt-1">{meta.description}</CardDescription>
           </div>
           <div className="flex flex-shrink-0 items-center gap-2">
+            <SteeredBadge revision={steerRound} />
             <ResultBadge result={check.result} />
             <ConfidenceBadge confidence={check.confidence} />
           </div>
@@ -420,6 +439,30 @@ function GateCard({ gate, check, submissionId, studyId }: GateCardProps) {
         ) : (
           <DecidedDisplay check={check} />
         )}
+
+        {/* Feedback + steer, below the decision controls and visually
+         *  separated — the same placement as the Stage 4 check cards, and for
+         *  the same reason: the analyst reads what the model said before
+         *  being offered a way to argue with it.
+         *
+         *  A gate the analyst has terminally decided refuses a steer server-
+         *  side (feedback/gate_steer.assert_not_locked); the control still
+         *  renders, because capture-only feedback on a decided gate is still
+         *  worth having. */}
+        <div className="flex flex-wrap items-center gap-4 border-t border-border pt-3">
+          <FeedbackControl
+            submissionId={submissionId}
+            elementType="jurisdictional_check"
+            elementId={check.id}
+            label="Give feedback on this gate"
+          />
+          <RevisionCompare
+            submissionId={submissionId}
+            elementType="jurisdictional_check"
+            elementId={check.id}
+          />
+          <ContextDisclosure llmCallId={check.llm_call_id ?? null} />
+        </div>
       </CardContent>
     </Card>
   );
@@ -465,6 +508,23 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
 
   const state = q.data;
   const hasChecks = state.checks.length > 0;
+
+  // Same block in both branches below: the first run has no gates yet, a
+  // re-run has them. Either way the analyst needs to see something happening.
+  const progress = (
+    <RunProgress
+      running={state.running}
+      currentStep={
+        state.current_step
+          ? GATE_META[state.current_step as GateName]?.label ??
+            state.current_step
+          : null
+      }
+      done={state.gates_done}
+      total={state.gates_expected}
+      unit="gates"
+    />
+  );
   const isShortCircuited = state.short_circuited;
   const isStageComplete =
     !!state.stage_completed_at && !isShortCircuited;
@@ -548,7 +608,7 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
               )}
               <div>
                 <Button
-                  disabled={!intakeComplete || run.isPending}
+                  disabled={!intakeComplete || run.isPending || state.running}
                   title={
                     !intakeComplete
                       ? "Intake is not yet complete"
@@ -565,11 +625,12 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
                     });
                   }}
                 >
-                  {run.isPending
-                    ? "Queuing…"
+                  {run.isPending || state.running
+                    ? "Running…"
                     : "Run jurisdictional gates"}
                 </Button>
               </div>
+              {progress}
               {runError && (
                 <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
                   {runError}
@@ -583,6 +644,7 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
       {/* Gates have been run — show Re-run affordance and gate cards */}
       {hasChecks && (
         <>
+          {progress}
           {/* Re-run controls (only shown when all pending gates are needs_review) */}
           {state.checks.every(
             (c) =>
@@ -594,7 +656,7 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={run.isPending}
+                  disabled={run.isPending || state.running}
                   title="Re-run allowed when only needs-review decisions exist"
                   onClick={() => {
                     setRunError(null);
@@ -607,7 +669,9 @@ export function JurisdictionalPanel({ submissionId, studyId, intakeComplete }: P
                     });
                   }}
                 >
-                  {run.isPending ? "Queuing…" : "Re-run gates"}
+                  {run.isPending || state.running
+                    ? "Running…"
+                    : "Re-run gates"}
                 </Button>
                 {runError && (
                   <p className="text-xs text-destructive">{runError}</p>

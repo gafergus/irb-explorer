@@ -63,6 +63,7 @@ from kb.retrieve import render_kb_block, retrieve_for_check
 from learning.sets import active_example_block
 from llm.providers import Provider, ProviderName
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
+import run_progress as progress
 from review.routing import (
     ROUTING,
     ReviewRunnerError,
@@ -98,6 +99,10 @@ __all__ = [
 # Re-export REQUIRED_DOCS_CHECK_ID as a public name so existing callers that
 # import it from this module continue to work without a breaking change.
 # (decisions.py uses _REQUIRED_DOCS_CHECK_ID which aliases the same constant.)
+
+#: Stage key for review.progress. Matches the SubmissionStage name so the API
+#: can ask "is the review running?" without a second vocabulary.
+PROGRESS_STAGE = "review"
 
 # Max output tokens for a single review-check LLM call.
 _CHECK_MAX_TOKENS = 1500
@@ -150,6 +155,10 @@ def run_review(
 
         failed: list[str] = []
         for check_id in checks_for(review_type):
+            # So the console can say which criterion is being evaluated rather
+            # than leaving the analyst watching an unchanged screen for the
+            # minutes this takes.
+            progress.step(PROGRESS_STAGE, submission_id, check_id)
             ok = _run_one_check(
                 submission_id=submission_id,
                 check_id=check_id,
@@ -219,6 +228,10 @@ def run_review_and_finalize(
     try:
         run_review(submission_id, provider_factory=provider_factory)
     finally:
+        # Release the claim BEFORE finalize: a run that raised is a run that
+        # is no longer happening, and leaving the flag set would lock the
+        # submission out of ever being re-run.
+        progress.end(PROGRESS_STAGE, submission_id)
         try:
             with SessionLocal() as session:
                 complete_review_if_resolved(

@@ -39,6 +39,9 @@ export function useReview(submissionId: string, enabled = true) {
       if (!data) return 3000;
       if (data.completion.complete) return false;
       if (data.stage_completed_at) return false;
+      // Poll faster while a worker is live so the current-step readout tracks
+      // the run instead of lagging a check or two behind it.
+      if (data.running) return 1500;
       return 3000;
     },
   });

@@ -69,7 +69,12 @@ from review.decisions import (
     decide_finding,
     review_completion_state,
 )
-from review.runner import ROUTING, run_review_and_finalize
+import run_progress as progress
+from review.runner import (
+    PROGRESS_STAGE,
+    ROUTING,
+    run_review_and_finalize,
+)
 from settings.models import StyleSettings
 from settings.store import SettingsGroup, get_group
 from style.api import lint_field
@@ -167,9 +172,16 @@ def build_review_state(session: Session, submission_id: str) -> ReviewState:
     stage = _review_stage(session, submission_id)
     completion = review_completion_state(session, submission_id)
 
+    # Position from the database, liveness from the process — see
+    # review/progress.py for why those are two different questions.
+    run = progress.state(PROGRESS_STAGE, submission_id)
     return ReviewState(
         submission_id=submission_id,
         review_type=review_type,
+        running=run.running,
+        current_step=run.current_step,
+        checks_done=completion.total_checks,
+        checks_expected=completion.checks_expected,
         checks=checks,
         required_docs=required_docs,
         findings=findings,
@@ -241,11 +253,16 @@ def run_review_checks(
             ),
         )
 
-    # RACE: two rapid POSTs can both pass the checks above and queue
-    # concurrently — the unique constraint on (submission_id, check_id) keeps
-    # data coherent, but the double run burns duplicate LLM spend and may
-    # produce a spurious review.run_failed event on the second writer. Real
-    # fix: an in-progress marker (Redis / DB flag) at the R8 Arq move.
+    # Claim the run BEFORE queueing. Two rapid POSTs used to both pass the
+    # checks above and queue concurrently: the unique constraint on
+    # (submission_id, check_id) kept the data coherent, but the second run
+    # burned duplicate LLM spend and could emit a spurious review.run_failed.
+    # The claim and the check happen under one lock, so the second click
+    # cannot get past it.
+    try:
+        progress.begin(PROGRESS_STAGE, submission_id)
+    except progress.AlreadyRunning as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     background_tasks.add_task(run_review_and_finalize, submission_id)
     return {"status": "queued"}
 

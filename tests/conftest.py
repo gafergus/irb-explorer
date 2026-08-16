@@ -282,3 +282,20 @@ def ensure_submissions(*submission_ids: str) -> None:
                 )
             )
         session.commit()
+
+
+@pytest.fixture(autouse=True)
+def _reset_run_progress():
+    """Clear the in-process run registry between tests.
+
+    `run_progress` deliberately keeps liveness in module-global state (a row
+    count cannot tell a live run from one that died). That makes it the one
+    piece of application state `isolated_database` does not reset, so a test
+    that queues a run and never finishes it would leave the claim set and the
+    next test's POST would 409 on it.
+    """
+    import run_progress
+
+    run_progress.reset()
+    yield
+    run_progress.reset()

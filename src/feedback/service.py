@@ -56,6 +56,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, cast
 
 from sqlalchemy import select
@@ -72,6 +73,13 @@ from db.models import (
     FindingStatus,
     InputMode,
     ReviewCheck,
+)
+from feedback import gate_steer
+from feedback.errors import (
+    ElementLockedError,
+    FeedbackError,
+    SteerNotSupportedError,
+    SteerRoundsExhaustedError,
 )
 from feedback.registry import (
     ElementNotFound,
@@ -121,20 +129,9 @@ _TERMINAL_FINDING_STATUSES: frozenset[str] = frozenset(
 )
 
 
-class FeedbackError(Exception):
-    """Base class for feedback write failures."""
-
-
-class SteerNotSupportedError(FeedbackError):
-    """This element type has no repeatable LLM call behind it."""
-
-
-class SteerRoundsExhaustedError(FeedbackError):
-    """The configured/ceiling round cap is reached for this element."""
-
-
-class ElementLockedError(FeedbackError):
-    """The element carries a terminal analyst disposition (409 at the API)."""
+# Defined in `feedback.errors` and re-exported here: `gate_steer` raises them
+# and this module imports `gate_steer`, so defining them here would be a cycle.
+# Every existing `from feedback.service import ...` call site still works.
 
 
 def _sha256(text: str) -> str:
@@ -379,13 +376,37 @@ def _assert_not_locked(session: Session, row: ReviewCheck) -> None:
         )
 
 
+@dataclass(frozen=True)
+class _SteerAdapter:
+    """What differs between one rerunnable element type and another.
+
+    Everything else about a steer — the revision chain, the round cap, the
+    audit event, the signal emission — is identical by design, so a steered
+    gate is recorded exactly the way a steered check is and the two can be
+    read from the same trail.
+    """
+
+    #: Attribute naming this element within its submission ("check_id"/"gate").
+    key_attr: str
+    #: Prefix for `element_revisions.prompt_id` ("check_"/"gate_").
+    prompt_prefix: str
+    #: Capture the row as the payload shape it came from (revision 0).
+    snapshot: Callable[[Session, Any], dict[str, Any]]
+    #: Refuse a steer that would unwind a recorded analyst decision.
+    assert_not_locked: Callable[[Session, Any], None]
+    #: Re-render this element's own prompt with the steer, and call.
+    call: Callable[..., tuple[Any, str, str]]
+    #: Write the revised answer onto the live row.
+    apply: Callable[[Session, Any, Any, str, str], None]
+
+
 def rerun_with_steer(
     *,
     feedback_id: str,
     user_id: str | None = None,
     provider_factory: Callable[[ProviderName], Provider] | None = None,
 ) -> ElementRevision:
-    """Re-run one review check with the analyst's correction applied.
+    """Re-run one element with the analyst's correction applied.
 
     **Owns its sessions**, like ``review.runner.run_review`` and for the same
     reason: ``llm.client.call`` opens its own session and commits, so a caller
@@ -393,8 +414,10 @@ def rerun_with_steer(
     work is therefore three phases — validate + snapshot + commit, then the LLM
     call with no transaction held, then write the result + commit.
 
-    Scoped to ``REVIEW_CHECK`` in this wave; the other rerunnable types (gates,
-    triage) reuse the same shape and land with their own runners.
+    Type-specific behaviour lives in ``_STEER_ADAPTERS``: snapshot, lock rule,
+    LLM call, write-back. Everything else — the revision chain, the round cap,
+    the audit event, the signal emission — is deliberately shared, so a steered
+    gate and a steered check leave the same shape of trail.
     """
     # --- phase 1: validate, snapshot revision 0, release the transaction ----
     with SessionLocal() as session:
@@ -408,7 +431,8 @@ def rerun_with_steer(
                 f"{element_type.value} has no repeatable LLM call behind it; "
                 "feedback on it is capture-only"
             )
-        if element_type is not ElementType.REVIEW_CHECK:
+        adapter = _STEER_ADAPTERS.get(element_type)
+        if adapter is None:
             raise SteerNotSupportedError(
                 f"steer-rerun for {element_type.value} is not implemented yet"
             )
@@ -418,8 +442,8 @@ def rerun_with_steer(
                 "tell the model what to reconsider"
             )
 
-        row = cast(ReviewCheck, resolve(session, element_type, feedback.element_id))
-        _assert_not_locked(session, row)
+        row = resolve(session, element_type, feedback.element_id)
+        adapter.assert_not_locked(session, row)
 
         locator = feedback.element_locator or ""
         current = _current_revision(session, element_type.value, row.id, locator)
@@ -442,9 +466,12 @@ def rerun_with_steer(
                     element_id=row.id,
                     element_locator=locator,
                     revision=0,
-                    payload=_review_check_payload(session, row),
+                    payload=adapter.snapshot(session, row),
                     llm_call_id=row.llm_call_id,
-                    prompt_id=f"check_{row.check_id}",
+                    prompt_id=(
+                        f"{adapter.prompt_prefix}"
+                        f"{getattr(row, adapter.key_attr)}"
+                    ),
                     prompt_version=row.prompt_version,
                     steer_hash=None,
                     feedback_id=None,
@@ -452,11 +479,11 @@ def rerun_with_steer(
                 )
             )
 
-        check_row_id = row.id
-        check_id = row.check_id
+        element_row_id = row.id
+        element_key = getattr(row, adapter.key_attr)
         submission_id = row.submission_id
         prior = json.dumps(
-            _review_check_payload(session, row), indent=2, ensure_ascii=False
+            adapter.snapshot(session, row), indent=2, ensure_ascii=False
         )
         steer_text = _render_steer(feedback)
         steer_hash = feedback.feedback_text_sha256
@@ -465,9 +492,9 @@ def rerun_with_steer(
         session.commit()
 
     # --- phase 2: the LLM call, with no transaction held --------------------
-    payload, llm_call_id, prompt_version = _call_with_steer(
+    payload, llm_call_id, prompt_version = adapter.call(
         submission_id=submission_id,
-        check_id=check_id,
+        key=element_key,
         prior_output=prior,
         steer=steer_text,
         steer_hash=steer_hash,
@@ -478,16 +505,16 @@ def rerun_with_steer(
     # --- phase 3: persist the revision and update the live row --------------
     with SessionLocal() as session:
         feedback = session.get(ElementFeedback, feedback_id)
-        row = cast(ReviewCheck, session.get(ReviewCheck, check_row_id))
+        row = resolve(session, element_type, element_row_id)
         revision = ElementRevision(
             submission_id=submission_id,
-            element_type=ElementType.REVIEW_CHECK.value,
-            element_id=check_row_id,
+            element_type=element_type.value,
+            element_id=element_row_id,
             element_locator=locator,
             revision=next_revision,
             payload=payload.model_dump(),
             llm_call_id=llm_call_id,
-            prompt_id=f"check_{check_id}",
+            prompt_id=f"{adapter.prompt_prefix}{element_key}",
             prompt_version=prompt_version,
             steer_hash=steer_hash,
             feedback_id=feedback_id,
@@ -496,10 +523,10 @@ def rerun_with_steer(
         session.add(revision)
         session.flush()
         _clear_other_current(
-            session, ElementType.REVIEW_CHECK.value, check_row_id, locator, revision
+            session, element_type.value, element_row_id, locator, revision
         )
 
-        _apply_payload(session, row, payload, llm_call_id, prompt_version)
+        adapter.apply(session, row, payload, llm_call_id, prompt_version)
 
         feedback.steer_applied = True
         feedback.supersedes_llm_call_id = prior_llm_call_id
@@ -511,21 +538,24 @@ def rerun_with_steer(
             submission_id=submission_id,
             user_id=user_id,
             payload={
-                "element_type": ElementType.REVIEW_CHECK.value,
-                "element_id": check_row_id,
-                "check_id": check_id,
+                "element_type": element_type.value,
+                "element_id": element_row_id,
+                adapter.key_attr: element_key,
                 "revision": next_revision,
                 "steer_round": next_revision,
                 "steer_hash": steer_hash,
                 "feedback_id": feedback_id,
                 "rerun_llm_call_id": llm_call_id,
-                "outcome": payload.outcome,
+                # A check reports an `outcome`, a gate reports a `result`.
+                # Recording whichever this element has keeps one audit shape.
+                "outcome": getattr(payload, "outcome", None)
+                or getattr(payload, "result", None),
             },
             session=session,
         )
         _emit_signal(
             session,
-            element_type=ElementType.REVIEW_CHECK,
+            element_type=element_type,
             row=row,
             feedback=feedback,
             submission_id=submission_id,
@@ -577,7 +607,7 @@ def _clear_other_current(
 def _call_with_steer(
     *,
     submission_id: str,
-    check_id: str,
+    key: str,
     prior_output: str,
     steer: str,
     steer_hash: str | None,
@@ -596,8 +626,8 @@ def _call_with_steer(
     """
     from review.runner import _load_regulation_block  # local: avoids a cycle
 
-    module = CHECK_PROMPTS[check_id]
-    sections, regulation_text = _load_regulation_block(check_id)
+    module = CHECK_PROMPTS[key]  # key is the check_id
+    sections, regulation_text = _load_regulation_block(key)
     with SessionLocal() as read_session:
         submission_text = assemble_submission_text(read_session, submission_id)
 
@@ -640,13 +670,13 @@ def _call_with_steer(
             break
         log.warning(
             "steer rerun for check %s: unparseable output (strict=%s)",
-            check_id,
+            key,
             strict,
         )
 
     if payload is None:
         raise FeedbackError(
-            f"steer rerun for check {check_id!r} produced unparseable output "
+            f"steer rerun for check {key!r} produced unparseable output "
             "twice; the original stands"
         )
     return payload, llm_call_id, module.PROMPT_VERSION  # type: ignore[attr-defined]
@@ -704,6 +734,29 @@ def _apply_payload(
             )
         )
     session.flush()
+
+
+# Built here rather than above `rerun_with_steer`, because the check helpers it
+# points at are defined further down. The dataclass is declared up there with
+# the function it serves; only the wiring waits for its callables to exist.
+_STEER_ADAPTERS: dict[ElementType, _SteerAdapter] = {
+    ElementType.REVIEW_CHECK: _SteerAdapter(
+        key_attr="check_id",
+        prompt_prefix="check_",
+        snapshot=_review_check_payload,
+        assert_not_locked=_assert_not_locked,
+        call=_call_with_steer,
+        apply=_apply_payload,
+    ),
+    ElementType.JURISDICTIONAL_CHECK: _SteerAdapter(
+        key_attr="gate",
+        prompt_prefix="gate_",
+        snapshot=gate_steer.snapshot,
+        assert_not_locked=gate_steer.assert_not_locked,
+        call=gate_steer.call_with_steer,
+        apply=gate_steer.apply_payload,
+    ),
+}
 
 
 def revisions_for(

@@ -52,6 +52,7 @@ from llm.prompts import (
     jurisdictional_is_research,
 )
 from llm.providers import Provider, ProviderName
+import run_progress as progress
 from settings.models import LLMSettings
 from settings.store import SettingsGroup, get_group
 from submission_text import SubmissionTextError
@@ -70,6 +71,9 @@ GATE_ORDER: tuple[GateName, ...] = (
 GATE_SUGGESTION_IDS: dict[GateName, str] = {
     gate: f"juris.gate.{gate}" for gate in GATE_ORDER
 }
+
+#: Progress key for this stage. Must match the string the API claims under.
+PROGRESS_STAGE = "jurisdictional"
 
 _GATE_PROMPT_MODULES = {
     GateName.IS_RESEARCH: jurisdictional_is_research,
@@ -98,6 +102,25 @@ def assemble_submission_text(session: Session, submission_id: str) -> str:
 
 
 def run_gates(
+    submission_id: str,
+    *,
+    provider_factory: Callable[[ProviderName], Provider] | None = None,
+) -> None:
+    """Run all three jurisdictional gates, reporting progress as they go.
+
+    Thin wrapper around `_run_gates`. It exists for the `finally`: the claim
+    taken by the run endpoint must be released however this ends, including
+    when a gate raises `GateRunnerError`. A run that failed is a run that is
+    no longer happening, and a stuck flag would lock the submission out of
+    ever being re-run.
+    """
+    try:
+        _run_gates(submission_id, provider_factory=provider_factory)
+    finally:
+        progress.end(PROGRESS_STAGE, submission_id)
+
+
+def _run_gates(
     submission_id: str,
     *,
     provider_factory: Callable[[ProviderName], Provider] | None = None,
@@ -145,6 +168,7 @@ def run_gates(
     llm_settings = cast(LLMSettings, get_group(SettingsGroup.LLM))
     failed_gates: list[str] = []
     for gate in GATE_ORDER:
+        progress.step(PROGRESS_STAGE, submission_id, gate)
         try:
             _run_single_gate(
                 submission_id=submission_id,

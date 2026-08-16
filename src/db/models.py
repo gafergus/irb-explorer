@@ -148,13 +148,19 @@ class ElementType(StrEnum):
     LETTER_SECTION = "letter_section"
 
 
-#: The subset of ``ElementType`` for which a steer-and-rerun is meaningful.
+#: The subset of ``ElementType`` that can actually be steered and re-run today.
+#:
+#: Implemented, not merely meaningful. The UI reads this (via
+#: ``feedback.registry``) to decide whether to offer the steer control at all,
+#: so a type listed here without an adapter in
+#: ``feedback.service._STEER_ADAPTERS`` gives the analyst a checkbox that
+#: errors — which is how ``triage_classification`` and ``finding`` behaved
+#: until 2026-08-16. A steer on a triage classification would be meaningful
+#: and is not built; it belongs here on the day it is.
 RERUNNABLE_ELEMENT_TYPES: frozenset[ElementType] = frozenset(
     {
         ElementType.JURISDICTIONAL_CHECK,
-        ElementType.TRIAGE_CLASSIFICATION,
         ElementType.REVIEW_CHECK,
-        ElementType.FINDING,
     }
 )
 

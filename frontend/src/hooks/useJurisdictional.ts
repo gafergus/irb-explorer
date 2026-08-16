@@ -38,6 +38,9 @@ export function useJurisdictional(submissionId: string) {
         (c) => c.analyst_decision !== null && c.analyst_decision !== "needs_review",
       );
       if (allTerminal) return false;
+      // Poll faster while a worker is live so the current-gate readout tracks
+      // the run instead of lagging a gate behind it.
+      if (data.running) return 1500;
       return 3000;
     },
   });

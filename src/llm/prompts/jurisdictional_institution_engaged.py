@@ -18,6 +18,8 @@ carried while the guidance was pending corpus ingestion.
 
 from __future__ import annotations
 
+from llm.prompts import steer as steer_mod
+
 PROMPT_ID = "jurisdictional_institution_engaged"
 PROMPT_VERSION = "v2"
 
@@ -149,6 +151,8 @@ def render_user_prompt(
     submission_text: str,
     regulation_text: str,
     corpus_version: str,
+    prior_output: str = "",
+    steer: str = "",
     strict: bool = False,
 ) -> str:
     """Render the user prompt for Gate C.
@@ -165,6 +169,19 @@ def render_user_prompt(
         .replace("{{regulation_text}}", regulation_text)
         .replace("{{corpus_version}}", corpus_version)
         .replace("{response_schema}", RESPONSE_SCHEMA_DESCRIPTION)
+    )
+    # Steer-and-rerun. Both default to "" and render nothing at all, so a
+    # first-pass call produces exactly the text it always did — which is why
+    # PROMPT_VERSION does not move for adding the slot.
+    #
+    # This template has no {{prior_output}}/{{steer}} placeholders, so the
+    # blocks append. That is the same position check_shared puts them in, for
+    # the same reason: a steer corrects a prior answer, so it belongs last,
+    # immediately before the ask, never among the facts. The strict suffix
+    # still lands after it — a retry instruction about output format is not
+    # part of the analyst's correction.
+    out += steer_mod.render_suffix(
+        prior_output=prior_output, steer=steer, subject="gate"
     )
     if strict:
         out += PROMPT_V1_STRICT_SUFFIX

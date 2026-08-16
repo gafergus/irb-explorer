@@ -20,6 +20,13 @@ class JurisdictionalCheckOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    #: Row id. The address a steer is filed against — `ReviewCheckOut` has
+    #: carried one since R5; this omission is why the gate cards could not
+    #: mount a feedback control at all.
+    id: str
+    #: The call behind this answer, so the analyst can inspect what the model
+    #: was given — the same disclosure the Stage 4 check cards offer.
+    llm_call_id: str | None = None
     gate: Literal["is_research", "human_subjects", "institution_engaged"]
     result: Literal["yes", "no", "needs_review"]
     evidence_excerpt: str | None
@@ -38,6 +45,15 @@ class JurisdictionalState(BaseModel):
     """Stage 2 view-model: checks in GATE_ORDER + stage/short-circuit state."""
 
     submission_id: str
+    #: True while a worker is actually running the gates. In-process state —
+    #: see run_progress.py; a restart correctly reports "not running".
+    running: bool = False
+    #: The gate being evaluated right now, e.g. "is_research".
+    current_step: str | None = None
+    #: Gates that have produced a row / gates this run expects. From the
+    #: database, so the count survives a restart and cannot drift.
+    gates_done: int = 0
+    gates_expected: int = 0
     checks: list[JurisdictionalCheckOut]
     stage_applicability: str
     stage_entered_at: datetime | None
@@ -214,6 +230,19 @@ class ReviewState(BaseModel):
 
     submission_id: str
     review_type: str | None
+    #: True while a worker is actually running this review.
+    #:
+    #: In-process state, deliberately — a row count cannot tell a live run
+    #: from one that died halfway, and only the process doing the work knows.
+    #: Lost on restart, which reads as "not running": the truthful answer for
+    #: work that is no longer happening.
+    running: bool = False
+    #: The check being evaluated right now, e.g. "informed_consent".
+    current_step: str | None = None
+    #: How many of the expected checks have produced a row. Derived from the
+    #: database, so it survives a restart and cannot drift from reality.
+    checks_done: int = 0
+    checks_expected: int = 0
     checks: list[ReviewCheckOut]
     required_docs: RequiredDocsOut | None
     findings: list[FindingOut]
