@@ -19,6 +19,7 @@ matched structurally: `/api/submissions/${id}/review` matches the route
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -107,9 +108,32 @@ def _total_fetch_calls() -> int:
 
 
 def _route_table() -> list[tuple[list[str], set[str]]]:
-    """Registered routes as (path segments with params masked, methods)."""
+    """Registered routes as (path segments with params masked, methods).
+
+    Built with every feature flag ON. The question this test asks is whether a
+    route *exists* to serve a URL the frontend calls — a flag-gated route
+    exists, it is merely switched off, and a frontend that calls it is not
+    misrouted.
+
+    Without this the answer depended on the developer's environment: the brand
+    wizard mounts only when ``BRAND_ADMIN_ENABLED`` is set, so the suite passed
+    on a machine with it in ``.env`` and failed in CI, reporting seven routing
+    defects that did not exist.
+    """
+    previous = os.environ.get("BRAND_ADMIN_ENABLED")
+    os.environ["BRAND_ADMIN_ENABLED"] = "true"
+    try:
+        app = create_app()
+    finally:
+        # Restore: this runs inside the shared test process, and a flag left
+        # on would quietly change what every later test sees.
+        if previous is None:
+            os.environ.pop("BRAND_ADMIN_ENABLED", None)
+        else:
+            os.environ["BRAND_ADMIN_ENABLED"] = previous
+
     table: list[tuple[list[str], set[str]]] = []
-    for route in create_app().routes:
+    for route in app.routes:
         path = getattr(route, "path", None)
         methods = getattr(route, "methods", None)
         if not path or not methods:
@@ -131,6 +155,21 @@ def _matches(call_path: str, call_method: str, table) -> bool:
             if call_method in methods:
                 return True
     return False
+
+
+def test_the_route_table_is_populated() -> None:
+    """Guard the other half — an empty table makes every call look misrouted.
+
+    Both halves of this test can rot independently: a broken scanner passes
+    vacuously, and an empty route table fails everything at once. The second
+    is the more confusing failure, because 68 assertions each name a real
+    endpoint and none of them is the problem.
+    """
+    table = _route_table()
+    assert len(table) > 50, (
+        f"only {len(table)} routes registered; create_app() is not returning "
+        f"the real app. Sample: {['/'.join(s) for s, _ in table[:10]]}"
+    )
 
 
 def test_the_scanner_finds_the_frontends_calls() -> None:
@@ -165,10 +204,16 @@ def test_scanner_resolves_almost_every_call() -> None:
 @pytest.mark.parametrize("call", sorted(_frontend_calls()))
 def test_frontend_endpoint_exists(call: tuple[str, str]) -> None:
     path, method = call
-    assert _matches(path, method, _route_table()), (
+    table = _route_table()
+    assert _matches(path, method, table), (
         f"the frontend calls {method} {path}, which no backend route serves.\n"
         "In the packaged app this returns 405 (not 404) because the SPA is "
-        "mounted at / and StaticFiles rejects non-GET before the fallback."
+        "mounted at / and StaticFiles rejects non-GET before the fallback.\n"
+        # Diagnostics: when EVERY call fails at once the cause is the table,
+        # not the frontend. Printing what the scanner actually saw turns that
+        # into a readable answer instead of 68 identical assertions.
+        f"Route table held {len(table)} routes; "
+        f"sample: {['/'.join(s) for s, _ in table[:6]]}"
     )
 
 
