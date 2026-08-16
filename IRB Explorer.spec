@@ -11,6 +11,31 @@ import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
+# Put this repo's flat `src/` on sys.path BEFORE any collect_* call.
+#
+# `collect_submodules` walks a package by IMPORTING it, using the live
+# sys.path at spec-evaluation time — not `pathex`, which only affects
+# PyInstaller's own analysis. With a flat `src/` layout and no PYTHONPATH,
+# every first-party package here is unimportable, and collect_submodules
+# returns [] rather than raising. The build then succeeds, signs, notarizes,
+# and ships an app missing every dynamically-imported module.
+#
+# That is not hypothetical: it shipped. `llm/prompts/check_shared.py` imports
+# its eleven check modules via importlib, so static analysis cannot see them
+# and collect_submodules was their only route into the bundle. The .app died
+# on launch with `No module named 'llm.prompts.check_risks_minimized'`.
+#
+# Doing it here rather than exporting PYTHONPATH in the build scripts is
+# deliberate: there are two of them (arm64 and Intel), plus anyone running
+# `pyinstaller` by hand. The spec knows where it lives; fix it once.
+# NB: PyInstaller's SPECPATH is the DIRECTORY containing the spec, not the
+# spec file — no dirname().
+_SRC = os.path.join(os.path.abspath(SPECPATH), "src")  # noqa: F821 - PyInstaller global
+if not os.path.isdir(_SRC):
+    raise SystemExit(f"[spec] FATAL: no src/ directory at {_SRC!r}")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
 # Which CPU architecture to freeze. Unset → PyInstaller uses the running
 # interpreter's native arch (arm64 on Apple Silicon). Set IRB_TARGET_ARCH=x86_64
 # (and run under an x86_64 interpreter — see scripts/build_intel_app.sh) to build
@@ -67,11 +92,46 @@ for pkg in [
 
 # uvicorn loads its protocol/loop impls dynamically; our flat app packages
 # are imported through routers but collect submodules to be safe.
+#
+# Every one of these MUST yield submodules. A package that yields none was
+# unimportable, which means anything it imports dynamically is silently
+# missing from the bundle — see the sys.path note at the top of this file for
+# what that cost. Failing the build here is the whole point: signing,
+# notarization and the smoke test all pass happily without these modules.
 for pkg in ["uvicorn", "api", "db", "llm", "auth", "settings", "telemetry",
             "corpus", "deidentify", "parsing", "branding", "review",
             "triage", "jurisdictional", "retention", "ingest", "audit", "web",
             "determination", "letters", "mlpacks", "desktop"]:
-    hiddenimports += collect_submodules(pkg)
+    _found = collect_submodules(pkg)
+    if not _found:
+        raise SystemExit(
+            f"[spec] FATAL: collect_submodules({pkg!r}) found nothing.\n"
+            f"       {pkg!r} is not importable from this interpreter, so every\n"
+            f"       module in it that is imported dynamically would be MISSING\n"
+            f"       from the frozen app — which starts, signs and notarizes\n"
+            f"       fine, then dies on the user's machine.\n"
+            f"       sys.path[0] = {sys.path[0]!r}"
+        )
+    hiddenimports += _found
+
+# The eleven Stage 4 check prompts are imported ONLY via importlib in
+# `llm.prompts.check_shared.get_prompt`, and `CHECK_PROMPTS` resolves them all
+# at import time — so a single missing one is fatal on launch. They are the
+# most load-bearing dynamic imports in the app; prove they are here.
+_expected_checks = {
+    f"llm.prompts.{m}"
+    for m in __import__(
+        "llm.prompts.check_shared", fromlist=["_CHECK_MODULE_NAMES"]
+    )._CHECK_MODULE_NAMES.values()
+}
+_missing_checks = sorted(_expected_checks - set(hiddenimports))
+if _missing_checks:
+    raise SystemExit(
+        "[spec] FATAL: these Stage 4 check prompt modules would not be "
+        f"bundled: {_missing_checks}"
+    )
+print(f"[spec] collected {len(_expected_checks)} check prompt modules")
+
 hiddenimports += ["app", "config", "resources", "pipeline"]
 
 # Bundle the FULL standard library.

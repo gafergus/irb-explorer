@@ -87,13 +87,26 @@ release_arch() {
 
   echo "[$label] 2/6 smoke-test (frozen, self-test)"
   rm -rf "/tmp/irb-smoke-$arch"
+  # RUN FROM OUTSIDE THE REPO. This is not incidental.
+  #
+  # `alembic.ini` sets `prepend_sys_path = src` — a RELATIVE path, resolved
+  # against the working directory. Launched from the repo root, the frozen app
+  # therefore puts the developer's real source tree on sys.path and imports
+  # missing modules straight off disk, so a bundle with modules absent passes
+  # this smoke test and fails on every machine that has no source tree.
+  #
+  # That is exactly what happened: an .app shipped that could not start, and
+  # this step said OK. Running from / makes the smoke test test the bundle.
+  #
+  # $app may be relative to the repo root, so resolve it before leaving.
+  local abs_app; abs_app="$(cd "$(dirname "$app")" && pwd)/$(basename "$app")"
   # x86_64 runs under Rosetta on an Apple Silicon build host; arm64 runs native.
   if [ "$arch" = x86_64 ]; then
-    IRB_DATA_DIR="/tmp/irb-smoke-$arch" IRB_SELFTEST=1 \
-      arch -x86_64 "$app/Contents/MacOS/IRB Explorer" | tail -1
+    (cd / && IRB_DATA_DIR="/tmp/irb-smoke-$arch" IRB_SELFTEST=1 \
+      arch -x86_64 "$abs_app/Contents/MacOS/IRB Explorer") | tail -1
   else
-    IRB_DATA_DIR="/tmp/irb-smoke-$arch" IRB_SELFTEST=1 \
-      "$app/Contents/MacOS/IRB Explorer" | tail -1
+    (cd / && IRB_DATA_DIR="/tmp/irb-smoke-$arch" IRB_SELFTEST=1 \
+      "$abs_app/Contents/MacOS/IRB Explorer") | tail -1
   fi
   local rc=${PIPESTATUS[0]}
   [ "$rc" = 0 ] || { echo "[$label] ERROR: smoke-test failed (rc=$rc)" >&2; return 1; }
