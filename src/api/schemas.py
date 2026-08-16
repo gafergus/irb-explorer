@@ -262,6 +262,32 @@ class StageOut(BaseModel):
     completed_at: datetime | None = None
 
 
+class ClarificationLetterOut(BaseModel):
+    """A drafted or issued PI clarification letter.
+
+    `confirmed_at` null means draft. Nothing exports a draft.
+    """
+
+    id: str
+    submission_id: str
+    template_id: str
+    rendered_markdown: str
+    finding_ids: list[str]
+    confirmed_at: datetime | None
+    created_at: datetime
+
+
+class ClarificationLetterState(BaseModel):
+    """What the Stage 4 panel needs to offer the letter, or explain why not."""
+
+    submission_id: str
+    #: Findings currently awaiting a PI answer. Zero means there is nothing
+    #: to ask, and the draft action says so rather than producing an empty
+    #: letter.
+    open_question_count: int
+    letter: ClarificationLetterOut | None
+
+
 class DocumentRemoveIn(BaseModel):
     """Why a document is being taken off the study.
 

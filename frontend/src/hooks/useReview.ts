@@ -138,3 +138,64 @@ export function useDisposeFinding(submissionId: string, studyId: string) {
     },
   });
 }
+
+
+// --- PI clarification letter -------------------------------------------------
+//
+// The other half of a clarification request. The text box on a finding gives
+// the analyst somewhere to write the question; this gives them a way to ask
+// it. Which one to use is the analyst's call — a quick question to a PI you
+// already have on the phone wants the text box, a submission with several
+// open questions wants one numbered document in the IRB's register.
+
+type ClarificationLetterState =
+  components["schemas"]["ClarificationLetterState"];
+type ClarificationLetterOut = components["schemas"]["ClarificationLetterOut"];
+
+/** Current draft/issued letter plus how many questions are open. */
+export function useClarificationLetter(submissionId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["submissions", submissionId, "clarification-letter"],
+    enabled,
+    queryFn: async () =>
+      jsonOrThrow<ClarificationLetterState>(
+        await fetch(`${BASE}/${submissionId}/review/clarification-letter`),
+      ),
+  });
+}
+
+export function useDraftClarificationLetter(submissionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      jsonOrThrow<ClarificationLetterOut>(
+        await fetch(`${BASE}/${submissionId}/review/clarification-letter`, {
+          method: "POST",
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({
+        queryKey: ["submissions", submissionId, "clarification-letter"],
+      }),
+  });
+}
+
+export function useConfirmClarificationLetter(submissionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      jsonOrThrow<ClarificationLetterOut>(
+        await fetch(
+          `${BASE}/${submissionId}/review/clarification-letter/confirm`,
+          { method: "POST" },
+        ),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({
+        queryKey: ["submissions", submissionId, "clarification-letter"],
+      });
+      // Issuing the letter is a step in the review's history.
+      qc.invalidateQueries({ queryKey: ["submissions", submissionId, "review"] });
+    },
+  });
+}

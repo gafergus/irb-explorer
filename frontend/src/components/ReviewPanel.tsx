@@ -36,6 +36,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RunProgress } from "@/components/RunProgress";
+import { ClarificationLetterCard } from "@/components/ClarificationLetterCard";
 import {
   useReview,
   useRunReview,
@@ -938,6 +939,12 @@ export function ReviewPanel({
           {runError && (
             <p className="text-xs text-destructive">{runError}</p>
           )}
+
+          {/* Open questions to the PI, and the letter that asks them. Above
+           *  the check cards because it is the action the analyst is waiting
+           *  on — a submission parked on clarification goes nowhere until it
+           *  is sent. */}
+          <ClarificationLetterCard submissionId={submissionId} />
 
           {/* LLM check cards, in API (ROUTING) order, each with its finding. */}
           {state.checks.map((check) => (

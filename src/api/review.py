@@ -40,9 +40,12 @@ from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.schemas import (
+    ClarificationLetterOut,
+    ClarificationLetterState,
     FindingOut,
     RequiredDocsOut,
     ReviewCheckOut,
@@ -50,7 +53,9 @@ from api.schemas import (
     ReviewState,
 )
 from auth.dependency import AuthUser, get_current_user
+from audit.log import record_event
 from db.models import (
+    ClarificationLetter,
     Finding,
     FindingAction,
     ReviewCheck,
@@ -70,6 +75,8 @@ from review.decisions import (
     review_completion_state,
 )
 import run_progress as progress
+from letters import clarification
+from letters.generator import LetterError
 from review.runner import (
     PROGRESS_STAGE,
     ROUTING,
@@ -367,3 +374,138 @@ def reopen_finding_endpoint(
     session.commit()
     lint_enabled = cast(StyleSettings, get_group(SettingsGroup.STYLE)).lint_enabled
     return _finding_out(finding, lint_enabled=lint_enabled)
+
+
+# ---------------------------------------------------------------------------
+# PI clarification letter
+#
+# The analyst chooses how to ask. The text box on a finding is for a quick
+# question to a PI you already have on the phone; this is for a submission
+# with several open questions that wants one numbered document in the IRB's
+# register. Both read the same `clarification_request` text, so neither is a
+# second place to write the question down.
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/submissions/{submission_id}/review/clarification-letter",
+    response_model=ClarificationLetterState,
+)
+def get_clarification_letter(
+    submission_id: str,
+    session: Session = Depends(get_session),
+) -> ClarificationLetterState:
+    """The current letter (draft or issued) and how many questions are open."""
+    _require_submission(session, submission_id)
+    letter = session.scalars(
+        select(ClarificationLetter)
+        .where(ClarificationLetter.submission_id == submission_id)
+        .order_by(ClarificationLetter.created_at.desc())
+    ).first()
+    return ClarificationLetterState(
+        submission_id=submission_id,
+        open_question_count=len(clarification.open_questions(session, submission_id)),
+        letter=_clarification_letter_out(letter) if letter else None,
+    )
+
+
+@router.post(
+    "/submissions/{submission_id}/review/clarification-letter",
+    response_model=ClarificationLetterOut,
+    status_code=201,
+)
+def draft_clarification_letter(
+    submission_id: str,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    session: Session = Depends(get_session),
+) -> ClarificationLetterOut:
+    """Draft the letter from every finding awaiting PI clarification.
+
+    A draft, never an issue — `confirmed_at` stays null until the analyst
+    confirms (CLAUDE.md: letters are drafts until confirmed).
+    """
+    _require_submission(session, submission_id)
+    try:
+        letter = clarification.draft_letter(
+            session, submission_id, user_id=user.id
+        )
+    except clarification.NoOpenQuestions as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except LetterError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    record_event(
+        event_type="review.clarification_letter_drafted",
+        submission_id=submission_id,
+        user_id=user.id,
+        payload={
+            "letter_id": letter.id,
+            "template_id": letter.template_id,
+            "question_count": len(letter.finding_ids),
+        },
+        session=session,
+    )
+    session.commit()
+    session.refresh(letter)
+    return _clarification_letter_out(letter)
+
+
+@router.post(
+    "/submissions/{submission_id}/review/clarification-letter/confirm",
+    response_model=ClarificationLetterOut,
+)
+def confirm_clarification_letter(
+    submission_id: str,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    session: Session = Depends(get_session),
+) -> ClarificationLetterOut:
+    """Issue the drafted letter.
+
+    This is the explicit analyst action the draft-then-confirm rule requires,
+    and it is recorded as its own audit event — the draft and the issue are
+    two separate facts about who did what.
+    """
+    _require_submission(session, submission_id)
+    letter = session.scalars(
+        select(ClarificationLetter)
+        .where(
+            ClarificationLetter.submission_id == submission_id,
+            ClarificationLetter.confirmed_at.is_(None),
+        )
+        .order_by(ClarificationLetter.created_at.desc())
+    ).first()
+    if letter is None:
+        raise HTTPException(
+            status_code=404, detail="no draft clarification letter to confirm"
+        )
+    try:
+        clarification.confirm_letter(session, letter, user_id=user.id)
+    except LetterError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    record_event(
+        event_type="review.clarification_letter_confirmed",
+        submission_id=submission_id,
+        user_id=user.id,
+        payload={
+            "letter_id": letter.id,
+            "question_count": len(letter.finding_ids),
+            "blob_ref": letter.blob_ref,
+        },
+        session=session,
+    )
+    session.commit()
+    session.refresh(letter)
+    return _clarification_letter_out(letter)
+
+
+def _clarification_letter_out(letter: ClarificationLetter) -> ClarificationLetterOut:
+    return ClarificationLetterOut(
+        id=letter.id,
+        submission_id=letter.submission_id,
+        template_id=letter.template_id,
+        rendered_markdown=letter.rendered_markdown,
+        finding_ids=list(letter.finding_ids or []),
+        confirmed_at=letter.confirmed_at,
+        created_at=letter.created_at,
+    )

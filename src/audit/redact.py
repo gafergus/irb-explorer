@@ -121,6 +121,11 @@ REVIEWED_SAFE_KEYS = frozenset(
         # identifies anyone. The document's `filename` and the analyst's
         # `reason` are PII above and are redacted from the same events.
         "blobs_purged",
+        # `review.clarification_letter_*`. A template name and a count of
+        # questions — neither says anything about who. The questions
+        # themselves are never in the payload.
+        "question_count",
+        "template_id",
         "anchor",
         "applicability",
         "backend",

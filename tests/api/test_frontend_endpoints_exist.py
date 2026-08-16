@@ -113,39 +113,44 @@ def _total_fetch_calls() -> int:
 
 @lru_cache(maxsize=1)
 def _route_table() -> tuple[tuple[tuple[str, ...], frozenset[str]], ...]:
-    """Registered routes as (path segments with params masked, methods).
+    """What the app declares it serves, as (path segments, methods).
 
-    Built in a FRESH SUBPROCESS, not in this one. That is the whole trick, and
-    it is also the more honest question: production starts a new interpreter,
-    imports `app`, and serves whatever routes that gives. This asks exactly
-    that.
+    Read from the app's own OpenAPI schema, NOT by walking ``app.routes``.
 
-    In-process, it did not. Under CI this test reported all 68 frontend calls
-    as unrouted while the same commit routed them all locally, and the cause
-    was that `create_app()` returned a bare FastAPI — right module, right
-    function (the diagnostics confirmed both), but every router empty at
-    include time. Something about the import state of a long pytest session on
-    that path layout (`PYTHONPATH=src` plus an editable install pointing at
-    the same `src`, so the directory sits on `sys.path` twice under two
-    spellings) leaves the router modules in a state where their decorators
-    have not populated the objects `app.py` holds.
+    Walking the route list is what broke this test in CI for its whole life,
+    and the cause was version drift nobody could see: this repo does not pin
+    FastAPI, so CI resolved 0.141/starlette 1.6 while the dev machine had
+    0.136/starlette 1.0. On the newer version ``include_router`` no longer
+    copies each route onto the app — it appends one opaque
+    ``fastapi.routing._IncludedRouter``, a ``BaseRoute`` with no ``.path``
+    and no ``.routes`` to recurse into. A walker looking for ``.path``
+    therefore saw four built-in doc routes and concluded the app served
+    nothing, and 68 assertions each named a real endpoint while none of them
+    was the problem.
 
-    Chasing that further would be chasing a property of the test session, not
-    of the product. A subprocess has none of it: no pytest import hooks, no
-    modules imported by 300 earlier tests, no partially-initialised packages.
+    The app was never broken: on that same version `/api/healthz` answers 200
+    and `/api/studies` answers 401. The schema says so too, and it is the
+    app's own statement of its surface rather than an inference from an
+    internal data structure that is free to change shape.
 
-    Cached, because it costs an interpreter start and every one of the ~68
-    parametrized cases needs it.
+    Enumerated in a subprocess so this is what a *freshly started* app
+    declares — the same thing production gets — and cached, because it costs
+    an interpreter start and ~68 parametrized cases need it.
     """
     script = (
-        "import json, os, sys\n"
+        "import json, os\n"
         # Feature-flagged routes still exist; the question is whether a route
         # is registered for the URL, not whether this environment enables it.
         "os.environ['BRAND_ADMIN_ENABLED'] = 'true'\n"
         "from app import create_app\n"
-        "out = [\n"
+        "a = create_app()\n"
+        "paths = a.openapi().get('paths', {})\n"
+        "out = [[p, sorted(m.upper() for m in ops)] for p, ops in paths.items()]\n"
+        # Routes hidden from the schema (include_in_schema=False) still serve,
+        # so pick up anything the walk can still see and merge it in.
+        "out += [\n"
         "    [r.path, sorted(r.methods)]\n"
-        "    for r in create_app().routes\n"
+        "    for r in a.routes\n"
         "    if getattr(r, 'path', None) and getattr(r, 'methods', None)\n"
         "]\n"
         "print('ROUTES_JSON:' + json.dumps(out))\n"
@@ -153,15 +158,25 @@ def _route_table() -> tuple[tuple[tuple[str, ...], frozenset[str]], ...]:
     env = dict(os.environ)
     src = str(Path(__file__).resolve().parents[2] / "src")
     env["PYTHONPATH"] = src + os.pathsep + env.get("PYTHONPATH", "")
-    proc = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        env=env,
-        # Outside the repo, so a relative "src" left on PYTHONPATH by the
-        # caller cannot resolve and mask a broken absolute one.
-        cwd=tempfile.gettempdir(),
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            # Importing the app pulls in torch/spacy on a cold cache, so this
+            # is generous — but bounded. An unbounded wait would turn a broken
+            # import into a hung CI job, which is worse than a failed one.
+            timeout=300,
+            # Outside the repo, so a relative "src" left on PYTHONPATH by the
+            # caller cannot resolve and mask a broken absolute one.
+            cwd=tempfile.gettempdir(),
+        )
+    except subprocess.TimeoutExpired as exc:  # pragma: no cover - CI guard
+        raise AssertionError(
+            "enumerating routes in a subprocess timed out after 300s; the app "
+            "is hanging on import rather than failing"
+        ) from exc
     marker = "ROUTES_JSON:"
     line = next(
         (ln for ln in proc.stdout.splitlines() if ln.startswith(marker)), None
