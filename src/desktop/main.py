@@ -27,28 +27,68 @@ from pathlib import Path
 APP_NAME = "IRB Explorer"
 
 # Injected into the WKWebView to provide Back/Forward the native window lacks.
+# Height of the injected navigation strip, in CSS pixels. The app's own
+# header is offset by exactly this much so the two never overlap.
+_NAV_BAR_H = 38
+
 _NAV_JS = r"""
 (function(){
   if (window.__irbNav) return; window.__irbNav = true;
-  function mk(txt){
+  var H = %(H)d;
+
+  // A real strip, not floating buttons.
+  //
+  // The buttons used to be `position:fixed; top:8px` at the maximum z-index,
+  // which put them ON TOP of the app's own `sticky top-0` header — covering
+  // the logo and the first nav link. Giving them a reserved strip and pushing
+  // everything else down by the same amount means nothing can collide,
+  // whatever the page underneath does.
+  var css = document.createElement('style');
+  css.textContent =
+    'body{padding-top:' + H + 'px !important;}' +
+    // The app header is `sticky top-0`; re-anchor it below the strip so it
+    // does not slide under on scroll.
+    'header.sticky{top:' + H + 'px !important;}' +
+    // Sidebars use `sticky top-14` against the header height.
+    '.sticky.top-14{top:calc(3.5rem + ' + H + 'px) !important;}' +
+    '#irb-navbar{position:fixed;top:0;left:0;right:0;height:' + H + 'px;' +
+      'z-index:2147483647;display:flex;align-items:center;gap:8px;' +
+      'padding:0 10px;box-sizing:border-box;' +
+      'background:rgba(24,24,27,.96);border-bottom:1px solid rgba(255,255,255,.10);' +
+      '-webkit-user-select:none;user-select:none;}' +
+    '#irb-navbar button{background:rgba(255,255,255,.10);color:#fff;border:0;' +
+      'border-radius:7px;padding:5px 12px;' +
+      // 14px, not the old 13px: at the window sizes analysts actually use this
+      // was reported as too small to read comfortably.
+      'font:500 14px/1.2 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;' +
+      'cursor:pointer;transition:background .12s;}' +
+    '#irb-navbar button:hover:not(:disabled){background:rgba(255,255,255,.20);}' +
+    '#irb-navbar button:disabled{opacity:.35;cursor:default;}';
+  document.head.appendChild(css);
+
+  var bar = document.createElement('div');
+  bar.id = 'irb-navbar';
+
+  function mk(txt, title){
     var b = document.createElement('button');
     b.textContent = txt;
-    b.style.cssText = 'position:fixed;top:8px;z-index:2147483647;background:rgba(28,28,30,.82);'
-      + 'color:#fff;border:0;border-radius:8px;padding:6px 11px;font:13px -apple-system,system-ui,sans-serif;'
-      + 'cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35);backdrop-filter:blur(6px);';
-    b.onmouseenter=function(){b.style.background='rgba(60,60,64,.95)';};
-    b.onmouseleave=function(){b.style.background='rgba(28,28,30,.82)';};
+    b.title = title;
     return b;
   }
-  var back = mk('‹ Back'); back.style.left='10px';
-  var fwd  = mk('Forward ›'); fwd.style.left='84px';
-  function upd(){ back.style.display = (history.length>1)?'block':'none'; }
-  back.onclick=function(){ history.back(); setTimeout(upd,120); };
-  fwd.onclick=function(){ history.forward(); setTimeout(upd,120); };
-  document.body.appendChild(back); document.body.appendChild(fwd);
+  var back = mk('‹ Back', 'Back');
+  var fwd  = mk('Forward ›', 'Forward');
+
+  // Disabled rather than hidden: a control that vanishes moves everything
+  // beside it, and the strip is the one piece of chrome that should stay put.
+  function upd(){ back.disabled = (history.length <= 1); }
+  back.onclick = function(){ history.back(); setTimeout(upd, 120); };
+  fwd.onclick  = function(){ history.forward(); setTimeout(upd, 120); };
+
+  bar.appendChild(back); bar.appendChild(fwd);
+  document.body.appendChild(bar);
   window.addEventListener('popstate', upd); upd();
 })();
-"""
+""" % {"H": _NAV_BAR_H}
 
 
 def configure_webview(webview) -> None:  # noqa: ANN001 — the pywebview module

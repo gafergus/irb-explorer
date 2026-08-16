@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { postBrandExtract, getBrandExtractStatus, postBrandConfirm, type ExtractStatus, type BrandKit } from "@/api/client";
 import { applyKitToRoot, loadFonts } from "@/lib/applyKit";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,35 @@ export function BrandSetupPage() {
   const [extracted, setExtracted] = useState<ExtractStatus | null>(null);
   const [applied, setApplied] = useState<BrandKit | null>(null);
 
+  // Branding renders the institution's homepage in a headless browser. The
+  // desktop app bundles Playwright's driver but not a ~90 MB browser binary,
+  // so the first run may need to fetch one. Ask BEFORE the analyst types a URL
+  // and presses a button that would fail.
+  const browser = useQuery({
+    queryKey: ["brand", "browser"],
+    queryFn: async () => {
+      const r = await fetch("/api/admin/brand/browser");
+      if (!r.ok) throw new Error(`status ${r.status}`);
+      return (await r.json()) as {
+        installed: boolean;
+        path: string;
+        detail: string;
+      };
+    },
+  });
+
+  const installBrowser = useMutation({
+    mutationFn: async () => {
+      const r = await fetch("/api/admin/brand/browser/install", {
+        method: "POST",
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.detail ?? `status ${r.status}`);
+      return body as { ok: boolean; detail: string };
+    },
+    onSuccess: () => browser.refetch(),
+  });
+
   const extractMutation = useMutation({
     mutationFn: () => postBrandExtract(url, guidelinesUrl || undefined),
     onSuccess: async ({ version_id }) => {
@@ -30,6 +59,34 @@ export function BrandSetupPage() {
     <div className="max-w-3xl mx-auto p-6">
       <h1 className="text-2xl font-heading mb-1">Institution branding setup</h1>
       <p className="text-sm text-muted-foreground mb-6">Step {step === "url" ? 1 : step === "extracting" ? 2 : step === "confirm" ? 3 : 4} of 4</p>
+
+      {step === "url" && browser.data && !browser.data.installed && (
+        <Card className="p-4 mb-4 border-warning/40 bg-warning/5">
+          <p className="font-medium mb-1">One-time setup: headless browser</p>
+          <p className="text-sm text-muted-foreground mb-3">
+            {browser.data.detail} It is used only to open your institution's
+            public homepage and take a screenshot; no protocol content is
+            involved.
+          </p>
+          {installBrowser.isError && (
+            <p className="text-sm text-destructive mb-3">
+              {String(
+                installBrowser.error instanceof Error
+                  ? installBrowser.error.message
+                  : installBrowser.error,
+              )}
+            </p>
+          )}
+          <Button
+            disabled={installBrowser.isPending}
+            onClick={() => installBrowser.mutate()}
+          >
+            {installBrowser.isPending
+              ? "Downloading… this can take a few minutes"
+              : "Download browser"}
+          </Button>
+        </Card>
+      )}
 
       {step === "url" && (
         <Card className="p-4">
@@ -52,7 +109,16 @@ export function BrandSetupPage() {
             className="w-full border rounded px-3 py-2 text-sm font-mono mb-4"
           />
           <Button
-            disabled={!url || extractMutation.isPending}
+            disabled={
+              !url ||
+              extractMutation.isPending ||
+              browser.data?.installed === false
+            }
+            title={
+              browser.data?.installed === false
+                ? "Download the headless browser first"
+                : undefined
+            }
             onClick={() => { setStep("extracting"); extractMutation.mutate(); }}
           >
             Extract

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PageHeader } from "@/components/AppShell";
@@ -13,7 +14,7 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useStudies } from "@/hooks/useStudies";
+import { useArchiveStudy, useStudies } from "@/hooks/useStudies";
 
 /** Study status → semantic badge. Never a raw colour: see tailwind.config.ts. */
 const STATUS_VARIANT: Record<string, BadgeVariant> = {
@@ -35,7 +36,9 @@ function StudyRowSkeleton() {
 }
 
 export default function DashboardPage() {
-  const studies = useStudies();
+  const [showArchived, setShowArchived] = useState(false);
+  const studies = useStudies(showArchived);
+  const archive = useArchiveStudy();
 
   return (
     <>
@@ -43,18 +46,31 @@ export default function DashboardPage() {
         title="Studies"
         description="Every submission under review, and the stage it has reached."
         actions={
-          <Button asChild>
-            <Link to="/studies/new">New study</Link>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setShowArchived((v) => !v)}
+              title={
+                showArchived
+                  ? "Back to the active studies"
+                  : "Studies you have archived. Archiving only hides a study; it changes nothing about its record."
+              }
+            >
+              {showArchived ? "Active studies" : "Archive"}
+            </Button>
+            <Button asChild>
+              <Link to="/studies/new">New study</Link>
+            </Button>
+          </div>
         }
       />
 
       <Card>
         <CardHeader>
-          <CardTitle>All studies</CardTitle>
+          <CardTitle>{showArchived ? "Archived studies" : "All studies"}</CardTitle>
           <CardDescription>
             {studies.data
-              ? `${studies.data.length} total · refreshing every 5s`
+              ? `${studies.data.length} ${showArchived ? "archived" : "total"} · refreshing every 5s`
               : "Loading…"}
           </CardDescription>
         </CardHeader>
@@ -74,23 +90,37 @@ export default function DashboardPage() {
             </ul>
           ) : !studies.data || studies.data.length === 0 ? (
             <div className="p-6">
-              <EmptyState
-                title="No studies yet"
-                description="Start one to begin intake — upload the application and protocol, and the pipeline picks it up from there."
-                action={
-                  <Button asChild>
-                    <Link to="/studies/new">New study</Link>
-                  </Button>
-                }
-              />
+              {showArchived ? (
+                <EmptyState
+                  title="Nothing archived"
+                  description="Archiving tidies a study out of the list without changing its record. Anything you archive appears here, and can be restored in one click."
+                />
+              ) : (
+                <EmptyState
+                  title="No studies yet"
+                  description="Start one to begin intake — upload the application and protocol, and the pipeline picks it up from there."
+                  action={
+                    <Button asChild>
+                      <Link to="/studies/new">New study</Link>
+                    </Button>
+                  }
+                />
+              )}
             </div>
           ) : (
             <ul className="divide-y divide-border">
               {studies.data.map((s) => (
-                <li key={s.id}>
+                <li
+                  key={s.id}
+                  className="flex items-center gap-2 pr-3 transition-colors hover:bg-muted/60"
+                >
+                  {/* The archive control sits OUTSIDE the link. A <button>
+                      nested in an <a> is ambiguous to click and invalid HTML;
+                      keeping them siblings means neither steals the other's
+                      target. */}
                   <Link
                     to={`/studies/${s.id}`}
-                    className="flex items-center justify-between gap-4 p-4 transition-colors hover:bg-muted/60"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-4 p-4"
                   >
                     <div className="min-w-0">
                       <div className="truncate text-base font-medium">
@@ -112,6 +142,21 @@ export default function DashboardPage() {
                       </Badge>
                     </div>
                   </Link>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={archive.isPending}
+                    onClick={() =>
+                      archive.mutate({ id: s.id, archived: !showArchived })
+                    }
+                    title={
+                      showArchived
+                        ? "Restore this study to the active list"
+                        : "Hide this study from the list. Reversible, and it changes nothing about the study itself."
+                    }
+                  >
+                    {showArchived ? "Restore" : "Archive"}
+                  </Button>
                 </li>
               ))}
             </ul>

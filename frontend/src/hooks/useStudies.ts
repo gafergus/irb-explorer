@@ -22,11 +22,44 @@ async function jsonOrThrow<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function useStudies() {
+/**
+ * The studies list. `archived` switches to the archive instead.
+ *
+ * The two sets are disjoint on the server, so this is a different list rather
+ * than a filter over one — which is why the query key includes the flag.
+ */
+export function useStudies(archived = false) {
   return useQuery({
-    queryKey: ["studies"],
-    queryFn: async () => jsonOrThrow<StudySummary[]>(await fetch(API)),
+    queryKey: ["studies", { archived }],
+    queryFn: async () =>
+      jsonOrThrow<StudySummary[]>(
+        await fetch(`${API}?archived=${archived ? "true" : "false"}`),
+      ),
     refetchInterval: 5000,
+  });
+}
+
+/**
+ * Archive or restore a study.
+ *
+ * Archiving hides a study from the list and nothing else. It is NOT closing:
+ * closing a study anchors the 3-year retention clock and eventually purges
+ * its documents, whereas this is reversible and touches no regulatory state.
+ */
+export function useArchiveStudy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, archived }: { id: string; archived: boolean }) =>
+      jsonOrThrow<StudyDetail>(
+        await fetch(`${API}/${id}/${archived ? "archive" : "unarchive"}`, {
+          method: "POST",
+        }),
+      ),
+    onSuccess: (_data, { id }) => {
+      // Both lists change: the study leaves one and joins the other.
+      qc.invalidateQueries({ queryKey: ["studies"] });
+      qc.invalidateQueries({ queryKey: ["studies", id] });
+    },
   });
 }
 

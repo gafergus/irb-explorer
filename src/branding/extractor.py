@@ -12,11 +12,29 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-_BROWSER_MSG = (
-    "The headless browser required for branding extraction could not be started. "
-    "Branding extraction is unavailable in this build — install a working browser "
-    "(e.g. `playwright install chromium`) or run the wizard from the server build."
-)
+def _browser_msg() -> str:
+    """What to tell the analyst, based on what is actually wrong.
+
+    The old message was one fixed string for three different failures, and it
+    was wrong in the most common case. It read "install a working browser",
+    but in the signed .app the browser was never the problem: the bundled
+    `node` driver was signed with the hardened runtime and no entitlements, so
+    V8 could not allocate executable memory and node died before it ever
+    looked for a browser. An analyst told to install a browser had no way to
+    fix that, and no reason to suspect it.
+
+    Now the missing-browser case says so and can be actioned from the wizard;
+    anything else is reported as what it is.
+    """
+    from branding.browser_install import browser_is_installed, install_hint
+
+    if not browser_is_installed():
+        return install_hint()
+    return (
+        "The headless browser is installed but could not be started. This is "
+        "usually a packaging problem rather than anything you can fix from "
+        "here — please report it with the application logs."
+    )
 
 
 class BrandingBrowserUnavailable(RuntimeError):
@@ -40,7 +58,7 @@ def render_page(url: str, *, timeout_ms: int = 20_000) -> RenderResult:
     try:
         from playwright.sync_api import sync_playwright
     except Exception as exc:  # noqa: BLE001 - import may fail in a slim build
-        raise BrandingBrowserUnavailable(_BROWSER_MSG) from exc
+        raise BrandingBrowserUnavailable(_browser_msg()) from exc
 
     # Start the driver explicitly so a driver-launch crash (the frozen-app OOM)
     # becomes a clean BrandingBrowserUnavailable rather than an opaque error.
@@ -48,13 +66,13 @@ def render_page(url: str, *, timeout_ms: int = 20_000) -> RenderResult:
         pw_mgr = sync_playwright()
         pw = pw_mgr.__enter__()
     except Exception as exc:  # noqa: BLE001 - driver process failed to start
-        raise BrandingBrowserUnavailable(_BROWSER_MSG) from exc
+        raise BrandingBrowserUnavailable(_browser_msg()) from exc
 
     try:
         try:
             browser = pw.chromium.launch()
         except Exception as exc:  # noqa: BLE001 - no browser binary / launch failed
-            raise BrandingBrowserUnavailable(_BROWSER_MSG) from exc
+            raise BrandingBrowserUnavailable(_browser_msg()) from exc
         try:
             context = browser.new_context(viewport={"width": 1280, "height": 800})
             page = context.new_page()
