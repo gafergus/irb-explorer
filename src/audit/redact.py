@@ -129,6 +129,12 @@ REVIEWED_SAFE_KEYS = frozenset(
         # above, so a redacted export keeps the fact and the numbers and drops
         # the prose — which is the right split: "a kit shipped at 2.1:1
         # against a 4.5:1 threshold" is the auditable claim.
+        # brand.browser_install (2026-08-16). `ok` is a boolean; `detail` is a
+        # fixed message from branding/browser_install.py describing the
+        # download outcome — never a URL, a path the operator typed, or
+        # anything derived from a submission.
+        "ok",
+        "detail",
         "contrast_overridden",
         "failing_tokens",
         "ratios",

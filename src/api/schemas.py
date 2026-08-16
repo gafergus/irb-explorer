@@ -311,6 +311,10 @@ class StudySummary(BaseModel):
     current_stage: str | None
     created_at: datetime
     updated_at: datetime
+    #: Set when the study is archived (hidden from the list). Distinct from
+    #: `closed_at`, which is the regulatory retention anchor — see
+    #: db.models.Study.archived_at.
+    archived_at: datetime | None = None
 
 
 class SubmissionOut(BaseModel):

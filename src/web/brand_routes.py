@@ -85,6 +85,52 @@ class ExtractRequest(BaseModel):
     )
 
 
+@router.get("/api/admin/brand/browser")
+def get_browser_status(_enabled: _EnabledAndAdmin) -> dict:
+    """Whether branding extraction has the headless browser it needs.
+
+    The wizard calls this before offering the URL field, so an analyst learns
+    a 90 MB download is pending BEFORE typing their institution's address and
+    pressing a button that fails.
+    """
+    from branding.browser_install import browser_is_installed, browsers_dir
+
+    installed = browser_is_installed()
+    return {
+        "installed": installed,
+        "path": str(browsers_dir()),
+        "detail": (
+            "Ready."
+            if installed
+            else (
+                "Branding extraction needs a headless browser. This is a "
+                "one-time download of about 90 MB."
+            )
+        ),
+    }
+
+
+@router.post("/api/admin/brand/browser/install")
+def post_browser_install(_enabled: _EnabledAndAdmin) -> dict:
+    """Download the headless browser. Idempotent; safe to retry.
+
+    Synchronous on purpose. It is a one-time setup step an analyst is sitting
+    in front of, and a background task would need progress plumbing to tell
+    them anything useful — whereas a request that returns when it is done
+    tells them exactly that.
+    """
+    from branding.browser_install import install_browser
+
+    result = install_browser()
+    record_event(
+        event_type="brand.browser_install",
+        payload={"ok": result.ok, "detail": result.detail[:200]},
+    )
+    if not result.ok:
+        raise HTTPException(status_code=503, detail=result.detail)
+    return {"ok": True, "detail": result.detail}
+
+
 @router.post("/api/admin/brand/extract")
 def post_extract(
     req: ExtractRequest, bg: BackgroundTasks, _enabled: _EnabledAndAdmin, current_user: _Admin

@@ -88,10 +88,20 @@ def create_study(
 @router.get("", response_model=list[StudySummary])
 def list_studies(
     session: Session = Depends(get_session),
+    archived: bool = False,
 ) -> list[StudySummary]:
-    studies = (
-        session.query(Study).order_by(Study.created_at.desc()).all()
+    """The studies list. ``archived=true`` returns the archive instead.
+
+    The two sets are disjoint, deliberately: an archived study is out of the
+    way, and a list that showed both would defeat the point of archiving it.
+    """
+    query = session.query(Study)
+    query = (
+        query.filter(Study.archived_at.is_not(None))
+        if archived
+        else query.filter(Study.archived_at.is_(None))
     )
+    studies = query.order_by(Study.created_at.desc()).all()
     out: list[StudySummary] = []
     for s in studies:
         # current stage is derived from the latest open submission's stages
@@ -112,9 +122,62 @@ def list_studies(
                 current_stage=current_stage,
                 created_at=s.created_at,
                 updated_at=s.updated_at,
+                archived_at=s.archived_at,
             )
         )
     return out
+
+
+@router.post("/{study_id}/archive", response_model=StudyDetail)
+def archive_study(
+    study_id: str,
+    session: Session = Depends(get_session),
+    user: AuthUser = Depends(get_current_user),
+) -> StudyDetail:
+    """Hide a study from the list. Reversible; changes nothing else.
+
+    NOT the same as closing it. Closing anchors the retention clock (SME ask
+    G4) and eventually purges documents; archiving is housekeeping and touches
+    no stage, determination or clock. Idempotent — archiving an archived study
+    is a no-op rather than an error, because the button may be clicked twice.
+    """
+    study = session.get(Study, study_id)
+    if study is None:
+        raise HTTPException(status_code=404, detail="study not found")
+    if study.archived_at is None:
+        study.archived_at = datetime.utcnow()
+        record_event(
+            event_type="study.archived",
+            user_id=user.email,
+            payload={"study_id": study.id},
+            session=session,
+        )
+        session.commit()
+        session.refresh(study)
+    return get_study(study_id, session)
+
+
+@router.post("/{study_id}/unarchive", response_model=StudyDetail)
+def unarchive_study(
+    study_id: str,
+    session: Session = Depends(get_session),
+    user: AuthUser = Depends(get_current_user),
+) -> StudyDetail:
+    """Return an archived study to the list. Idempotent."""
+    study = session.get(Study, study_id)
+    if study is None:
+        raise HTTPException(status_code=404, detail="study not found")
+    if study.archived_at is not None:
+        study.archived_at = None
+        record_event(
+            event_type="study.unarchived",
+            user_id=user.email,
+            payload={"study_id": study.id},
+            session=session,
+        )
+        session.commit()
+        session.refresh(study)
+    return get_study(study_id, session)
 
 
 @router.get("/{study_id}", response_model=StudyDetail)

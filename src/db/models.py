@@ -219,6 +219,19 @@ class Study(Base):
     )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    #: Archived = hidden from the studies list, and nothing else.
+    #:
+    #: DELIBERATELY NOT `closed_at`, and the distinction matters. Closing a
+    #: study is a REGULATORY act: it anchors the retention clock (SME ask G4 —
+    #: "retain 3 years after the study closes", 45 CFR 46.115(b)), after which
+    #: the sweeper begins tombstoning documents. Archiving is housekeeping —
+    #: an analyst tidying a long list. If the two shared a column, tidying up
+    #: would silently start deleting evidence three years later.
+    #:
+    #: So archiving touches no stage, no determination, no retention clock. It
+    #: is reversible with one click and leaves the record exactly as it was.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
     submissions: Mapped[list["Submission"]] = relationship(
         back_populates="study", cascade="all, delete-orphan"
     )
