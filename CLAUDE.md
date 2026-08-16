@@ -164,7 +164,8 @@ Migrations chain `0001 → 0007 → 0009 (branding) →
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
 → 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop
 → 0017_local_auth → 0018_audit_chain → … → 0023_example_sets → 0024_study_archive
-→ 0025_finding_clarification → 0026_document_removal`
+→ 0025_finding_clarification → 0026_document_removal
+→ 0027_clarification_letters`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -326,6 +327,19 @@ audit trail records both the draft creation and the analyst's confirmation
 as separate `audit_events` rows. There is no code path that exports or
 sends a letter without a confirmation event in the DB.
 
+The PI clarification letter (`src/letters/clarification.py`,
+`pi_clarification.md`) follows the same rule and lives in its own table
+(`clarification_letters`, migration 0027) rather than in
+`determination_letters` — that FK is NOT NULL, and this letter has no
+determination behind it *because that is the point*. Nothing has been
+determined; the analyst is asking a question so that something can be. It
+therefore carries the analyst's question, never the finding text, and says on
+its face that it is not a determination.
+
+Asking is the analyst's choice of route: the question box on a finding, or
+the letter. Both read the same `findings.clarification_request`, so neither
+is a second place to write the question down.
+
 This rule extends to MVP and forever:
 
 - `src/letters/generator.py` writes `determination_letters` rows with
@@ -482,6 +496,8 @@ When you add a stage transition (any code path that flips
 `study.closed`, `review.check_ran`, `review.check_failed`,
 `review.run_failed`, `review.required_docs_checked`,
 `review.finding_dispositioned`, `review.finding_reopened`,
+`review.clarification_letter_drafted`,
+`review.clarification_letter_confirmed`,
 `determination.outcome_chosen`,
 `study.document_removed`, `admin.document_restored`,
 `stage.applicability_activated`, `stage.applicability_short_circuit`,

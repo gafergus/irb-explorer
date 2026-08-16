@@ -1011,6 +1011,38 @@ class Revision(Base):
     determination: Mapped["Determination"] = relationship(back_populates="revisions")
 
 
+class ClarificationLetter(Base):
+    """A letter to the PI carrying the review's open questions.
+
+    ``confirmed_at`` null ⇒ **draft**, the same rule as every other letter
+    here: no code path exports one before an analyst confirms it.
+
+    Its own table rather than a ``determination_letters`` row, because that
+    table's ``determination_id`` is NOT NULL and this letter has no
+    determination behind it — which is the point. Nothing has been determined;
+    the analyst is asking a question so that something can be. A letter that
+    implied the Board had concluded something it has not is the one thing this
+    letter must never do.
+    """
+
+    __tablename__ = "clarification_letters"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id"), index=True, nullable=False
+    )
+    template_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    rendered_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    token_values: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    #: The findings this letter asks about, so each question ties back to the
+    #: check it came from without re-deriving it later.
+    finding_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    confirmed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    blob_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class DeterminationLetter(Base):
     """A rendered determination letter. ``confirmed_at`` null ⇒ **draft**.
 

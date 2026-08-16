@@ -1104,6 +1104,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions/{submission_id}/review/clarification-letter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Clarification Letter
+         * @description The current letter (draft or issued) and how many questions are open.
+         */
+        get: operations["get_clarification_letter_api_submissions__submission_id__review_clarification_letter_get"];
+        put?: never;
+        /**
+         * Draft Clarification Letter
+         * @description Draft the letter from every finding awaiting PI clarification.
+         *
+         *     A draft, never an issue — `confirmed_at` stays null until the analyst
+         *     confirms (CLAUDE.md: letters are drafts until confirmed).
+         */
+        post: operations["draft_clarification_letter_api_submissions__submission_id__review_clarification_letter_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/review/clarification-letter/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Clarification Letter
+         * @description Issue the drafted letter.
+         *
+         *     This is the explicit analyst action the draft-then-confirm rule requires,
+         *     and it is recorded as its own audit event — the draft and the issue are
+         *     two separate facts about who did what.
+         */
+        post: operations["confirm_clarification_letter_api_submissions__submission_id__review_clarification_letter_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/submissions/{submission_id}/determination/run": {
         parameters: {
             query?: never;
@@ -2027,6 +2078,42 @@ export interface components {
             head_hash: string;
             /** Seq */
             seq: number;
+        };
+        /**
+         * ClarificationLetterOut
+         * @description A drafted or issued PI clarification letter.
+         *
+         *     `confirmed_at` null means draft. Nothing exports a draft.
+         */
+        ClarificationLetterOut: {
+            /** Id */
+            id: string;
+            /** Submission Id */
+            submission_id: string;
+            /** Template Id */
+            template_id: string;
+            /** Rendered Markdown */
+            rendered_markdown: string;
+            /** Finding Ids */
+            finding_ids: string[];
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * ClarificationLetterState
+         * @description What the Stage 4 panel needs to offer the letter, or explain why not.
+         */
+        ClarificationLetterState: {
+            /** Submission Id */
+            submission_id: string;
+            /** Open Question Count */
+            open_question_count: number;
+            letter: components["schemas"]["ClarificationLetterOut"] | null;
         };
         /** ConfirmRequest */
         ConfirmRequest: {
@@ -6052,6 +6139,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_clarification_letter_api_submissions__submission_id__review_clarification_letter_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClarificationLetterState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_clarification_letter_api_submissions__submission_id__review_clarification_letter_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClarificationLetterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_clarification_letter_api_submissions__submission_id__review_clarification_letter_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClarificationLetterOut"];
                 };
             };
             /** @description Validation Error */

@@ -82,15 +82,24 @@ def observed() -> set[tuple[str, str, str]]:
     return found
 
 
-def test_template_discovery_finds_all_six() -> None:
-    """Guard the discovery filter itself — a broken regex would vacuously pass."""
+def test_template_discovery_finds_every_template() -> None:
+    """Guard the discovery filter itself — a broken regex would vacuously pass.
+
+    Pinned by name rather than by count, so adding a template is a deliberate
+    edit here: every letter this system can send has to pass the vocabulary
+    lint below, and a template that slipped past discovery would be the one
+    letter nobody checked.
+    """
     assert {p.name for p in _template_files()} == {
+        # Stage 5 determinations.
         "approved.md",
         "contingent.md",
         "deferred_disapproved.md",
         "nhsr.md",
         "not_engaged.md",
         "not_research.md",
+        # Stage 4 — asks the PI a question; carries no determination.
+        "pi_clarification.md",
     }
 
 
