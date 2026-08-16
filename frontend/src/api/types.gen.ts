@@ -1028,6 +1028,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions/{submission_id}/review/findings/{finding_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Finding Endpoint
+         * @description Undo a disposition, returning the finding to `pending`.
+         *
+         *     Dispositions used to be permanent: one click and the finding could never
+         *     be revisited, which made a mis-click unrecoverable and made
+         *     `needs_pi_clarification` a trap — it left the check unresolved, so the
+         *     review could not complete either.
+         *
+         *     Nothing is erased. The original disposition event stays in the trail, this
+         *     writes `review.finding_reopened` naming the status being undone, and a
+         *     later re-disposition writes its own. The record gains a step rather than
+         *     losing one.
+         */
+        post: operations["reopen_finding_endpoint_api_submissions__submission_id__review_findings__finding_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/submissions/{submission_id}/determination/run": {
         parameters: {
             query?: never;
@@ -1433,6 +1463,55 @@ export interface paths {
         put?: never;
         /** Submit For Review */
         post: operations["submit_for_review_api_studies__study_id__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Browser Status
+         * @description Whether branding extraction has the headless browser it needs.
+         *
+         *     The wizard calls this before offering the URL field, so an analyst learns
+         *     a 90 MB download is pending BEFORE typing their institution's address and
+         *     pressing a button that fails.
+         */
+        get: operations["get_browser_status_api_admin_brand_browser_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/browser/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Browser Install
+         * @description Download the headless browser. Idempotent; safe to retry.
+         *
+         *     Synchronous on purpose. It is a one-time setup step an analyst is sitting
+         *     in front of, and a background task would need progress plumbing to tell
+         *     them anything useful — whereas a request that returns when it is done
+         *     tells them exactly that.
+         */
+        post: operations["post_browser_install_api_admin_brand_browser_install_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2304,6 +2383,8 @@ export interface components {
             modified_text?: string | null;
             /** Modified Severity */
             modified_severity?: ("major" | "minor") | null;
+            /** Clarification Request */
+            clarification_request?: string | null;
         };
         /**
          * FindingOut
@@ -2332,6 +2413,8 @@ export interface components {
             finding_text: string;
             /** Modified Text */
             modified_text: string | null;
+            /** Clarification Request */
+            clarification_request?: string | null;
             /** Evidence Excerpt */
             evidence_excerpt: string | null;
             /** Citation Section Id */
@@ -2347,6 +2430,14 @@ export interface components {
             created_at: string;
             /** Lint Flags */
             lint_flags?: components["schemas"]["LintFlagOut"][];
+        };
+        /**
+         * FindingReopenIn
+         * @description Undo a disposition. Optional note on why.
+         */
+        FindingReopenIn: {
+            /** Reason */
+            reason?: string | null;
         };
         /** GateDecisionIn */
         GateDecisionIn: {
@@ -5697,6 +5788,46 @@ export interface operations {
             };
         };
     };
+    reopen_finding_endpoint_api_submissions__submission_id__review_findings__finding_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                finding_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FindingReopenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_api_submissions__submission_id__determination_run_post: {
         parameters: {
             query?: never;
@@ -6540,6 +6671,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_browser_status_api_admin_brand_browser_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    post_browser_install_api_admin_brand_browser_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

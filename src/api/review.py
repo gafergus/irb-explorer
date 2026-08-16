@@ -62,6 +62,7 @@ from db.models import (
 from db.session import get_session
 from review.constants import REQUIRED_DOCS_CHECK_ID
 from review.decisions import (
+    reopen_finding,
     FindingAlreadyDecidedError,
     FindingDecisionError,
     FindingNotFoundError,
@@ -87,6 +88,16 @@ class FindingDispositionIn(BaseModel):
     reason_code: str | None = None
     modified_text: str | None = None
     modified_severity: Literal["major", "minor"] | None = None
+    #: Required for `needs_clarification`: what to ask the investigator.
+    clarification_request: str | None = None
+
+
+class FindingReopenIn(BaseModel):
+    """Undo a disposition. Optional note on why."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = None
 
 
 def _finding_out(finding: Finding, *, lint_enabled: bool) -> FindingOut:
@@ -283,6 +294,7 @@ def disposition_finding(
             reason_code=body.reason_code,
             modified_text=body.modified_text,
             modified_severity=body.modified_severity,
+            clarification_request=body.clarification_request,
             user_id=user.email,
             user_id_fk=user.id,
         )
@@ -296,5 +308,45 @@ def disposition_finding(
     # Re-lint after the disposition: an analyst who supplied modified_text
     # should see flags on their own replacement immediately, not on the model
     # text they just superseded.
+    lint_enabled = cast(StyleSettings, get_group(SettingsGroup.STYLE)).lint_enabled
+    return _finding_out(finding, lint_enabled=lint_enabled)
+
+
+@router.post(
+    "/submissions/{submission_id}/review/findings/{finding_id}/reopen",
+    response_model=FindingOut,
+)
+def reopen_finding_endpoint(
+    submission_id: str,
+    finding_id: str,
+    body: FindingReopenIn,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    session: Session = Depends(get_session),
+) -> FindingOut:
+    """Undo a disposition, returning the finding to `pending`.
+
+    Dispositions used to be permanent: one click and the finding could never
+    be revisited, which made a mis-click unrecoverable and made
+    `needs_pi_clarification` a trap — it left the check unresolved, so the
+    review could not complete either.
+
+    Nothing is erased. The original disposition event stays in the trail, this
+    writes `review.finding_reopened` naming the status being undone, and a
+    later re-disposition writes its own. The record gains a step rather than
+    losing one.
+    """
+    _require_submission(session, submission_id)
+    try:
+        finding = reopen_finding(
+            session,
+            submission_id=submission_id,
+            finding_id=finding_id,
+            reason=body.reason,
+            user_id=user.email,
+            user_id_fk=user.id,
+        )
+    except FindingNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    session.commit()
     lint_enabled = cast(StyleSettings, get_group(SettingsGroup.STYLE)).lint_enabled
     return _finding_out(finding, lint_enabled=lint_enabled)

@@ -411,7 +411,14 @@ def test_disposition_needs_clarification_then_redisposition_200(
     path = f"/api/submissions/{sub_id}/review/findings/{finding_id}/disposition"
 
     r1 = client.post(
-        path, json={"action": "needs_clarification", "reason_code": "evidence_insufficient"}
+        path,
+        json={
+            "action": "needs_clarification",
+            "reason_code": "evidence_insufficient",
+            # Required since 2026-08-16: the status used to be a dead end with
+            # nowhere to write what was being asked.
+            "clarification_request": "Which team members will obtain consent?",
+        },
     )
     assert r1.status_code == 200, r1.text
     assert r1.json()["status"] == "needs_pi_clarification"
