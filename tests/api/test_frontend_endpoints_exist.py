@@ -166,9 +166,33 @@ def test_the_route_table_is_populated() -> None:
     endpoint and none of them is the problem.
     """
     table = _route_table()
-    assert len(table) > 50, (
+    if len(table) > 50:
+        return
+
+    # CI reported 4 routes — a bare FastAPI, as if no include_router ran —
+    # while the same commit gives 100+ locally. These are the facts that
+    # separate the candidate explanations: a different `app` module on the
+    # path, routers that are themselves empty, or an import that resolved
+    # twice under two names.
+    import sys
+
+    import app as app_module
+    from api.admin import router as admin_router
+    from api.auth import router as auth_router
+    from api.studies import router as studies_router
+
+    raise AssertionError(
         f"only {len(table)} routes registered; create_app() is not returning "
-        f"the real app. Sample: {['/'.join(s) for s, _ in table[:10]]}"
+        f"the real app.\n"
+        f"  routes:        {['/'.join(s) for s, _ in table[:10]]}\n"
+        f"  app module:    {getattr(app_module, '__file__', '?')}\n"
+        f"  create_app:    {getattr(create_app, '__module__', '?')} "
+        f"{getattr(getattr(create_app, '__code__', None), 'co_filename', '?')}\n"
+        f"  router sizes:  admin={len(admin_router.routes)} "
+        f"auth={len(auth_router.routes)} studies={len(studies_router.routes)}\n"
+        f"  sys.path[:6]:  {sys.path[:6]}\n"
+        f"  dup modules:   "
+        f"{[k for k in sys.modules if k.endswith('api.studies') or k == 'app']}"
     )
 
 

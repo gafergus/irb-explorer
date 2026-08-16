@@ -291,6 +291,10 @@ def _preflight(
         kind
         for (kind,) in session.query(Document.kind)
         .filter(Document.submission_id == submission_id)
+        # A removed document counts as missing, because it is: it is out of
+        # the submission text this review reads. Counting it as present would
+        # let the review claim coverage from something the model never saw.
+        .filter(Document.removed_at.is_(None))
         .all()
     ]
     return submission.triage_classification, attached_kinds

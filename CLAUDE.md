@@ -157,13 +157,14 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**944 tests passing** (one skips until `make fixtures` downloads the binary
-fixtures; frontend: 41 vitest tests).
+**Tests passing** (one skips until `make fixtures` downloads the binary
+fixtures; frontend: 49 vitest tests).
 Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
 → 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop
-→ 0017_local_auth → 0018_audit_chain`
+→ 0017_local_auth → 0018_audit_chain → … → 0023_example_sets → 0024_study_archive
+→ 0025_finding_clarification → 0026_document_removal`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -194,6 +195,43 @@ mistaken for settled and not left as a phantom ask:
   (Privacy), macOS microphone policy and ML-pack distribution (IT), and
   the signal consent clause (counsel — engineering has drafted one in
   `src/telemetry/consent_clause.py`, marked as needing review).
+
+## Long-running stages report progress, and claim their run
+
+Both run endpoints return `{"status": "queued"}` and do the work in a
+BackgroundTask. `src/run_progress.py` is what makes that visible, and it
+answers two questions from two sources on purpose:
+
+- **Position** ("6 of 11") comes from the database — each check writes its row
+  as it finishes, so the count survives a restart and cannot drift from what
+  is actually on disk.
+- **Liveness** ("a worker is on this right now") is in-process, because that
+  is what the fact is. A row count cannot tell a live run from one that died
+  halfway. Being in-process means it is lost on restart, which reads as "not
+  running" — the truthful answer for work that is no longer happening.
+
+`progress.begin()` is also the fix for the double-POST race both endpoints
+used to document: the claim and the check happen under one lock, so a second
+click gets a 409 instead of queueing a duplicate set of LLM calls. Every
+runner must release in a `finally` — a stuck claim turns a transient provider
+failure into a permanent block.
+
+## Documents are removed, never deleted
+
+An analyst can take a document off a study; it goes to Admin → Documents,
+where an admin can restore it. `documents.removed_at` is the state.
+
+A document that was in front of the model when a finding was made is part of
+why that finding says what it says, so the row and the bytes both stay. What
+removal changes is what the product *reads*, and the three read paths must
+move together — `submission_text.py`, the required-docs check in
+`review/runner.py`, and the requirements gaps in `api/triage.py`. A removed
+document counts as **missing**, because it is: counting it as present would
+let a review claim coverage from something the model never saw.
+
+Removal is not retention. The sweeper still purges a removed document's blobs
+on schedule (`test_removal_does_not_exempt_a_document_from_retention` pins
+this) — retention governs how long data is kept, not who can see it.
 
 ## The 6-Stage Architecture
 
@@ -443,7 +481,9 @@ When you add a stage transition (any code path that flips
 `triage.proposed`, `triage.run_failed`, `triage.classified`,
 `study.closed`, `review.check_ran`, `review.check_failed`,
 `review.run_failed`, `review.required_docs_checked`,
-`review.finding_dispositioned`, `determination.outcome_chosen`,
+`review.finding_dispositioned`, `review.finding_reopened`,
+`determination.outcome_chosen`,
+`study.document_removed`, `admin.document_restored`,
 `stage.applicability_activated`, `stage.applicability_short_circuit`,
 `stage.applicability_override`).
 Branding events follow the same pattern: `brand.extract_started`,

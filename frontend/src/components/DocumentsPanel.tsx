@@ -10,7 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { useAttachDocument } from "@/hooks/useStudies";
+import { useAttachDocument, useRemoveDocument } from "@/hooks/useStudies";
 import { cn } from "@/lib/utils";
 
 type StudyDetail = components["schemas"]["StudyDetail"];
@@ -70,8 +70,13 @@ export function DocumentsPanel({ study }: Props) {
   const docs = submission?.documents ?? [];
 
   const attach = useAttachDocument(study.id);
+  const remove = useRemoveDocument(study.id);
   const [kind, setKind] = useState("protocol");
   const fileRef = useRef<HTMLInputElement>(null);
+  //: Which document is mid-confirmation. Removal changes what the model
+  //: reads, so it asks first rather than acting on one click.
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
 
   return (
     <Card>
@@ -80,7 +85,7 @@ export function DocumentsPanel({ study }: Props) {
         <CardDescription>
           {isDraft
             ? "Attach documents to this draft study. Each file parses + de-identifies in the background."
-            : "Read-only — the study is active. New documents require an amendment."}
+            : "The study is active — new documents require an amendment. Documents can still be removed."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -163,15 +168,83 @@ export function DocumentsPanel({ study }: Props) {
                       {new Date(d.created_at).toLocaleTimeString()}
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <Pill
                       label="parse"
                       value={d.parse_status}
                       done={parseDone}
                     />
                     <Pill label="de-id" value={d.deid_status} done={deidDone} />
+                    {confirming !== d.id && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+                        title="Remove this document from the study"
+                        onClick={() => {
+                          setConfirming(d.id);
+                          setReason("");
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    )}
                   </div>
                 </div>
+
+                {/* Confirmation. Removal takes the document out of the text
+                 *  the model reads and out of the required-docs check, so it
+                 *  is worth a sentence and a reason rather than one click. */}
+                {confirming === d.id && (
+                  <div className="mt-3 space-y-2 rounded-md border border-border bg-muted/40 p-3">
+                    <p className="text-xs text-muted-foreground">
+                      This takes the document off the study and out of the text
+                      the review reads. It is not deleted — an admin can see it
+                      in Admin → Documents and restore it.
+                    </p>
+                    <input
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+                      placeholder="Why is it being removed? (optional)"
+                      aria-label="Reason for removing this document"
+                      title="Reason for removing this document"
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={remove.isPending}
+                        onClick={() =>
+                          remove.mutate(
+                            { documentId: d.id, reason: reason.trim() || undefined },
+                            {
+                              onSuccess: () => {
+                                toast.success(`Removed ${d.filename}`);
+                                setConfirming(null);
+                              },
+                              onError: (err) =>
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Remove failed",
+                                ),
+                            },
+                          )
+                        }
+                      >
+                        {remove.isPending ? "Removing…" : "Remove document"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setConfirming(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {(d.parse_error || d.deid_error) && (
                   <div className="mt-3 rounded-md bg-destructive/10 p-2 text-xs text-destructive">
                     {d.parse_error && (

@@ -102,6 +102,35 @@ export function useAttachDocument(id: string) {
   });
 }
 
+/** Take a document off the study — soft, and reversible by an admin.
+ *
+ *  Not a delete. The row and the bytes stay; what changes is what the product
+ *  reads (submission text, required-docs, this list). An admin sees removed
+ *  documents in Admin → Documents and can restore one. */
+export function useRemoveDocument(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      documentId,
+      reason,
+    }: {
+      documentId: string;
+      reason?: string;
+    }) =>
+      jsonOrThrow<DocumentOut>(
+        await fetch(`${API}/${id}/documents/${documentId}/remove`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: reason ?? null }),
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["studies"] });
+      qc.invalidateQueries({ queryKey: ["studies", id] });
+    },
+  });
+}
+
 export function useSubmitForReview(id: string) {
   const qc = useQueryClient();
   return useMutation({
