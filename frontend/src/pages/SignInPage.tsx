@@ -32,7 +32,16 @@ export default function SignInPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/auth/login", {
+      // `/api/auth/local/login`, not `/api/auth/login`. The route is
+      // namespaced because AUTH_MODE decides how sign-in happens: local is
+      // username/password (the desktop app), OIDC is a redirect to the IdP
+      // and has no POST at all. This page is the local one.
+      //
+      // Getting it wrong did not 404. The built SPA is mounted at `/`, and
+      // Starlette's StaticFiles rejects non-GET before the SPA's 404 fallback
+      // runs — so the browser got 405 Method Not Allowed, which points at the
+      // verb, the one part that was correct.
+      const res = await fetch("/api/auth/local/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
