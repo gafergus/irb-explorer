@@ -74,7 +74,18 @@ release_arch() {
   echo "[$label] 1/6 build"
   if [ -z "${REUSE_BUILD:-}" ] || [ ! -d "$app" ]; then
     if [ "$arch" = arm64 ]; then
-      rm -rf build dist
+      # Clear the .app build products ONLY.
+      #
+      # This used to be `rm -rf build dist`, which also destroyed
+      # dist/ml-packs — where `make build-ml-pack` writes its archives. They
+      # are a different artifact class that happens to share a parent
+      # directory, they take many minutes and hundreds of MB to produce, and
+      # four DMG rebuilds in one afternoon silently deleted a set of them.
+      #
+      # PyInstaller replaces its own output under --noconfirm, so the only
+      # thing the wipe bought was tidiness, at the price of eating unrelated
+      # work that lived next door.
+      rm -rf build "$dist/IRB Explorer.app" "$dist/IRB Explorer"
       .venv/bin/pyinstaller "IRB Explorer.spec" --clean --noconfirm \
         --distpath dist --workpath build
     else
