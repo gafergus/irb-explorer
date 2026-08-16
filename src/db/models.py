@@ -296,6 +296,22 @@ class Document(Base):
     retention_purged_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
+    #: Set when an analyst removes the document from the study.
+    #:
+    #: Soft, not destructive. A document that was in front of the model when a
+    #: finding was made is part of why that finding says what it says, so the
+    #: bytes and the row both stay and an admin can restore them. What removal
+    #: changes is what the product *reads*: a removed document is out of the
+    #: submission text, out of the required-docs check, and out of the analyst
+    #: view. It is not out of the retention sweeper — retention is about how
+    #: long data is kept, not about who can see it.
+    removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True, index=True
+    )
+    removed_by_user_id: Mapped[str | None] = mapped_column(
+        String(36), nullable=True
+    )
+    removed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     submission: Mapped["Submission"] = relationship(back_populates="documents")
 
