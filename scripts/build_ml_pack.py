@@ -25,10 +25,12 @@ import importlib.machinery
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,7 +43,32 @@ GITHUB_REPO = "gafergus/irb-explorer"
 _EXCLUDE = {"pip", "setuptools", "wheel", "pkg_resources", "_distutils_hack", "distutils-precedence.pth"}
 
 
-@dataclass
+@dataclass(frozen=True)
+class ModelFile:
+    """One weight file fetched into the pack at a fixed path.
+
+    Model weights are not pip packages, so they cannot come from the staging
+    venv. They are downloaded straight into the staging tree at ``dest``,
+    which is the path the runtime looks for — ``feedback/transcribe.py`` and
+    ``kb/embed.py`` both pass an explicit local path and never a model name,
+    because a bare name makes the library reach for the network at runtime and
+    that must never happen inside the app.
+
+    ``url`` MUST pin an immutable revision, not a branch. A tag or ``main``
+    would make the archive's sha256 change under us, and the whole point of
+    :func:`_write_tarball` being byte-reproducible is that the same inputs
+    yield the same checksum — which is what the in-app Download button
+    verifies against.
+    """
+
+    url: str
+    dest: str
+    #: Optional pin, verified after download. Filled in once a build has been
+    #: run and the digest is known; until then the build prints what it got.
+    sha256: str = ""
+
+
+@dataclass(frozen=True)
 class Recipe:
     """How to populate the staging environment for one pack id."""
 
@@ -49,6 +76,8 @@ class Recipe:
     preinstall: list[str] = field(default_factory=list)
     preinstall_index: str = ""
     requirements: list[str] = field(default_factory=list)
+    #: Weight files fetched into the staging tree after pip is done.
+    models: list[ModelFile] = field(default_factory=list)
 
 
 def _recipe(pack_id: str, version: str, target: str) -> Recipe:
@@ -77,6 +106,60 @@ def _recipe(pack_id: str, version: str, target: str) -> Recipe:
                 "https://github.com/explosion/spacy-models/releases/download/"
                 f"en_core_web_lg-{version}/en_core_web_lg-{version}-py3-none-any.whl"
             ]
+        )
+    if pack_id == "whisper-small-en":
+        # faster-whisper is pure Python over ctranslate2; both publish macOS
+        # wheels for arm64 AND x86_64 and pull no torch, which is why dictation
+        # is not an Intel-Mac casualty the way docling is.
+        #
+        # Weights come from Systran, who maintain the reference faster-whisper
+        # conversions. Several third-party "-int8" repos exist and are smaller,
+        # but they are individual accounts with no provenance; pinning one into
+        # a regulatory tool to save bandwidth is a bad trade. The on-disk model
+        # is float16 and `transcribe.py` opens it with compute_type="int8", so
+        # inference is int8 either way — the quantization happens on load.
+        rev = "d1d751a5f8271d482d14ca55d9e2deeebbae577f"
+        base = f"https://huggingface.co/Systran/faster-whisper-small.en/resolve/{rev}"
+        return Recipe(
+            requirements=["faster-whisper==1.1.0"],
+            # Exactly the four files CTranslate2 opens. `transcribe.py` passes
+            # models/small.en as an explicit path, never a model name.
+            models=[
+                ModelFile(f"{base}/{f}", f"models/small.en/{f}", d)
+                for f, d in {
+                    "config.json": "666a9605530ac1f61fa8177f3702b4dacec9966749e42610839fcc32661d5fae",
+                    "model.bin": "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a",
+                    "tokenizer.json": "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df",
+                    "vocabulary.txt": "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf",
+                }.items()
+            ],
+        )
+    if pack_id == "embed-bge-small":
+        # onnxruntime + tokenizers, no torch — see the catalog note.
+        #
+        # The quantized ONNX export comes from Xenova, whose conversions are
+        # what transformers.js ships against, so they are widely exercised.
+        # BAAI publishes only an fp32 export (126 MB against 32 MB), and the
+        # catalog advertises int8; taking the fp32 would quadruple a download
+        # for a retrieval model whose recall difference is not measurable at
+        # this size. The tokenizer is taken from BAAI, the model's own repo.
+        xen = "ea104dacec62c0de699686887e3f920caeb4f3e3"
+        baai = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+        dest = "models/bge-small-en-v1.5"
+        return Recipe(
+            requirements=["onnxruntime>=1.17,<2", "tokenizers>=0.15,<1"],
+            models=[
+                ModelFile(
+                    f"https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/{xen}/onnx/model_quantized.onnx",
+                    f"{dest}/model.onnx",
+                    "6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4",
+                ),
+                ModelFile(
+                    f"https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/{baai}/tokenizer.json",
+                    f"{dest}/tokenizer.json",
+                    "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+                ),
+            ],
         )
     raise SystemExit(
         f"no build recipe for pack {pack_id!r} — add one to scripts/build_ml_pack.py"
@@ -171,6 +254,71 @@ def _stage(recipe: Recipe, staging: Path, target: str) -> None:
     # Bytecode is regenerated on first import and only bloats the download.
     for cache in staging.rglob("__pycache__"):
         shutil.rmtree(cache, ignore_errors=True)
+
+
+def _ssl_context() -> "ssl.SSLContext":
+    """A verifying SSL context that works on a framework Python.
+
+    python.org builds ship without a usable system CA bundle unless someone
+    has run "Install Certificates.command", so urllib fails with
+    CERTIFICATE_VERIFY_FAILED while pip and curl are fine — pip carries its
+    own bundle and curl uses the system store. Using certifi (already present
+    transitively) makes this script work on a clean machine.
+
+    Verification is never disabled: these downloads become the weights an
+    analyst's dictation and knowledge base run on.
+    """
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
+def _fetch_models(recipe: Recipe, staging: Path) -> None:
+    """Download the pack's weight files into the staging tree.
+
+    Streams to disk — the Whisper model is ~460 MB and does not belong in
+    memory. Verifies any pinned sha256 and prints the digest either way, so
+    the first build of a new recipe tells you what to pin.
+    """
+    for model in recipe.models:
+        dest = staging / model.dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        print(f"  fetching {model.dest} …", flush=True)
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(model.url, timeout=120, context=_ssl_context()) as response:
+            with open(dest, "wb") as fh:
+                while chunk := response.read(1 << 20):
+                    digest.update(chunk)
+                    fh.write(chunk)
+        got = digest.hexdigest()
+        size_mb = dest.stat().st_size / (1024 * 1024)
+        if model.sha256 and got != model.sha256:
+            raise SystemExit(
+                f"checksum mismatch for {model.dest}\n"
+                f"  expected {model.sha256}\n  got      {got}\n"
+                "The upstream file changed under a pinned revision, which "
+                "should be impossible — do not ship this pack."
+            )
+        pinned = "verified" if model.sha256 else f"UNPINNED sha256 {got}"
+        print(f"    {size_mb:.0f} MB  {pinned}")
+
+
+def _verify_models(recipe: Recipe, staging: Path) -> None:
+    """Every declared weight file must exist and be non-empty.
+
+    Cheap, and it catches the failure mode this project keeps hitting: an
+    artifact that installs cleanly and then dies at runtime on a missing file.
+    """
+    for model in recipe.models:
+        path = staging / model.dest
+        if not path.is_file() or path.stat().st_size == 0:
+            raise SystemExit(
+                f"{model.dest} is missing or empty in the staged pack — it "
+                "would install and then fail on first use"
+            )
 
 
 def _verify_import(staging: Path, module: str) -> None:
@@ -284,7 +432,10 @@ def main() -> int:
     print(f"Building {args.pack} v{version} for {plat} (running on {_platform_token()})")
     with tempfile.TemporaryDirectory(prefix="mlpack-stage-") as tmp:
         staging = Path(tmp) / "pack"
-        _stage(_recipe(args.pack, version, target), staging, target)
+        recipe = _recipe(args.pack, version, target)
+        _stage(recipe, staging, target)
+        _fetch_models(recipe, staging)
+        _verify_models(recipe, staging)
         if spec.get("import_check"):
             _verify_import(staging, spec["import_check"])
         print("  archiving…", flush=True)
