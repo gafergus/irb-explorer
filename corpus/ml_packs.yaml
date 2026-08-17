@@ -34,14 +34,43 @@ packs:
     sha256: ""
     import_check: docling
 
-  # NO darwin-x86_64 docling entry, deliberately. Upstream publishes no Intel
-  # macOS wheels for this stack: `docling-parse` (a C++ extension) has none at
-  # any version, and PyTorch's last macOS x86_64 build was 2.2.2. A source
-  # build of docling-parse under Rosetta fails. scripts/build_intel_app.sh
-  # already excludes the same ML stack from the Intel .app for this reason.
-  # Because the admin UI lists only entries matching the running platform,
-  # omitting the entry means Intel Macs simply don't see a pack they could
-  # never install. Re-add it if upstream ships Intel wheels.
+  # The Intel pack, and why it lags the arm64 one by ~18 docling releases.
+  #
+  # This entry used to be absent, on the stated grounds that `docling-parse`
+  # "has no Intel macOS wheels at any version". That was wrong: it publishes
+  # macOS x86_64 cp312 wheels through 4.7.2. Verified on 2026-08-17 by
+  # building the stack under Rosetta and parsing a real PDF end to end.
+  #
+  # Three constraints fix the version, and each one was measured:
+  #   * PyTorch's last macOS x86_64 wheel is 2.2.2 (no newer release ships
+  #     one). Every `docling-ibm-models` version asks for `torch>=2.2.2,<3`,
+  #     so 2.2.2 satisfies even the newest — the ceiling is not the blocker
+  #     people assume.
+  #   * `docling-parse` ships Intel wheels only through 4.7.2, and docling
+  #     2.74.0 raised its floor to `docling-parse>=5.3.2`. So 2.73.1 is the
+  #     newest docling that can be built for Intel at all.
+  #   * torch 2.2.2 was compiled against NumPy 1.x. Left to itself the
+  #     resolver installs NumPy 2.5.x, and then `torch.from_numpy` raises
+  #     "Numpy is not available" and docling fails the page with
+  #     "Unable to create tensor" — it imports fine and parses nothing. The
+  #     recipe pins `numpy<2`; see scripts/build_ml_pack.py.
+  #
+  # Raise this version when upstream ships Intel wheels for a newer
+  # docling-parse — nothing else here is holding it back.
+  - id: docling-parser
+    name: High-fidelity document parser (Docling, CPU)
+    description: >-
+      IBM Docling + CPU PyTorch for layout-aware PDF parsing. Enables the
+      'docling' parser backend for higher-fidelity tables and scanned documents.
+      Intel Macs pin docling 2.73.1 — the newest release whose C++ parser
+      publishes x86_64 wheels.
+    kind: parser
+    version: "2.73.1"
+    size_bytes: 0
+    platform: darwin-x86_64
+    url: ""
+    sha256: ""
+    import_check: docling
 
   # Pure-Python model data — one archive works everywhere.
   - id: spacy-en-lg
