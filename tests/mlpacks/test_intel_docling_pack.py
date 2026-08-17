@@ -68,11 +68,20 @@ def test_the_recipe_pins_numpy_below_2() -> None:
     source = BUILDER.read_text()
     intel_branch = source.split('if target == "darwin-x86_64":', 1)[1].split(
         "return Recipe(", 1
-    )[1][:400]
+    )[1][:700]
     assert "numpy<2" in intel_branch, (
-        "the Intel docling recipe must pin numpy<2 or the pack installs "
-        "successfully and cannot parse a single page"
+        "the Intel docling recipe must bound numpy below 2, or the pack "
+        "installs successfully and cannot parse a single page"
     )
+    # WHERE the bound lives is the whole lesson. The first build of this pack
+    # put it in `preinstall`; the requirements install re-resolved and shipped
+    # NumPy 2.5.2 anyway. Only a constraints file survives every pip call.
+    assert "constraints=" in intel_branch, (
+        "numpy<2 must be a constraint, not a preinstall pin — a preinstall "
+        "pin is re-resolved away by the requirements install"
+    )
+    cons = intel_branch.split("constraints=", 1)[1][:80]
+    assert "numpy<2" in cons
 
 
 def test_the_recipe_pins_docling_parse() -> None:

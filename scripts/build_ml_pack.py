@@ -76,6 +76,16 @@ class Recipe:
     preinstall: list[str] = field(default_factory=list)
     preinstall_index: str = ""
     requirements: list[str] = field(default_factory=list)
+    #: Version bounds applied to EVERY pip call in the build.
+    #:
+    #: A pin in ``preinstall`` does not survive: the requirements install is a
+    #: separate `pip install`, it re-resolves, and it will happily upgrade what
+    #: the first call pinned. The Intel docling pack was built exactly once
+    #: that way and shipped NumPy 2.5.2 alongside torch 2.2.2 — 308 MB that
+    #: imported cleanly and could not parse a page. Constraints are the pip
+    #: mechanism that holds across invocations; use this, not ``preinstall``,
+    #: whenever a bound must survive the whole build.
+    constraints: list[str] = field(default_factory=list)
     #: Weight files fetched into the staging tree after pip is done.
     models: list[ModelFile] = field(default_factory=list)
 
@@ -102,8 +112,13 @@ def _recipe(pack_id: str, version: str, target: str) -> Recipe:
             # 4.6.0–4.7.2 publish Intel wheels — the range is wider than the
             # set that can actually install here.
             return Recipe(
-                preinstall=["torch==2.2.2", "torchvision==0.17.2", "numpy<2"],
+                preinstall=["torch==2.2.2", "torchvision==0.17.2"],
                 requirements=[f"docling=={version}", "docling-parse==4.7.2"],
+                # In `constraints`, NOT `preinstall`. Pinning numpy in the
+                # preinstall step is what the first build of this pack did,
+                # and docling's install re-resolved it straight back up to
+                # 2.5.2. Measured on the artifact, not guessed.
+                constraints=["numpy<2"],
             )
         # Same trick as the Dockerfile: satisfy docling's transitive `torch`
         # from the CPU-only index before docling itself resolves.
@@ -246,11 +261,18 @@ def _stage(recipe: Recipe, staging: Path, target: str) -> None:
             if f"{sys.platform}-{got}" != target:
                 raise SystemExit(f"staging venv reports {got}, expected {target} — Rosetta build is not taking")
         _run([*pip, "install", "--quiet", "--upgrade", "pip"])
+        # One constraints file, passed to every install below, so a bound set
+        # for the first call cannot be re-resolved away by the second.
+        cons: list[str] = []
+        if recipe.constraints:
+            cfile = Path(tmp) / "constraints.txt"
+            cfile.write_text("\n".join(recipe.constraints) + "\n")
+            cons = ["-c", str(cfile)]
         if recipe.preinstall:
             index = ["--index-url", recipe.preinstall_index] if recipe.preinstall_index else []
-            _run([*pip, "install", *index, *recipe.preinstall])
+            _run([*pip, "install", *index, *cons, *recipe.preinstall])
         if recipe.requirements:
-            _run([*pip, "install", *recipe.requirements])
+            _run([*pip, "install", *cons, *recipe.requirements])
 
         site = next(venv.glob("lib/python*/site-packages"))
         staging.mkdir(parents=True, exist_ok=True)
