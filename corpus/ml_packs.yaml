@@ -27,7 +27,10 @@ packs:
       IBM Docling + CPU PyTorch for layout-aware PDF parsing. Enables the
       'docling' parser backend for higher-fidelity tables and scanned documents.
     kind: parser
-    version: "2.91.0"
+    # Tracks what the dev venv resolves (2026-08-17). Apple Silicon has no
+    # wheel ceiling to work around — unlike the Intel entry below, which is
+    # held at 2.73.1 by docling-parse's x86_64 wheels.
+    version: "2.120.2"
     size_bytes: 0
     platform: darwin-arm64
     url: ""
