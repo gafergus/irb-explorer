@@ -86,9 +86,24 @@ def _recipe(pack_id: str, version: str, target: str) -> Recipe:
             # PyTorch published its last macOS x86_64 build as 2.2.2 — there is
             # no newer Intel-Mac wheel on any index, so the Intel pack pins it.
             # macOS torch wheels are CPU-only regardless, so no special index.
+            #
+            # `numpy<2` is NOT belt-and-braces. torch 2.2.2 was compiled
+            # against NumPy 1.x; with the NumPy 2.5.x the resolver picks by
+            # default, torch still imports and simple tensor maths still runs,
+            # so a smoke test that only imports it passes. What actually
+            # breaks is the bridge: `torch.from_numpy` and `Tensor.numpy()`
+            # both raise "Numpy is not available", and docling then fails
+            # every page with "Unable to create tensor". A pack that imports
+            # cleanly and parses nothing is the worst possible artifact, so
+            # the pin is load-bearing.
+            #
+            # `docling-parse` is pinned rather than left to the resolver
+            # because docling 2.73.1 asks for `>=4.7.0,<5.0.0` and only
+            # 4.6.0–4.7.2 publish Intel wheels — the range is wider than the
+            # set that can actually install here.
             return Recipe(
-                preinstall=["torch==2.2.2", "torchvision==0.17.2"],
-                requirements=[f"docling=={version}"],
+                preinstall=["torch==2.2.2", "torchvision==0.17.2", "numpy<2"],
+                requirements=[f"docling=={version}", "docling-parse==4.7.2"],
             )
         # Same trick as the Dockerfile: satisfy docling's transitive `torch`
         # from the CPU-only index before docling itself resolves.
