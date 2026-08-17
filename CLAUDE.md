@@ -458,6 +458,60 @@ Wired into code, not prompt-discipline:
   refreshable via [`scripts/refresh_corpus.py`](scripts/refresh_corpus.py)
   (which uses the eCFR MCP).
 
+## Dependencies: the dev venv tracks what CI resolves
+
+Nothing is pinned, so `pip install -e ".[dev]"` resolves to whatever is
+current — and a venv built months ago is not that. On 2026-08-17 the two were
+97 packages apart, and one of those gaps cost a day: FastAPI moved 0.136 ->
+0.141, `include_router` stopped copying routes onto the app and started
+appending one opaque `_IncludedRouter`, and a test that walked `app.routes`
+concluded the app served nothing. It failed only in CI, which made it look
+like 68 broken endpoints instead of one changed API.
+
+To re-align a stale venv:
+
+```bash
+.venv/bin/pip install --upgrade --upgrade-strategy eager -e ".[dev]"
+.venv/bin/pip check                      # must report no broken requirements
+PYTHONPATH=src .venv/bin/pytest -q       # PYTHONPATH is load-bearing, see below
+```
+
+Two things to know when you do:
+
+- **`transformers` cannot match CI on macOS.** `docling-ibm-models` caps it at
+  `<5.9.0` for `sys_platform == "darwin"` only, so CI gets 5.15 and macOS gets
+  5.8. Forcing CI's version makes `pip check` fail. Leave it.
+- **An in-place upgrade can leave `docling` half-installed.** `docling` and
+  `docling-slim` both write into `site-packages/docling/`, and uninstalling the
+  old version deletes files the new one already wrote — so
+  `docling.document_converter` goes missing and `parsing/router.py` silently
+  falls back to the native parser. A *clean* install (CI, the Docker image) is
+  unaffected. Repair with
+  `pip install --force-reinstall --no-deps docling-slim==<version>`.
+
+**Reproduce CI in Docker before chasing a CI-only failure.** It takes two
+minutes and it is the same environment:
+
+```bash
+docker run --rm -v "$PWD":/work -w /work python:3.12-slim \
+  bash -c 'cd /work && pip install -q -e ".[dev]" && PYTHONPATH=src pytest -q'
+```
+
+`.venv-x86` is NOT part of this. It is the Intel build's separately pinned
+stack (torch has no Intel-Mac wheel past 2.2.2) — see docs/BUILD_RELEASE.md.
+
+### `PYTHONPATH=src` decides who owns a name
+
+`src/ecfr_mcp/` and `src/federal_register_mcp/` are ours, and `ecfr-mcp` /
+`federal-register-mcp` are also PyPI distributions this project depends on
+(invoked via `uvx` for corpus refresh). Both install a top-level package with
+exactly our name. `PYTHONPATH=src` is what makes ours win; without it,
+`from ecfr_mcp.client import ...` resolves to the vendor's package and fails
+with a `ModuleNotFoundError` that says nothing about why.
+`tests/test_module_shadowing.py` turns that into a sentence. Same class of
+problem as naming the signal subsystem `telemetry` to dodge the stdlib
+`signal` module — except this shadow points the other way.
+
 ## Test isolation
 
 [`tests/conftest.py`](tests/conftest.py) has an autouse fixture
