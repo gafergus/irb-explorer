@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 #: Bump on any change to RULES. Recorded alongside ``house_style_version``.
-VOCABULARY_VERSION = "v2"
+VOCABULARY_VERSION = "v3"
 
 Severity = Literal["error", "warning"]
 
@@ -282,7 +282,73 @@ _LLM_TELLS: tuple[VocabularyRule, ...] = (
 )
 
 
-RULES: tuple[VocabularyRule, ...] = _BANNED + _REGISTER + _LLM_TELLS
+# --- Register rules from the SME's good/bad pair (2026-08-18) ----------------
+#
+# The SME finally sent register exemplars (ask HV2, previously closed with no
+# answer), and sent something better than the 5-10 samples asked for: the SAME
+# review written well and written poorly. A minimal pair makes the register
+# difference measurable instead of describable, and every rule below is one
+# concrete difference between the two versions — not a general style opinion.
+#
+# The pair itself lives in evals/register/, where the lint is run over both and
+# the contrast is asserted. Read those two files before editing these rules.
+
+_SME_PAIR: tuple[VocabularyRule, ...] = (
+    _rule(
+        # good: "Query the study team to clarify whether interim analyses are
+        #        planned and to identify the specific safety assessments..."
+        # weak: "Query the team to provide more information."
+        "register.vague_ask",
+        r"\b(?:provide|for|request(?:ing)?|send)\s+(?:some\s+)?"
+        r"(?:more|further|additional)\s+(?:information|detail|details|clarification)\b",
+        "name the specific information wanted",
+        'An investigator cannot act on "more information". The SME\'s own '
+        "example asks for the named thing: which analyses, which assessments, "
+        "which document. A vague ask returns a vague answer and costs a round "
+        "trip.",
+        "warning",
+    ),
+    _rule(
+        # good: "under 45 CFR 46 Subpart B, 45 CFR 46 Subpart D, or
+        #        21 CFR 50 Subpart D"
+        # weak: "Subpart B and Subpart D do not apply"
+        "register.bare_subpart",
+        r"(?<!CFR )(?<!CFR 46 )(?<!CFR 50 )(?<!CFR 56 )\bsubpart\s+[A-E]\b",
+        "name the part the subpart belongs to (e.g. 45 CFR 46 Subpart B)",
+        'Subpart D exists in both 45 CFR 46 and 21 CFR 50 and they are not the '
+        "same rule. A bare subpart letter is ambiguous exactly where a reader "
+        "needs it to be precise.",
+        "warning",
+    ),
+    _rule(
+        # good: "The Sponsor-Investigator (SI) has submitted a Nonsignificant
+        #        Risk (NSR) justification"
+        # weak: "The SI says the device is NSR."
+        "register.hearsay_attribution",
+        r"\b(?:the\s+)?(?:SI|PI|sponsor|investigator|study\s+team)\s+"
+        r"(?:says|said|claims|thinks|feels|believes)\b",
+        "has submitted / has stated / has determined",
+        "The record turns on what was submitted, not on what someone said. "
+        '"Says" reads as the Board doubting the investigator, and it does not '
+        "name the document the determination will rest on.",
+        "warning",
+    ),
+    _rule(
+        # good: "the study does not appear to require the additional
+        #        protections under..."
+        # weak: "Therefore, Subpart B and Subpart D do not apply."
+        "register.premature_certainty",
+        r"\b(?:therefore|so)[,\s]+.{0,60}?\b(?:do(?:es)?\s+not\s+apply|"
+        r"is\s+not\s+required|are\s+not\s+required)\b",
+        "does not appear to require / is not expected to apply",
+        "A pre-review states what the materials appear to show; the Board "
+        "decides what applies. The SME's own version hedges here and asserts "
+        "elsewhere, which is the distinction worth copying.",
+        "warning",
+    ),
+)
+
+RULES: tuple[VocabularyRule, ...] = _BANNED + _REGISTER + _LLM_TELLS + _SME_PAIR
 
 
 #: Patterns whose match must be *excluded* from a rule's own hits, keyed by rule
