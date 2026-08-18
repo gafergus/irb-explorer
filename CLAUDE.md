@@ -182,15 +182,41 @@ changed is in.
 **What remains genuinely unanswered**, recorded here so it is not
 mistaken for settled and not left as a phantom ask:
 
-- **Register exemplars.** The house style block was never read ("I have
-  no idea what these items are referring to") and the 5–10 prose
-  exemplars never arrived ("WILL ADD LATER"). The four verbatim
-  stipulations in `letters/stipulation_conventions.SME_EXEMPLARS` are
-  the whole corpus of real IRB prose this product has, and they are
-  pinned as the register baseline in `evals/letters/`.
-- **Dictation accuracy.** No recording arrived, so the speech model
-  size is an engineering guess; `feedback/transcribe.IRB_VOCABULARY`
-  biases toward the terms the SME did name as damaging to get wrong.
+- **Register exemplars — ANSWERED 2026-08-18.** The house style block was
+  never read ("I have no idea what these items are referring to") and the
+  5–10 prose exemplars were "WILL ADD LATER". What arrived is better than
+  what was asked for: the *same* review written well and written poorly
+  (`evals/register/sme_good.md`, `sme_weak.md` — verbatim, do not edit). A
+  minimal pair makes register measurable rather than describable, and the
+  four `_SME_PAIR` rules in `src/style/vocabulary.py` are read straight off
+  the difference. `evals/register/` asserts they discriminate: silent on the
+  good version, firing on the weak one.
+
+  **Open conflict, deliberately unresolved.** The SME's own good example
+  violates two rules the same SME gave us — it writes "Full Board review"
+  (ask 3.4 Q2 said "convened") and "enrolling participants" (ask 3.4 Q1
+  picked "subject"). An answer about preferred terms and the prose someone
+  actually writes are different evidence, and the prose is newer. Both stay:
+  the rules are warnings, so they advise rather than block, and the conflict
+  is pinned in `KNOWN_CONFLICTS` instead of being silently resolved.
+  Controlled vocabulary is SME-owned — this needs their call, not
+  engineering's.
+- **Dictation accuracy — MEASURED 2026-08-18.** A 2m17s recording arrived,
+  the SME dictating the good example above, so there is ground truth. Through
+  the shipped stack (`small.en`, int8):
+  - Every risk determination and every regulatory citation transcribed
+    correctly. The SME's stated priority (ask 5.1 Q2) is satisfied and the
+    model size is no longer a guess.
+  - `IRB_VOCABULARY` changed **4 tokens out of 328** — two punctuation, two a
+    device brand name it got wrong with the hint *and* without it. On
+    regulatory terms the hint does nothing, because they were already right.
+  - The real error class is study-specific proper nouns: "Aerin Medical
+    Vivaer Stylus" came out "vivir", which no general IRB word list can fix.
+    `feedback/transcribe.study_terms` now seeds the hint from the
+    submission's own de-identified text, which turned "vivir" into "Vivaer"
+    on the same audio. De-identified is load-bearing: person names are
+    already gone, so biasing toward "names in this study" cannot bias toward
+    a patient.
 - **Routed elsewhere, not to engineering:** the vendor account for the
   branding vision call and the de-identification verification call
   (Privacy), macOS microphone policy and ML-pack distribution (IT), and

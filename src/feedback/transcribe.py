@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
 import time
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
+from submission_text import assemble_submission_text
 from mlpacks.catalog import get_spec, platform_matches
 from mlpacks.models import PackSpec
 from mlpacks.paths import complete_marker, pack_dir
@@ -139,18 +141,111 @@ IRB_VOCABULARY: tuple[str, ...] = (
 )
 
 
-def vocabulary_prompt() -> str:
+#: Words that start a sentence or head a section and would otherwise look like
+#: proper nouns to a capitalisation-based extractor.
+_NOT_PROPER_NOUNS = frozenset(
+    """the this that these those a an and or but if then when while for with
+    without from into onto upon about above below under over between during
+    subjects subject participants participant study studies protocol
+    consent risk risks board irb pi si data safety monitoring plan review
+    it is are was were will shall should must may can based query please
+    however therefore additionally furthermore first second third finally
+    limited english proficiency significant nonsignificant clinical
+    investigator sponsor investigational device drug""".split()
+)
+
+#: Capitalised tokens that are regulatory furniture rather than study names.
+#: They transcribe correctly already — the measurement showed the regulatory
+#: half needs no help — so they would only spend the budget.
+_GENERIC_CAPITALISED = frozenset(
+    {"fda", "cfr", "cfr part", "irb", "hhs", "ohrp", "nih", "hipaa", "usa",
+     "united states", "appendix", "section", "table", "figure"}
+)
+
+#: Whisper conditions on at most ~224 tokens of prior text. Past that the model
+#: starts losing the context it has for the actual speech, so the study-specific
+#: half of the hint is capped hard.
+MAX_STUDY_TERMS = 12
+
+
+def study_terms(text: str, *, limit: int = MAX_STUDY_TERMS) -> tuple[str, ...]:
+    """Proper nouns from a submission — device and drug names, mostly.
+
+    This is the error class that measurement actually found. On a 2m17s SME
+    dictation (2026-08-18) the general :data:`IRB_VOCABULARY` hint changed 4
+    tokens out of 328: two were punctuation, and two were a device brand name
+    it got wrong with the hint and without it. Every risk determination and
+    every regulatory citation was already correct. What the model missed was
+    "Aerin Medical Vivaer Stylus", which no general IRB word list could ever
+    contain — it is specific to one study.
+
+    But we are never transcribing in the abstract: the analyst is dictating
+    about a submission whose documents this system has already parsed. The
+    names it is about to mishear are sitting in that text.
+
+    Reads the DE-IDENTIFIED text, which matters twice over. It is the copy this
+    system is allowed to reason from, and person names have already been
+    removed from it — so biasing the decoder toward "whatever looks like a name
+    in this study" cannot bias it toward a patient.
+    """
+    #: A capitalised run of 1-4 words: "Vivaer", "Aerin Medical Vivaer Stylus".
+    pattern = r"\b[A-Z][a-zA-Z0-9-]{2,}(?:\s+[A-Z][a-zA-Z0-9-]{2,}){0,3}"
+    out: list[str] = []
+    seen: set[str] = set()
+    for match in re.finditer(pattern, text):
+        phrase = match.group(0).strip()
+        # Sentence-initial capitalisation is not a name. "The study" and
+        # "Subjects" would otherwise flood the list and crowd out the one
+        # term that matters.
+        words = phrase.split()
+        # Trim leading/trailing stop-words: a sentence starting "The Vivaer
+        # Stylus is..." should contribute "Vivaer Stylus", not "The Vivaer
+        # Stylus" — the article is not part of the name and spends budget.
+        while words and words[0].lower() in _NOT_PROPER_NOUNS:
+            words.pop(0)
+        while words and words[-1].lower() in _NOT_PROPER_NOUNS:
+            words.pop()
+        if not words:
+            continue
+        phrase = " ".join(words)
+        key = phrase.lower()
+        # Anything the general list already carries is a wasted slot — and
+        # regulatory boilerplate ("CFR Part", "FDA") is exactly what the
+        # measurement showed was already transcribing correctly.
+        if any(key in known.lower() or known.lower() in key for known in IRB_VOCABULARY):
+            continue
+        if key in _GENERIC_CAPITALISED:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(phrase)
+        if len(out) >= limit:
+            break
+    return tuple(out)
+
+
+def vocabulary_prompt(extra: tuple[str, ...] = ()) -> str:
     """The decoding hint passed to the ASR model as ``initial_prompt``.
 
     Rendered as a sentence rather than a bare word list: whisper-family models
     condition on prior *text*, so a list reads as an unusual context and biases
     less well than prose containing the same terms.
+
+    ``extra`` carries the study-specific proper nouns from :func:`study_terms`.
+    They go LAST: the general IRB terms are the ones the SME named as most
+    damaging to get wrong, and whisper weights the end of the prompt most, but
+    the regulatory half was already transcribing correctly without any hint —
+    so the study names are what the tail of the prompt is best spent on.
     """
-    return (
+    prompt = (
         "The following is IRB regulatory dictation. It uses terms such as "
         + ", ".join(IRB_VOCABULARY)
         + "."
     )
+    if extra:
+        prompt += " This review concerns " + ", ".join(extra) + "."
+    return prompt
 
 
 class TranscriptionError(RuntimeError):
@@ -239,6 +334,21 @@ def _load_model(spec: PackSpec):
     return WhisperModel(str(_model_dir(spec)), device="cpu", compute_type="int8")
 
 
+def _study_terms_for(session: Session, submission_id: str) -> tuple[str, ...]:
+    """Proper nouns from the submission being dictated about, or ``()``.
+
+    Never raises. A missing or unparsed submission is a perfectly ordinary
+    state — the analyst may be dictating before intake finishes — and it costs
+    only the study-specific half of the hint. Failing the transcription over it
+    would trade a working feature for a better one.
+    """
+    try:
+        return study_terms(assemble_submission_text(session, submission_id))
+    except Exception:  # noqa: BLE001 - a hint is never worth failing over
+        log.debug("no submission text for %s; general vocabulary only", submission_id)
+        return ()
+
+
 def transcribe_audio(
     data: bytes,
     *,
@@ -280,7 +390,12 @@ def transcribe_audio(
             # Bias decoding toward IRB vocabulary — above all the risk
             # determinations, which the SME named as the most damaging to get
             # wrong (ask 5.1 Q2). A mis-transcribed determination looks right.
-            initial_prompt=vocabulary_prompt(),
+            #
+            # Plus the proper nouns from THIS submission. Measured on a 2m17s
+            # SME dictation (2026-08-18): the general list alone left the
+            # device name as "vivir", and adding the study's own terms turned
+            # it into "Vivaer". See `study_terms`.
+            initial_prompt=vocabulary_prompt(_study_terms_for(session, submission_id)),
         )
         text = "".join(segment.text for segment in segments).strip()
     except TranscriptionError:
