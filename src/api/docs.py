@@ -29,6 +29,7 @@ router = APIRouter(prefix="/api/docs", tags=["docs"])
 _DOCS: list[tuple[str, str, str]] = [
     ("overview", "Overview & Usage", "README.md"),
     ("walkthrough", "Walkthrough & Demo", "DEMO.md"),
+    ("dictation", "Turning on dictation", "DICTATION.md"),
     ("architecture", "Architecture (design.md)", "design.md"),
 ]
 _BY_SLUG = {slug: (title, fname) for slug, title, fname in _DOCS}

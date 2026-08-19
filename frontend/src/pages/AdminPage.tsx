@@ -68,7 +68,10 @@ import {
   useStorageSettings,
   useTelemetrySettings,
   useUsers,
+  useFeedbackSettings,
+  usePutFeedbackSettings,
 } from "@/hooks/useAdmin";
+import type { FeedbackSettings } from "@/hooks/useAdmin";
 
 /** Admin sections, grouped.
  *
@@ -81,6 +84,7 @@ export const GROUPS = {
     tabs: [
       { value: "auth", label: "Authentication", render: () => <AuthPanel /> },
       { value: "llm", label: "LLM Provider", render: () => <LLMPanel /> },
+      { value: "feedback", label: "Analyst feedback", render: () => <FeedbackPanel /> },
       { value: "storage", label: "Storage", render: () => <StoragePanel /> },
       { value: "environment", label: "Environment", render: () => <EnvironmentPanel /> },
     ],
@@ -628,6 +632,94 @@ function EnvironmentPanel() {
 }
 
 // --- Retention panel -------------------------------------------------------
+
+/** Dictation and the steer cap — the two analyst-feedback settings.
+ *
+ *  Neither was reachable before. `dictation_enabled` defaults off, which is
+ *  the right default (SME ask 5.2 Q3), but with no control it was off
+ *  permanently — an installed speech pack could never be used. And ask 4.1
+ *  settled on a cap of 5 "that the institution can reverse and make unlimited
+ *  in the admin panel"; the cap shipped and the panel did not.
+ */
+function FeedbackPanel() {
+  const q = useFeedbackSettings();
+  const mut = usePutFeedbackSettings();
+  const [form, setForm] = useState<FeedbackSettings | null>(null);
+
+  useEffect(() => {
+    if (q.data) setForm(q.data);
+  }, [q.data]);
+
+  if (!form) return <PanelLoading error={q.error} />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Analyst feedback</CardTitle>
+        <CardDescription>
+          Dictation, and how many times an analyst may send a check back to the
+          model.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={form.dictation_enabled}
+              onChange={(e) =>
+                setForm({ ...form, dictation_enabled: e.target.checked })
+              }
+            />
+            Enable dictation
+          </label>
+          <p className="text-xs text-muted-foreground">
+            Off by default. Turning it on shows a microphone on the feedback
+            box; it does nothing until the speech-to-text component is
+            installed (Content → Components). Audio is transcribed on this
+            machine and never written to disk.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-sm font-medium" htmlFor="steer-cap">
+            Steer rounds per check
+          </label>
+          <input
+            id="steer-cap"
+            type="number"
+            min={0}
+            max={5}
+            value={form.max_steer_rounds}
+            onChange={(e) =>
+              setForm({ ...form, max_steer_rounds: Number(e.target.value) })
+            }
+            className="h-9 w-24 rounded-md border border-border bg-background px-2 text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            How many times an analyst may correct the model on one check before
+            the disagreement has to be recorded as a decision instead.{" "}
+            <b>0 means unlimited.</b> Every round is stored either way, so an
+            uncapped loop is visible rather than invisible.
+          </p>
+        </div>
+
+        <Button
+          disabled={mut.isPending}
+          onClick={() =>
+            mut.mutate(form, {
+              onSuccess: () => toast.success("Feedback settings saved."),
+              onError: (err) =>
+                toast.error(err instanceof Error ? err.message : "Save failed"),
+            })
+          }
+        >
+          {mut.isPending ? "Saving…" : "Save"}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
 
 function RetentionPanel() {
   const q = useRetentionSettings();
