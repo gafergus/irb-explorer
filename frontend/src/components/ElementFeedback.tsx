@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { REASON_CODES } from "@/components/review-shared";
+import { DictationIntro } from "@/components/DictationIntro";
 import {
   useDictationCapability,
   useElementHistory,
@@ -251,6 +252,9 @@ export function FeedbackControl({
           }}
         />
       </div>
+
+      {/* Shown once, the first time the microphone is genuinely usable. */}
+      <DictationIntro />
 
       <fieldset className="space-y-1">
         <legend className="text-xs font-medium text-muted-foreground">
