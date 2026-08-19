@@ -1796,6 +1796,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/onboarding/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status
+         * @description The checklist, derived fresh. Never cached, never stored.
+         */
+        get: operations["status_api_onboarding_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs": {
         parameters: {
             query?: never;
@@ -3036,6 +3056,44 @@ export interface components {
             available: boolean;
             /** Reason */
             reason?: string | null;
+        };
+        /** OnboardingStatus */
+        OnboardingStatus: {
+            /** Steps */
+            steps: components["schemas"]["OnboardingStep"][];
+            /** Complete */
+            complete: boolean;
+            /** Required Remaining */
+            required_remaining: number;
+        };
+        /**
+         * OnboardingStep
+         * @description One thing that is either done or not, and where to go if not.
+         */
+        OnboardingStep: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /** Done */
+            done: boolean;
+            /**
+             * Action Href
+             * @default
+             */
+            action_href: string;
+            /**
+             * Action Label
+             * @default
+             */
+            action_label: string;
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
         };
         /**
          * PackState
@@ -7461,6 +7519,39 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    status_api_onboarding_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
