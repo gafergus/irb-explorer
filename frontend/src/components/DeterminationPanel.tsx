@@ -26,6 +26,8 @@ import { cn } from "@/lib/utils";
 
 type Outcome = "approved" | "contingent" | "deferred" | "disapproved";
 type StipulationOut = components["schemas"]["StipulationOut"];
+type DraftStipulationOut =
+  components["schemas"]["DraftStipulationOut"];
 
 
 const OUTCOME_LABEL: Record<Outcome, string> = {
@@ -81,6 +83,8 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
     }
     if (state.rationale) setRationale(state.rationale);
     if (state.stipulations?.length) {
+      // Saved rows win. The analyst has already edited and stored these, and
+      // re-seeding from drafts would throw their wording away.
       setStips(
         state.stipulations.map((s: StipulationOut) => ({
           seq: s.seq,
@@ -88,9 +92,31 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
           citation_section_id: s.citation_section_id ?? "",
         })),
       );
+    } else if (state.draft_stipulations?.length) {
+      // Nothing saved yet — seed from the drafts the server built out of the
+      // confirmed Stage 4 findings.
+      //
+      // This branch is the fix for a defect an SME hit on 2026-08-19:
+      // "several findings which I confirmed, but when I pushed to stage 5 ...
+      // none of the findings were pulled in as stipulations". The server had
+      // been computing and returning `draft_stipulations` all along, with
+      // passing unit tests; this component only ever read `stipulations`,
+      // which is empty until someone saves. Both halves worked and the join
+      // did not exist, so the analyst got a blank form.
+      //
+      // They arrive editable, not committed. Nothing is sent to an
+      // investigator until the analyst saves them and confirms the letter —
+      // the draft-then-confirm rule is untouched.
+      setStips(
+        state.draft_stipulations.map((d: DraftStipulationOut) => ({
+          seq: d.seq,
+          text: d.text,
+          citation_section_id: d.citation_section_id ?? "",
+        })),
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state?.suggested_outcome, state?.outcome]);
+  }, [state?.suggested_outcome, state?.outcome, state?.draft_stipulations?.length]);
 
   // "Not run" means no determination draft exists yet — key this on the draft
   // (suggested_outcome), NOT on stage applicability. Review completion flips the
