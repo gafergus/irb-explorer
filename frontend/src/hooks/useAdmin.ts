@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
+import type { components } from "@/api/types.gen";
 import type {
   AdminUser,
   AuthSettings,
@@ -475,5 +476,37 @@ export function useAuditVerify() {
     queryKey: ["audit-verify"],
     queryFn: async () =>
       jsonOrThrow<ChainReport>(await fetch(`${AUDIT}/verify`)),
+  });
+}
+
+// --- Analyst feedback: dictation + the steer cap ----------------------------
+
+export type FeedbackSettings = components["schemas"]["FeedbackSettings"];
+
+export function useFeedbackSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "feedback"],
+    queryFn: async () =>
+      jsonOrThrow<FeedbackSettings>(await fetch(`${ADMIN}/settings/feedback`)),
+  });
+}
+
+export function usePutFeedbackSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: FeedbackSettings) =>
+      jsonOrThrow<FeedbackSettings>(
+        await fetch(`${ADMIN}/settings/feedback`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "feedback"] });
+      // The mic button reads capability, not settings — refresh it too or the
+      // control stays disabled until a reload.
+      qc.invalidateQueries({ queryKey: ["feedback", "capabilities"] });
+    },
   });
 }

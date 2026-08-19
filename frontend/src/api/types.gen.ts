@@ -221,6 +221,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/settings/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Feedback Settings */
+        get: operations["get_feedback_settings_api_admin_settings_feedback_get"];
+        /** Put Feedback Settings */
+        put: operations["put_feedback_settings_api_admin_settings_feedback_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -2566,6 +2584,43 @@ export interface components {
             /** Created At */
             created_at: unknown;
         };
+        /**
+         * FeedbackSettings
+         * @description Element-level feedback and steer-and-rerun.
+         *
+         *     ``max_steer_rounds`` is the number of times an analyst may send a check
+         *     back with a correction. **0 means unlimited.**
+         *
+         *     The cap exists because unbounded re-runs let an analyst argue a finding
+         *     into existence and then have the audit trail attribute it to the model —
+         *     the inverse of hard constraint #3. SME ask 4.1 Q3 (2026-08-15) was asked
+         *     whether two was too few, about right, or too many, and answered "I don't
+         *     see a need to cap it at any number." So the default moved 2 → 5 and an
+         *     institution may set 0 for no cap at all, from the admin panel.
+         *
+         *     What holds the safety property up without the cap: every version is
+         *     retained, the round count rides ``element_revisions.revision`` and
+         *     ``llm_calls.steer_round``, and the finding is labelled "Revised after
+         *     analyst review" wherever it appears. An uncapped loop is visible, not
+         *     silent.
+         *
+         *     ``dictation_enabled`` gates the mic button and defaults **off** — SME ask
+         *     5.2 Q3, answered "Off". It has no effect when the Whisper ML pack is not
+         *     installed; the capability endpoint is the source of truth for whether
+         *     dictation can actually run.
+         */
+        FeedbackSettings: {
+            /**
+             * Max Steer Rounds
+             * @default 5
+             */
+            max_steer_rounds: number;
+            /**
+             * Dictation Enabled
+             * @default false
+             */
+            dictation_enabled: boolean;
+        };
         /** FinalizeIn */
         FinalizeIn: {
             /**
@@ -4461,6 +4516,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TelemetrySettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_feedback_settings_api_admin_settings_feedback_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_feedback_settings_api_admin_settings_feedback_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackSettings"];
                 };
             };
             /** @description Validation Error */

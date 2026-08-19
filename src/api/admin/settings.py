@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict
 from auth.dependency import AuthUser, require_admin
 from settings.models import (
     AuthSettings,
+    FeedbackSettings,
     LLMSettings,
     RetentionSettings,
     StorageSettings,
@@ -171,3 +172,35 @@ def put_telemetry_settings(
     result = get_group(SettingsGroup.TELEMETRY)
     assert isinstance(result, TelemetrySettings)
     return result
+
+# --- Analyst feedback: dictation, and the steer cap -------------------------
+#
+# This group had no endpoint at all, which made both of its settings
+# unreachable from the UI:
+#
+#   * `dictation_enabled` defaults off (SME ask 5.2 Q3 — the right default),
+#     but with nothing to turn it on, dictation was off permanently. An
+#     installed speech pack could never be used.
+#   * `max_steer_rounds` was supposed to be admin-liftable: ask 4.1 settled on
+#     a hard cap of 5 "that the institution can reverse and make unlimited in
+#     the admin panel". The cap shipped; the panel did not.
+
+
+@router.get("/feedback", response_model=FeedbackSettings)
+def get_feedback_settings() -> FeedbackSettings:
+    cfg = get_group(SettingsGroup.FEEDBACK)
+    assert isinstance(cfg, FeedbackSettings)
+    return cfg
+
+
+@router.put("/feedback", response_model=FeedbackSettings)
+def put_feedback_settings(
+    body: FeedbackSettings,
+    current_user: Annotated[AuthUser, Depends(require_admin)],
+) -> FeedbackSettings:
+    # The model enforces the ceiling (0 = unlimited, else <= 5), so a request
+    # asking for 12 rounds is a 422 rather than a silent clamp.
+    set_group(SettingsGroup.FEEDBACK, body, user_id=current_user.id)
+    cfg = get_group(SettingsGroup.FEEDBACK)
+    assert isinstance(cfg, FeedbackSettings)
+    return cfg

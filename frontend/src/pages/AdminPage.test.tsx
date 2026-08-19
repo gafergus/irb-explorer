@@ -32,7 +32,12 @@ const allTabs = Object.values(GROUPS).flatMap((g) => g.tabs.map((t) => t.value))
 
 describe("admin grouping", () => {
   it("keeps every section that existed before", () => {
-    expect([...allTabs].sort()).toEqual([...BEFORE].sort());
+    // A subset check, not equality: the guarantee is that regrouping never
+    // LOSES a section. Adding one later (Analyst feedback did, on 2026-08-19)
+    // is a normal change and should not fail this.
+    for (const value of BEFORE) {
+      expect(allTabs).toContain(value);
+    }
   });
 
   it("lists each section exactly once", () => {

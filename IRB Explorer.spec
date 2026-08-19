@@ -57,6 +57,7 @@ datas = [
     # removed on 2026-08-15 when that review cycle closed.
     ("README.md", "."),
     ("DEMO.md", "."),
+    ("DICTATION.md", "."),
     ("design.md", "."),
 ]
 binaries = []
