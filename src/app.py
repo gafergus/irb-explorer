@@ -13,6 +13,7 @@ from api.desktop import setup_router
 from api.docs import router as docs_router
 from api.feedback import router as feedback_router
 from api.health import router as health_router
+from api.onboarding import router as onboarding_router
 from api.jurisdictional import router as jurisdictional_router
 from api.review import router as review_router
 from api.studies import router as studies_router
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
     if settings.resolved_auth_mode == "local":
         app.include_router(desktop_router)
         app.include_router(setup_router)
+    app.include_router(onboarding_router)
     app.include_router(docs_router)
 
     # When SERVE_FRONTEND is enabled and the production build exists, mount

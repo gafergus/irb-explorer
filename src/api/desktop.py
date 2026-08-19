@@ -168,7 +168,7 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
     </div>
 
     <div id="step-key" class="step">
-      <div class="badge">First-run setup · step 2 of 2</div>
+      <div class="badge">First-run setup · step 2 of 3</div>
       <h1>Connect an LLM</h1>
       <p class="sub">To run the full review pipeline (jurisdictional gates, triage, and §46.111
         review), paste your Anthropic API key. It's stored on this Mac and sent only over
@@ -184,12 +184,43 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
       <div class="note">You can change this later in <b>Admin → Environment</b>. No key is bundled
         in the app.</div>
     </div>
+
+    <!-- Step 3 tells the analyst what else exists and where it lives. It does
+         NOT accept an upload.
+
+         Installing a pack means extracting an archive onto disk, and this page
+         runs before anyone has signed in. An unauthenticated install endpoint
+         would be an arbitrary-write hole reachable by anything that can talk
+         to the local port — a bad trade for saving two clicks. The packs
+         install from Admin → Content → Components, behind the admin gate,
+         and the dashboard checklist keeps offering them until they are done.
+         See src/api/onboarding.py. -->
+    <div id="step-packs" class="step">
+      <div class="badge">First-run setup · step 3 of 3</div>
+      <h1>Optional components</h1>
+      <p class="sub">The app works now. Three optional downloads make it work better, and
+        nothing here is required to run a review — each one degrades rather than blocks.</p>
+
+      <div class="note" style="text-align:left">
+        <b>Document parser</b> — higher-fidelity PDFs, tables and scans.<br>
+        <b>Knowledge-base search</b> — institution documents can be uploaded without it,
+        but searches return nothing until it is installed.<br>
+        <b>Dictation</b> — only if analysts want to speak their feedback.
+      </div>
+
+      <button class="btn" id="go-app">Open the app</button>
+
+      <div class="note">Install them any time from <b>Admin → Content → Components</b>
+        (“Install from file…”). The dashboard lists whatever is still missing, so this is
+        not your only chance.</div>
+    </div>
   </div>
 <script>
   const steps = {
     admin: document.getElementById('step-admin'),
     login: document.getElementById('step-login'),
     key: document.getElementById('step-key'),
+    packs: document.getElementById('step-packs'),
   };
   function show(name) {
     for (const k in steps) steps[k].classList.toggle('active', k === name);
@@ -210,6 +241,8 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
     else { window.location.href = '/'; }
   }
   route();
+
+  document.getElementById('go-app').onclick = () => { window.location.href = '/'; };
 
   const errAdmin = document.getElementById('err-admin');
   const saveAdmin = document.getElementById('save-admin');
@@ -257,7 +290,7 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
     const r = await fetch('/api/desktop/configure', {method:'POST',
       headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
     const j = await r.json().catch(()=>({}));
-    if (r.ok && j.ok) { window.location.href = '/'; }
+    if (r.ok && j.ok) { show('packs'); }
     else { errKey.textContent = j.error || 'Something went wrong.'; saveKey.disabled = false; }
   }
   const saveKey = document.getElementById('save-key');

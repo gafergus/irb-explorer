@@ -14,6 +14,7 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { GettingStarted } from "@/components/GettingStarted";
 import { useArchiveStudy, useStudies } from "@/hooks/useStudies";
 
 /** Study status → semantic badge. Never a raw colour: see tailwind.config.ts. */
@@ -64,6 +65,11 @@ export default function DashboardPage() {
           </div>
         }
       />
+
+      {/* Above the study list on purpose: someone who cannot run a review yet
+       *  needs to know that before they scroll a list of studies. It hides
+       *  itself once nothing is outstanding. */}
+      {!showArchived && <GettingStarted />}
 
       <Card>
         <CardHeader>

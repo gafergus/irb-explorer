@@ -70,7 +70,52 @@ import {
   useUsers,
 } from "@/hooks/useAdmin";
 
+/** Admin sections, grouped.
+ *
+ * The order inside each group is the order you meet them: Authentication
+ * before Storage, Audit before Signal. */
+export const GROUPS = {
+  setup: {
+    label: "Setup",
+    hint: "How this installation is configured. Mostly set once.",
+    tabs: [
+      { value: "auth", label: "Authentication", render: () => <AuthPanel /> },
+      { value: "llm", label: "LLM Provider", render: () => <LLMPanel /> },
+      { value: "storage", label: "Storage", render: () => <StoragePanel /> },
+      { value: "environment", label: "Environment", render: () => <EnvironmentPanel /> },
+    ],
+  },
+  people: {
+    label: "People",
+    hint: "Who can sign in, and what they are allowed to do.",
+    tabs: [{ value: "users", label: "Users", render: () => <UsersPanel /> }],
+  },
+  content: {
+    label: "Content",
+    hint: "What the system has been given to work with — models, institution documents, examples.",
+    tabs: [
+      { value: "components", label: "Components", render: () => <ComponentsPanel /> },
+      { value: "kb", label: "Knowledge Base", render: () => <KnowledgeBaseTab /> },
+      { value: "calibration", label: "Calibration", render: () => <LearningTab /> },
+    ],
+  },
+  records: {
+    label: "Records",
+    hint: "What has happened, and what is kept.",
+    tabs: [
+      { value: "audit", label: "Audit", render: () => <AuditPanel /> },
+      { value: "documents", label: "Documents", render: () => <RemovedDocumentsPanel /> },
+      { value: "retention", label: "Retention", render: () => <RetentionPanel /> },
+      { value: "signal", label: "Signal", render: () => <SignalPanel /> },
+    ],
+  },
+} as const;
+
+type GroupKey = keyof typeof GROUPS;
+
 export default function AdminPage() {
+  const [group, setGroup] = useState<string>("setup");
+  const [tab, setTab] = useState<string>(GROUPS.setup.tabs[0].value);
   const me = useCurrentUser();
 
   if (me.isLoading) {
@@ -115,61 +160,50 @@ export default function AdminPage() {
         }
       />
 
-      <Tabs defaultValue="auth">
+      {/* Two levels, not twelve tabs.
+        *
+        * Reported 2026-08-19: "less clutter on the admin panel. It has so many
+        * tabs it is hard to understand." Twelve peers in one row give no clue
+        * which of them you want, and they read as equally important when they
+        * are not — Authentication is touched on day one, Signal maybe never.
+        *
+        * Nothing was removed. Each group answers one question: how is this
+        * install configured, who can use it, what has it been taught, what has
+        * it recorded. */}
+      <Tabs
+        defaultValue="setup"
+        value={group}
+        onValueChange={(g) => {
+          setGroup(g);
+          setTab(GROUPS[g as GroupKey].tabs[0].value);
+        }}
+      >
         <TabsList>
-          <TabsTrigger value="auth">Authentication</TabsTrigger>
-          <TabsTrigger value="storage">Storage</TabsTrigger>
-          <TabsTrigger value="llm">LLM Provider</TabsTrigger>
-          <TabsTrigger value="environment">Environment</TabsTrigger>
-          <TabsTrigger value="retention">Retention</TabsTrigger>
-          <TabsTrigger value="users">Users</TabsTrigger>
-          <TabsTrigger value="signal">Signal</TabsTrigger>
-          <TabsTrigger value="components">Components</TabsTrigger>
-          <TabsTrigger value="kb">Knowledge Base</TabsTrigger>
-          <TabsTrigger value="calibration">Calibration</TabsTrigger>
-          <TabsTrigger value="documents">Documents</TabsTrigger>
-          <TabsTrigger value="audit">Audit</TabsTrigger>
+          {Object.entries(GROUPS).map(([key, g]) => (
+            <TabsTrigger key={key} value={key}>
+              {g.label}
+            </TabsTrigger>
+          ))}
         </TabsList>
 
-        <TabsContent value="auth">
-          <AuthPanel />
-        </TabsContent>
-        <TabsContent value="storage">
-          <StoragePanel />
-        </TabsContent>
-        <TabsContent value="llm">
-          <LLMPanel />
-        </TabsContent>
-        <TabsContent value="environment">
-          <EnvironmentPanel />
-        </TabsContent>
-        <TabsContent value="retention">
-          <RetentionPanel />
-        </TabsContent>
-        <TabsContent value="users">
-          <UsersPanel />
-        </TabsContent>
-        <TabsContent value="signal">
-          <SignalPanel />
-        </TabsContent>
-        <TabsContent value="components">
-          <ComponentsPanel />
-        </TabsContent>
-        <TabsContent value="kb">
-          <KnowledgeBaseTab />
-        </TabsContent>
-
-        <TabsContent value="calibration">
-          <LearningTab />
-        </TabsContent>
-
-        <TabsContent value="documents">
-          <RemovedDocumentsPanel />
-        </TabsContent>
-
-        <TabsContent value="audit">
-          <AuditPanel />
-        </TabsContent>
+        {Object.entries(GROUPS).map(([key, g]) => (
+          <TabsContent key={key} value={key} className="space-y-4">
+            <p className="text-sm text-muted-foreground">{g.hint}</p>
+            {/* Second level. A group with one member needs no sub-nav. */}
+            {g.tabs.length > 1 && (
+              <Tabs defaultValue={g.tabs[0].value} value={tab} onValueChange={setTab}>
+                <TabsList>
+                  {g.tabs.map((s) => (
+                    <TabsTrigger key={s.value} value={s.value}>
+                      {s.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+            )}
+            {(g.tabs.find((s) => s.value === tab) ?? g.tabs[0]).render()}
+          </TabsContent>
+        ))}
       </Tabs>
     </div>
   );
