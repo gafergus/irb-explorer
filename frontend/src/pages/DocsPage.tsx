@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/AppShell";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -48,8 +49,17 @@ export default function DocsPage() {
     queryKey: ["docs"],
     queryFn: async () => jsonOrThrow<DocSummary[]>(await fetch("/api/docs")),
   });
+  // `?doc=<slug>` makes a page deep-linkable, so something elsewhere in the
+  // app can point at the doc that answers its question rather than dropping
+  // the reader on whichever doc happens to be first.
+  const [params, setParams] = useSearchParams();
   const [slug, setSlug] = useState<string | null>(null);
-  const active = slug ?? list.data?.[0]?.slug ?? null;
+  const active = slug ?? params.get("doc") ?? list.data?.[0]?.slug ?? null;
+
+  function select(next: string) {
+    setSlug(next);
+    setParams({ doc: next }, { replace: true });
+  }
 
   const doc = useQuery({
     queryKey: ["docs", active],
@@ -73,7 +83,7 @@ export default function DocsPage() {
           {(list.data ?? []).map((d) => (
             <button
               key={d.slug}
-              onClick={() => setSlug(d.slug)}
+              onClick={() => select(d.slug)}
               className={cn(
                 "block w-full rounded-md px-3 py-2 text-left text-sm",
                 d.slug === active ? "bg-accent font-medium" : "hover:bg-accent",
