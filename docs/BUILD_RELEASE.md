@@ -80,6 +80,26 @@ Check it exists later with:
 xcrun notarytool history --keychain-profile "irb-notary" | head -3
 ```
 
+> **If that reports `No Keychain password item found for profile: irb-notary`,
+> check the developer agreement BEFORE you go looking for the keychain item.**
+>
+> `notarytool` reports an unaccepted Apple Developer Program License Agreement
+> with that exact message, which is a lie: the credential is present and fine.
+> Apple pushes updated terms periodically, and until the Account Holder accepts
+> them at <https://developer.apple.com/account> every team lookup and every API
+> call fails. Xcode shows the same condition as *"Failed to retrieve development
+> teams for &lt;apple id&gt;"* — note that message means the Apple ID
+> **authenticated**, so it is not the wrong account.
+>
+> Cost the 2026-08-31 release about half an hour of hunting for a `.p8` that
+> was never needed. Tells:
+>
+> * notarization worked earlier the same day with the same profile;
+> * `curl https://developer.apple.com/` returns 200, so Apple is up;
+> * the App Store Connect key page still lists the key as active.
+>
+> All three were true, and the fix was one click on the agreement.
+
 ### A5. Keychain "Always Allow"
 
 The first `codesign` run prompts for the **login keychain password** (this is
