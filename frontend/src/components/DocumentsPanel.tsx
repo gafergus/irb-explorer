@@ -175,6 +175,27 @@ export function DocumentsPanel({ study }: Props) {
                       done={parseDone}
                     />
                     <Pill label="de-id" value={d.deid_status} done={deidDone} />
+                    {/* Plain links, not fetch(): the browser handles
+                     *  Content-Disposition itself, so a large scan never has
+                     *  to sit in a JS blob first. */}
+                    <a
+                      className="underline underline-offset-4 hover:no-underline"
+                      href={`/api/studies/${study.id}/documents/${d.id}/download`}
+                      download
+                      title="The file exactly as uploaded"
+                    >
+                      Download
+                    </a>
+                    {deidDone && (
+                      <a
+                        className="text-muted-foreground underline underline-offset-4 hover:no-underline"
+                        href={`/api/studies/${study.id}/documents/${d.id}/download?variant=deidentified`}
+                        download
+                        title="The scrubbed text the model was actually given"
+                      >
+                        de-identified text
+                      </a>
+                    )}
                     {confirming !== d.id && (
                       <Button
                         variant="ghost"

@@ -29,6 +29,7 @@ from auth.dependency import AuthUser, require_admin
 from settings.models import (
     AuthSettings,
     FeedbackSettings,
+    KBSettings,
     LLMSettings,
     RetentionSettings,
     StorageSettings,
@@ -203,4 +204,35 @@ def put_feedback_settings(
     set_group(SettingsGroup.FEEDBACK, body, user_id=current_user.id)
     cfg = get_group(SettingsGroup.FEEDBACK)
     assert isinstance(cfg, FeedbackSettings)
+    return cfg
+
+
+# --- Knowledge base: the switch that decides whether it is ever consulted ----
+#
+# Same shape of omission the feedback group had. Every field here defaults
+# off — `enabled`, `retrieval_enabled`, and an empty `stages_enabled` — which
+# is the right default for injecting one institution's practice into another's
+# review. But with no endpoint, "off by default" was "off permanently": an
+# admin could upload an SOP, watch it parse, chunk and embed, and
+# `kb.retrieve` would still return [] on every check.
+#
+# Validation lives on KBSettings, not here, so `set_group` is held to the same
+# rule — see settings.models.KBSettings._stages_must_be_retrievable.
+
+
+@router.get("/kb", response_model=KBSettings)
+def get_kb_settings() -> KBSettings:
+    cfg = get_group(SettingsGroup.KB)
+    assert isinstance(cfg, KBSettings)
+    return cfg
+
+
+@router.put("/kb", response_model=KBSettings)
+def put_kb_settings(
+    body: KBSettings,
+    current_user: Annotated[AuthUser, Depends(require_admin)],
+) -> KBSettings:
+    set_group(SettingsGroup.KB, body, user_id=current_user.id)
+    cfg = get_group(SettingsGroup.KB)
+    assert isinstance(cfg, KBSettings)
     return cfg

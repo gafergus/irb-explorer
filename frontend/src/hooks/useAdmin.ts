@@ -510,3 +510,35 @@ export function usePutFeedbackSettings() {
     },
   });
 }
+
+// --- Knowledge base: whether it is consulted, and where ----------------------
+
+export type KBSettings = components["schemas"]["KBSettings"];
+
+export function useKBSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "kb"],
+    queryFn: async () =>
+      jsonOrThrow<KBSettings>(await fetch(`${ADMIN}/settings/kb`)),
+  });
+}
+
+export function usePutKBSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: KBSettings) =>
+      jsonOrThrow<KBSettings>(
+        await fetch(`${ADMIN}/settings/kb`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "kb"] });
+      // The capability banner reports indexing, not the switch — but an admin
+      // who just turned retrieval on expects the whole tab to agree.
+      qc.invalidateQueries({ queryKey: ["kb"] });
+    },
+  });
+}

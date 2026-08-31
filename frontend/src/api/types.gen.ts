@@ -239,6 +239,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/settings/kb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Kb Settings */
+        get: operations["get_kb_settings_api_admin_settings_kb_get"];
+        /** Put Kb Settings */
+        put: operations["put_kb_settings_api_admin_settings_kb_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -2986,6 +3004,79 @@ export interface components {
             injected_block: string;
         };
         /**
+         * KBSettings
+         * @description Institution knowledge base and retrieval.
+         *
+         *     ``stages_enabled`` defaults **empty** — content may exist without being
+         *     injected anywhere. Turning retrieval on for a stage is a deliberate act,
+         *     not something that happens because an admin uploaded a file.
+         *
+         *     This class used to say Stage 2 must never be enabled, on the grounds that
+         *     "is this research under §46.102(l)?" is a federal-definition question where
+         *     local precedent becomes a regulatory conclusion. **The SME overruled that on
+         *     2026-08-15 (ask 6.1): the knowledge base is open at every stage.**
+         *     ``kb.retrieve.RETRIEVABLE_STAGES`` is the live list and
+         *     ``FORBIDDEN_STAGES`` is now empty — kept as an enforcement point rather
+         *     than deleted, so restoring a refusal is a one-line change there.
+         *
+         *     What did not change is what a retrieved chunk is allowed to BE: never a
+         *     citation, never evidence. Widening where local context is visible does not
+         *     widen its authority. See ``kb/__init__.py``.
+         *
+         *     ``embedding_backend`` keeps the remote seam visible without shipping it;
+         *     ``kb.embed`` implements ``local_pack`` only. See that module for why.
+         */
+        KBSettings: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Retrieval Enabled
+             * @default false
+             */
+            retrieval_enabled: boolean;
+            /** Stages Enabled */
+            stages_enabled?: string[];
+            /**
+             * Top K
+             * @default 4
+             */
+            top_k: number;
+            /**
+             * Min Score
+             * @default 0.35
+             */
+            min_score: number;
+            /**
+             * Max Context Chars
+             * @default 6000
+             */
+            max_context_chars: number;
+            /**
+             * Embedding Backend
+             * @default local_pack
+             * @enum {string}
+             */
+            embedding_backend: "local_pack" | "remote";
+            /**
+             * Embedding Model
+             * @default bge-small-en-v1.5
+             */
+            embedding_model: string;
+            /**
+             * Max Chunk Chars
+             * @default 2000
+             */
+            max_chunk_chars: number;
+            /**
+             * Min Chunk Chars
+             * @default 200
+             */
+            min_chunk_chars: number;
+        };
+        /**
          * LLMSettings
          * @description Default LLM provider + model used by the gateway.
          *
@@ -4586,6 +4677,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeedbackSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_kb_settings_api_admin_settings_kb_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_kb_settings_api_admin_settings_kb_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KBSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBSettings"];
                 };
             };
             /** @description Validation Error */
