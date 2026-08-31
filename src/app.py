@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -24,6 +25,9 @@ from resources import resource_root
 from web.routes import router as web_router
 
 REPO_ROOT = resource_root()
+
+log = logging.getLogger(__name__)
+
 WEB_DIR = REPO_ROOT / "src" / "web"
 FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
 
@@ -57,6 +61,24 @@ class SPAStaticFiles(StaticFiles):
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.storage_dir.mkdir(parents=True, exist_ok=True)
+
+    # Admin-installed ML packs live outside the bundle and reach the process by
+    # being inserted on sys.path. desktop/main.py did this and nothing else
+    # did, so every other way of running the product — make dev, the Docker
+    # image, uvicorn app:app — booted with the packs on disk and none of them
+    # importable. The knowledge base is where that showed: documents ingested,
+    # chunks stored, and kb.embed then raised "installed but not importable"
+    # so retrieval returned nothing and no KB block was ever injected.
+    #
+    # Non-fatal on purpose. A pack that will not activate is a feature that is
+    # absent, which every consumer already handles; it is never a reason for
+    # the server not to start.
+    try:
+        from mlpacks.activate import activate_installed_packs
+
+        activate_installed_packs()
+    except Exception:  # noqa: BLE001 — never block startup on pack activation
+        log.warning("ML pack activation failed; packs stay inactive", exc_info=True)
 
     app = FastAPI(title="IRB Explorer", version="0.3.0")
 

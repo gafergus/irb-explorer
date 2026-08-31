@@ -5,10 +5,14 @@ continuing_review / rni). Each Submission owns one or more Documents.
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from typing import Annotated
+import json
+from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+
+from fastapi import Response, APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from api.schemas import (
@@ -25,6 +29,7 @@ from api.schemas import (
 )
 from api.stages import derive_current_stage, get_stages, initialize_stages
 from audit.log import record_event
+from ingest.storage import read_bytes, read_text
 from auth.dependency import AuthUser, get_current_user
 from db.models import (
     Document,
@@ -498,3 +503,117 @@ def submit_for_review(
     )
     session.commit()
     return get_study(study.id, session)
+
+
+# --- pulling a document back out ---------------------------------------------
+#
+# Upload was one-way, the same gap the knowledge base had. An analyst could
+# attach a protocol, watch it parse and de-identify, read findings that quote
+# it — and never get the file back. On an S3 backend it was unreachable without
+# console access.
+#
+# Three states get three answers, because conflating them is how someone comes
+# to believe a document is destroyed when it is merely hidden, or intact when
+# its bytes are actually gone:
+#
+#   * removed      — off the study, still on disk, restorable by an admin.
+#                    Downloads normally. Removal governs what the product
+#                    READS (see submission_text.py), not whether the file is.
+#   * purged       — 410 Gone, not 404. The record exists and the honest answer
+#                    is "destroyed on schedule", which is a different fact from
+#                    "no such document" and a different conversation with an
+#                    auditor.
+#   * deidentified — the scrubbed text that was eligible to reach a model, as
+#                    .txt. Redaction happens after parsing, so there is no way
+#                    back to a PDF; returning the original under a redacted
+#                    label would misstate what was scrubbed.
+
+_DOC_MEDIA_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".docx": (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ),
+    ".doc": "application/msword",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".rtf": "application/rtf",
+}
+
+
+@router.get("/{study_id}/documents/{document_id}/download")
+def download_study_document(
+    study_id: str,
+    document_id: str,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    variant: Literal["original", "deidentified"] = "original",
+    session: Session = Depends(get_session),
+) -> Response:
+    """Return one of a study's documents as a file."""
+    document = session.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    submission = session.get(Submission, document.submission_id)
+    # The study id in the path is checked, not decorative: without this a
+    # document id alone would read across studies.
+    if submission is None or submission.study_id != study_id:
+        raise HTTPException(status_code=404, detail="document not found")
+
+    if document.retention_purged_at is not None:
+        raise HTTPException(
+            status_code=410,
+            detail=(
+                "this document's file was destroyed under the retention policy "
+                f"on {document.retention_purged_at:%Y-%m-%d}; the record of it "
+                "remains in the audit trail"
+            ),
+        )
+
+    if variant == "deidentified":
+        if not document.deidentified_path:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "this document has not been de-identified yet; download "
+                    "the original instead"
+                ),
+            )
+        raw = read_text(document.deidentified_path)
+        try:
+            body = (json.loads(raw).get("redacted_text") or raw).encode("utf-8")
+        except ValueError:
+            # An unparseable blob is still the honest answer to "what did the
+            # model see" — serve it rather than dropping it.
+            body = raw.encode("utf-8")
+        media_type = "text/plain; charset=utf-8"
+        filename = f"{Path(document.filename).stem}.deidentified.txt"
+    else:
+        body = read_bytes(document.original_path)
+        media_type = _DOC_MEDIA_TYPES.get(
+            Path(document.filename).suffix.lower(), "application/octet-stream"
+        )
+        filename = document.filename
+
+    record_event(
+        event_type="study.document_downloaded",
+        user_id=user.email,
+        payload={
+            "study_id": study_id,
+            "document_id": document.id,
+            "kind": document.kind,
+            "variant": variant,
+            "byte_count": len(body),
+        },
+        session=session,
+    )
+    session.commit()
+
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{filename}"; '
+                f"filename*=UTF-8''{quote(filename)}"
+            )
+        },
+    )

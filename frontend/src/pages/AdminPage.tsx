@@ -26,6 +26,7 @@ import type {
 import { AuditPanel } from "@/components/audit/AuditPanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
+import { reopenGettingStarted } from "@/components/GettingStarted";
 import LearningTab from "@/pages/admin/LearningTab";
 import { Button } from "@/components/ui/button";
 import {
@@ -513,6 +514,45 @@ function LLMPanel() {
 // deploy's key comes from real process env / container secrets, and this
 // panel's backend 404s there on purpose (src/api/admin/environment.py).
 
+/** Bring back the Getting Started checklist.
+ *
+ *  The card auto-closes once setup is complete and can also be dismissed by
+ *  hand. Both were one-way doors — the state is per-browser localStorage the
+ *  server never sees, so a user who dismissed it had no route back to the one
+ *  screen that explains where documents go. This is that route.
+ */
+function GettingStartedReset() {
+  const [reopened, setReopened] = useState(false);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Getting started checklist</CardTitle>
+        <CardDescription>
+          The setup checklist on the studies screen. It closes itself once
+          everything required is done, and can be dismissed at any time.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-sm text-muted-foreground">
+          Reopening it shows the checklist again in this browser, including the
+          note about which uploads go where. It is a display preference — no
+          setup state is changed.
+        </p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            reopenGettingStarted();
+            setReopened(true);
+            toast.success("The checklist will show again on the studies screen.");
+          }}
+        >
+          {reopened ? "Reopened" : "Show it again"}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 function EnvironmentPanel() {
   const q = useEnvironment();
   const putKey = usePutAnthropicKey();
@@ -525,6 +565,7 @@ function EnvironmentPanel() {
 
   return (
     <div className="space-y-4">
+      <GettingStartedReset />
       {env.local_mode ? (
         <Card>
           <CardHeader>

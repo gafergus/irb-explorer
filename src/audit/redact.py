@@ -179,6 +179,16 @@ REVIEWED_SAFE_KEYS = frozenset(
         "input_tokens",
         "institution",
         "kb_document_id",
+        # `kb.downloaded`, `kb.bundle_exported`, `kb.bundle_imported` — the
+        # egress and restore events on knowledge-base documents. All four are
+        # sizes, counts, or a two-value enum ("original" / "deidentified"):
+        # none names a person, and none carries document text. The document's
+        # `filename` is deliberately NOT in these payloads — it is PII above,
+        # and `kb_document_id` already identifies the row.
+        "byte_count",
+        "chunk_count",
+        "embedded_count",
+        "variant",
         "kind",
         "latency_ms",
         "letter_id",

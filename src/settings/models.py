@@ -188,17 +188,17 @@ class KBSettings(BaseModel):
     injected anywhere. Turning retrieval on for a stage is a deliberate act,
     not something that happens because an admin uploaded a file.
 
-    **Stage 2 must never be enabled**, and ``kb.retrieve`` refuses it in code
-    rather than trusting this setting. "Is this research under §46.102(l)?" is a
-    federal-definition question; injecting local precedent there is exactly how
-    an institution's habit becomes a regulatory conclusion —
-    ``docs/strategy/signal-and-moat.md`` §1(a) names "one institution's
-    'program evaluation is not research' line is another's committee debate" as
-    the canonical example. Stage 4 (severity calibration — what this office
-    considers a genuine deficiency) and Stage 5 (drafting) are where
-    institutional convention legitimately belongs.
+    This class used to say Stage 2 must never be enabled, on the grounds that
+    "is this research under §46.102(l)?" is a federal-definition question where
+    local precedent becomes a regulatory conclusion. **The SME overruled that on
+    2026-08-15 (ask 6.1): the knowledge base is open at every stage.**
+    ``kb.retrieve.RETRIEVABLE_STAGES`` is the live list and
+    ``FORBIDDEN_STAGES`` is now empty — kept as an enforcement point rather
+    than deleted, so restoring a refusal is a one-line change there.
 
-    # OPEN: SME ask KB1 — confirm the stage policy above.
+    What did not change is what a retrieved chunk is allowed to BE: never a
+    citation, never evidence. Widening where local context is visible does not
+    widen its authority. See ``kb/__init__.py``.
 
     ``embedding_backend`` keeps the remote seam visible without shipping it;
     ``kb.embed`` implements ``local_pack`` only. See that module for why.
@@ -214,6 +214,31 @@ class KBSettings(BaseModel):
     embedding_model: str = "bge-small-en-v1.5"
     max_chunk_chars: int = Field(default=2000, ge=500, le=8000)
     min_chunk_chars: int = Field(default=200, ge=0, le=2000)
+
+    @field_validator("stages_enabled")
+    @classmethod
+    def _stages_must_be_retrievable(cls, value: list[str]) -> list[str]:
+        """Reject a stage name nothing will ever match.
+
+        ``retrieval_enabled_for`` intersects this list with
+        ``RETRIEVABLE_STAGES``, so a typo ("reviewww") stores cleanly and then
+        silently disables retrieval — the failure mode is a knowledge base an
+        admin believes is on. Validating here rather than in the route means
+        ``set_group`` cannot be used to get around it either.
+
+        Imported inside the validator: ``kb.retrieve`` imports this module, and
+        the set belongs next to the reasoning about which stages may see local
+        precedent, not here.
+        """
+        from kb.retrieve import RETRIEVABLE_STAGES
+
+        unknown = [s for s in value if s not in RETRIEVABLE_STAGES]
+        if unknown:
+            raise ValueError(
+                f"unknown stage(s): {', '.join(sorted(unknown))}. "
+                f"Valid stages: {', '.join(sorted(RETRIEVABLE_STAGES))}"
+            )
+        return value
 
 
 class StyleSettings(BaseModel):
