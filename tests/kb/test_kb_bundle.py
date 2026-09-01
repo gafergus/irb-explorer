@@ -238,3 +238,44 @@ def test_import_is_audit_logged(client: TestClient):
 
 def test_bundle_for_an_unknown_document_is_404(client: TestClient):
     assert client.get("/api/admin/kb/documents/nope/bundle").status_code == 404
+
+
+# --- accepting the file however it arrived -----------------------------------
+
+
+def test_import_accepts_a_plain_uncompressed_bundle(client: TestClient):
+    """A bundle that lost its gzip wrapper in transit must still load.
+
+    Requiring gzip looked free and is not. Safari decompresses .gz on download,
+    and several mail clients and file-transfer tools do the same, so the file a
+    colleague actually receives is often `…kbbundle.json` — plain JSON that the
+    import then refused. The compression was never buying much either: 4.7 MB
+    against 7.2 MB on the Tulane manual, because the bulk is base64 and base64
+    does not compress.
+    """
+    blob = _export(client, _seed_ingested())
+    plain = gzip.decompress(blob)
+    with SessionLocal() as s:
+        s.query(KBChunk).delete()
+        s.query(KBDocument).delete()
+        s.commit()
+
+    r = client.post(
+        "/api/admin/kb/documents/import",
+        files={"file": ("sop.kbbundle.json", plain, "application/json")},
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["chunk_count"] == 3
+
+
+def test_a_file_that_is_neither_says_so_usefully(client: TestClient):
+    """The error has to name what was wrong, not just fail."""
+    r = client.post(
+        "/api/admin/kb/documents/import",
+        files={"file": ("policies.pdf", b"%PDF-1.4 a policy manual", "application/pdf")},
+    )
+    assert r.status_code == 422
+    detail = r.json()["detail"].lower()
+    # Points at the actual mistake: this is a source document, not a bundle.
+    assert "bundle" in detail
+    assert "upload" in detail

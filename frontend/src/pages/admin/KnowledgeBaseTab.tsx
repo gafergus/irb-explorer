@@ -378,9 +378,14 @@ function UploadForm() {
           <input
             id="kb-file"
             type="file"
+            accept=".pdf,.docx,.md,.markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             className="text-sm"
           />
+          <p className="text-xs text-muted-foreground">
+            PDF, Word (.docx) or Markdown (.md). To restore work already done
+            elsewhere, use the box below instead.
+          </p>
         </div>
 
         <Button
@@ -395,7 +400,7 @@ function UploadForm() {
           <input
             id="kb-bundle"
             type="file"
-            accept=".gz,application/gzip"
+            accept=".gz,.json,application/gzip,application/json"
             className="block text-sm"
             disabled={importBundle.isPending}
             onChange={(e) => {
