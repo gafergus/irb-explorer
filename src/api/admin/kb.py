@@ -762,11 +762,36 @@ def import_bundle(
     raw = file.file.read()
     if not raw:
         raise HTTPException(status_code=422, detail="empty upload")
+
+    # Gzipped or not — take it either way.
+    #
+    # Requiring gzip looked free and was not. Safari decompresses .gz on
+    # download, and several mail clients and transfer tools do the same, so the
+    # file a colleague actually receives is often plain `…kbbundle.json`, which
+    # the import then refused for no reason the user could act on. The
+    # compression was never earning much either: 4.7 MB against 7.2 MB on the
+    # Tulane manual, because the bulk of a bundle is base64 and base64 does not
+    # compress.
+    if raw[:2] == b"\x1f\x8b":  # gzip magic number
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"this file looks gzipped but could not be opened: {exc}",
+            ) from exc
     try:
-        payload = json.loads(gzip.decompress(raw))
-    except (OSError, ValueError, EOFError) as exc:
+        payload = json.loads(raw)
+    except ValueError as exc:
         raise HTTPException(
-            status_code=422, detail=f"not a readable knowledge-base bundle: {exc}"
+            status_code=422,
+            detail=(
+                "This is not a knowledge-base bundle. A bundle is the finished "
+                "work exported from another install, named like "
+                "'<name>.kbbundle.json.gz' (or .json). To add a source "
+                "document such as a PDF or Word file, use Upload above "
+                f"instead. ({exc})"
+            ),
         ) from exc
 
     if payload.get("bundle_version") != KB_BUNDLE_VERSION:

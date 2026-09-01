@@ -62,9 +62,17 @@ def resolve_backend() -> str:
     return "docling" if _docling_importable() else "native"
 
 
+#: Formats whose structure is already explicit in the file. There is nothing
+#: for a layout model to infer, so docling would only add seconds of model time
+#: to recover headings that are literal `#` characters.
+_ALWAYS_NATIVE: frozenset[str] = frozenset({".md", ".markdown"})
+
+
 def parse_document(path: Path) -> ParsedDocument:
-    """Parse a PDF or DOCX with the best available backend."""
+    """Parse a PDF, DOCX or Markdown file with the best available backend."""
     backend = resolve_backend()
+    if path.suffix.lower() in _ALWAYS_NATIVE:
+        backend = "native"
     log.info("parsing %s with the %s backend", path.name, backend)
     parsed = parse_pdf(path) if backend == "docling" else parse_native(path)
     parsed.metadata["backend"] = backend

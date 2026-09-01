@@ -247,11 +247,84 @@ def _parse_docx(path: Path) -> ParsedDocument:
     )
 
 
+#: ATX heading, e.g. "## Timing". Setext headings (underlined with === or ---)
+#: are not matched: they cannot express depth past level 2, and no SOP export
+#: this has been given uses them.
+_MD_HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
+
+
+def _parse_markdown(path: Path) -> ParsedDocument:
+    """Parse Markdown by its headings.
+
+    The easiest of the three formats, because the structure is already stated.
+    A PDF has to have its headings inferred from layout; here they are literal,
+    so ``kb.chunking`` gets exactly the sections a person would quote with no
+    guessing in between.
+
+    Text appearing before the first heading is kept under an empty heading
+    rather than dropped — a policy document often opens with a scope paragraph,
+    and losing it would silently remove content from retrieval.
+    """
+    sections: list[Section] = []
+    current: Section | None = None
+    buffer: list[str] = []
+
+    def flush() -> None:
+        nonlocal current, buffer
+        if current is not None:
+            current.text = "\n".join(buffer).strip()
+            sections.append(current)
+        buffer = []
+
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        match = _MD_HEADING.match(line)
+        if match:
+            flush()
+            current = Section(
+                level=len(match.group(1)), heading=match.group(2), page=None
+            )
+            continue
+        if line.strip():
+            if current is None:
+                current = Section(level=1, heading="", page=None)
+            buffer.append(line.rstrip())
+        elif buffer:
+            # Keep paragraph breaks; the chunker splits on them when a section
+            # runs past its size budget.
+            buffer.append("")
+    flush()
+
+    return ParsedDocument(
+        sections=sections,
+        tables=[],
+        full_text_markdown=_render_markdown(sections, []),
+        # Same metadata keys as the PDF and DOCX paths so consumers need no
+        # special-casing.
+        metadata={
+            "backend": "native",
+            "page_failures": [],
+            "ocr_pages": [],
+            "ocr_truncated": False,
+        },
+    )
+
+
+#: Extensions `parse_native` can read. The knowledge base and the study-document
+#: uploader both surface this so the file picker and the error message cannot
+#: drift from what the parser actually supports.
+NATIVE_SUFFIXES: tuple[str, ...] = (".pdf", ".docx", ".md", ".markdown")
+
+
 def parse_native(path: Path) -> ParsedDocument:
-    """Parse a PDF or DOCX without docling."""
+    """Parse a PDF, DOCX or Markdown file without docling."""
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         return _parse_pdf(path)
     if suffix == ".docx":
         return _parse_docx(path)
-    raise ValueError(f"native parser cannot handle '{suffix}' files: {path.name}")
+    if suffix in (".md", ".markdown"):
+        return _parse_markdown(path)
+    raise ValueError(
+        f"native parser cannot handle '{suffix}' files: {path.name}. "
+        f"Supported: {', '.join(NATIVE_SUFFIXES)}"
+    )
