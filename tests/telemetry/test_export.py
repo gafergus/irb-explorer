@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -49,7 +49,15 @@ class TestEmptyStream:
         assert bundle.suggestions == []
 
     def test_empty_stream_period_is_current_month(self) -> None:
-        today = date.today()
+        # UTC, matching build_export_bundle — NOT date.today().
+        #
+        # The bundle's period comes from `datetime.now(tz=timezone.utc)`, which
+        # is right: an export crosses institutions and time zones, so the
+        # period has to mean the same thing everywhere. Comparing it against a
+        # LOCAL date made this test fail for anyone west of UTC on the last
+        # evening of a month — caught at 22:36 EDT on 31 Aug, already 1 Sep in
+        # UTC, asserting month 9 == 8.
+        today = datetime.now(UTC).date()
         with SessionLocal() as session:
             bundle = build_export_bundle(session)
         assert bundle.period_start.day == 1
