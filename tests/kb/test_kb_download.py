@@ -21,9 +21,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.admin import reviewer_router as admin_reviewer_router
+from api.admin import irb_router as admin_irb_router
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
+from auth.roles import Module, ModuleRole
 from db.models import KBDocument, UserRole
 from db.session import SessionLocal
 from ingest.storage import write_kb_deidentified, write_kb_original
@@ -33,13 +34,13 @@ from ingest.storage import write_kb_deidentified, write_kb_original
 def app() -> FastAPI:
     a = FastAPI()
     a.include_router(admin_router)
-    a.include_router(admin_reviewer_router)
+    a.include_router(admin_irb_router)
     a.dependency_overrides[get_current_user] = lambda: AuthUser(
         id="admin-1",
         subject_id="local:admin",
         email="admin@example.edu",
         display_name="Admin",
-        role=UserRole.ADMIN,
+        module_roles={Module.IRB_REVIEW: ModuleRole.ADMIN},
     )
     return a
 

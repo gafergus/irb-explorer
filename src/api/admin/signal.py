@@ -20,14 +20,17 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from audit.log import record_event
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_install_admin
 from db.session import SessionLocal
 from settings.models import TelemetrySettings
 from settings.store import SettingsGroup, get_group, set_group
 from telemetry import consent_clause
 from telemetry.export import ExportBundle, build_export_bundle
 
-router = APIRouter(prefix="/signal")
+router = APIRouter(
+    prefix="/signal",
+    dependencies=[Depends(require_install_admin())],
+)
 
 
 class ConsentClauseOut(BaseModel):
@@ -68,7 +71,7 @@ class ConsentState(BaseModel):
 @router.post("/consent", response_model=ConsentState)
 def post_consent(
     body: ConsentRequest,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> ConsentState:
     """Record data-rights consent.
 
@@ -115,7 +118,6 @@ def post_consent(
 
 @router.get("/export", response_model=ExportBundle)
 def get_export(
-    _current_user: Annotated[AuthUser, Depends(require_admin)],
 ) -> ExportBundle:
     """Return the content-free telemetry export bundle.
 

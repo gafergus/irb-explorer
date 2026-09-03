@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from api.admin import reviewer_router as admin_reviewer_router
+from api.admin import irb_router as admin_irb_router
 from api.admin import router as admin_router
 from api.auth import router as auth_router
 from api.determination import router as determination_router
@@ -86,14 +86,15 @@ def create_app() -> FastAPI:
     static_dir.mkdir(parents=True, exist_ok=True)
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+    from web.brand_routes import admin_router as brand_admin_router
     from web.brand_routes import router as brand_router
 
     app.include_router(web_router)
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(admin_router)
-    # Same /api/admin prefix, reviewer-or-admin gate — see api/admin/__init__.
-    app.include_router(admin_reviewer_router)
+    # Same /api/admin prefix, IRB-Review-admin gate — see api/admin/__init__.
+    app.include_router(admin_irb_router)
     app.include_router(submissions_router)
     app.include_router(jurisdictional_router)
     app.include_router(triage_router)
@@ -102,6 +103,8 @@ def create_app() -> FastAPI:
     app.include_router(feedback_router)
     app.include_router(studies_router)
     app.include_router(brand_router)
+    # The wizard: flag-gated then install-admin — see web/brand_routes.
+    app.include_router(brand_admin_router)
     # /api/desktop/* and /setup deal in local-auth cookies + the desktop
     # config_store file; mounting them on a server/OIDC deploy would expose
     # an unauthenticated first-run-setup surface that doesn't apply there.

@@ -36,7 +36,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from auth.dependency import AuthUser, get_current_user
+from auth.dependency import AuthUser, get_current_user, require_module_admin
+from auth.roles import Module
 from db.models import (
     CandidateKind,
     CandidateStatus,
@@ -50,7 +51,11 @@ from learning import sets as sets_mod
 from learning.policy import LearningLoopDisabled, learning_loop_enabled
 from learning.promotion import PHIGateBlocked
 
-router = APIRouter(prefix="/learning", tags=["admin", "learning"])
+router = APIRouter(
+    prefix="/learning",
+    tags=["admin", "learning"],
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+)
 
 
 # --- schemas ----------------------------------------------------------------

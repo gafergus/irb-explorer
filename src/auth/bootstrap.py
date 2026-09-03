@@ -5,6 +5,12 @@ On every sign-in, check whether the signed-in user matches the configured
 grant the admin role and emit an `auth.bootstrap_admin_granted` audit
 event. Once any admin exists in the users table, the bootstrap email is
 ignored forever.
+
+The grant is written to `user_module_roles` as `irb_review:admin`, the same
+mapping migration 0028 used to carry existing admins across. Admin of a module
+is what makes someone an install admin (`AuthUser.is_install_admin`), so this
+one row is what lets the first person through the door — without it a fresh
+install has a user table with nobody who can configure anything.
 """
 
 from __future__ import annotations
@@ -15,6 +21,8 @@ from sqlalchemy.orm import Session
 from audit.log import record_event
 from config import get_settings
 from db.models import User, UserRole
+
+from .roles import Module, ModuleRole, grant_module_role
 
 
 def maybe_grant_bootstrap_admin(user: User, session: Session) -> bool:
@@ -34,6 +42,7 @@ def maybe_grant_bootstrap_admin(user: User, session: Session) -> bool:
         return False
 
     user.role = UserRole.ADMIN
+    grant_module_role(user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session)
     record_event(
         event_type="auth.bootstrap_admin_granted",
         user_id=user.id,

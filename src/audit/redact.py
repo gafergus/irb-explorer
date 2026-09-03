@@ -201,6 +201,18 @@ REVIEWED_SAFE_KEYS = frozenset(
         "model_primary",
         "needs_human_review",
         "outcome",
+        # `auth.superadmin_used` (src/auth/dependency.py). The request path
+        # and HTTP method on which a vendor's elevated privilege was actually
+        # exercised. Neither is analyst or PI text: the method is one of a
+        # handful of verbs, and the path is a route the application itself
+        # defines. Path segments can carry internal UUIDs (a submission id,
+        # a user id) — the same class as `submission_id` and `document_id`
+        # already here, opaque outside the instance that minted them. Keeping
+        # both in a redacted export is the point: "vendor access was used,
+        # and on what" is the claim a security reviewer needs, and it names
+        # nobody.
+        "method",
+        "path",
         "output_hash",
         "output_tokens",
         "pack",

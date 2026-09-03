@@ -13,12 +13,16 @@ from fastapi.testclient import TestClient
 
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
+from auth.roles import Module, ModuleRole
 from db.models import UserRole
 
 
 def _admin_user() -> AuthUser:
     return AuthUser(
-        id="u-admin", subject_id="s-admin", email="admin@e.com", role=UserRole.ADMIN
+        id="u-admin",
+        subject_id="s-admin",
+        email="admin@e.com",
+        module_roles={Module.IRB_REVIEW: ModuleRole.ADMIN},
     )
 
 
@@ -82,7 +86,10 @@ def test_anthropic_key_rejects_bad_prefix(monkeypatch, tmp_path, client: TestCli
 def test_non_admin_gets_403(app: FastAPI):
     def _non_admin() -> AuthUser:
         return AuthUser(
-            id="u-non-admin", subject_id="s-x", email="bystander@e.com", role=UserRole.USER
+            id="u-non-admin",
+            subject_id="s-x",
+            email="bystander@e.com",
+            module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST},
         )
 
     app.dependency_overrides[get_current_user] = _non_admin

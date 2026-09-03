@@ -1,7 +1,8 @@
 """Admin API for the audit trail — browse, aggregate, verify, export.
 
-Admin-only: the parent router in api/admin/__init__.py applies
-Depends(require_admin) to everything mounted here.
+Install-wide admin: the audit trail belongs to no one module, so this router
+asks for admin of *something* (`require_install_admin`), declared once on the
+router below rather than on each route.
 """
 
 from __future__ import annotations
@@ -28,12 +29,15 @@ from audit.export import (
 from audit.log import record_event
 from audit.query import AuditFilter, build_query, count_events, fetch_page
 from audit.redact import get_or_create_salt
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_install_admin
 from db.models import AuditEvent
 from db.session import SessionLocal
 from settings.store import encryption_key_available
 
-router = APIRouter(prefix="/audit")
+router = APIRouter(
+    prefix="/audit",
+    dependencies=[Depends(require_install_admin())],
+)
 
 # One copy of the operator-facing explanation, quoted by both the pre-flight
 # capability endpoint and the export route's 503.
@@ -294,7 +298,7 @@ def verify() -> ChainReport:
 @router.get("/export")
 def export(
     filt: _Filter,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
     format: Literal["csv", "jsonl", "pdf"] = "csv",
     redaction: Literal["full", "redacted"] = "full",
 ):

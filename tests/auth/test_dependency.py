@@ -17,8 +17,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from api.auth import router as auth_router
-from auth.dependency import AuthUser, get_current_user, require_admin
+from auth.dependency import AuthUser, get_current_user, require_install_admin
 from auth.oidc import AuthError, reset_jwks_cache, validate_token
+from auth.roles import Module, ModuleRole
 from db.models import AuditEvent, User, UserRole
 from db.session import SessionLocal
 from settings.models import AuthSettings
@@ -110,8 +111,10 @@ def test_get_current_user_returns_dev_user_when_auth_disabled(monkeypatch):
     user = get_current_user(authorization=None)
     assert isinstance(user, AuthUser)
     assert user.email == "g@dev.local"
-    # Dev user is auto-admin because it matches BOOTSTRAP_ADMIN_EMAIL.
-    assert user.role == UserRole.ADMIN
+    # Dev user is auto-admin because it matches BOOTSTRAP_ADMIN_EMAIL. The
+    # promotion writes an irb_review:admin row, which is what a gate reads.
+    assert user.module_roles == {Module.IRB_REVIEW: ModuleRole.ADMIN}
+    assert user.is_install_admin is True
 
 
 def test_dev_user_persisted_and_reused_across_calls(monkeypatch):
@@ -219,7 +222,7 @@ def test_bootstrap_admin_promotes_matching_email_on_first_login(
         "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
     )
     assert resp.status_code == 200
-    assert resp.json()["role"] == "admin"
+    assert resp.json()["module_roles"] == {"irb_review": "admin"}
 
     with SessionLocal() as s:
         rows = s.scalars(
@@ -247,8 +250,9 @@ def test_bootstrap_admin_skipped_once_an_admin_exists(
         "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
     )
     assert resp.status_code == 200
-    # Despite matching bootstrap email, no promotion — admin already exists.
-    assert resp.json()["role"] == "user"
+    # Despite matching bootstrap email, no promotion — admin already exists,
+    # so no module role was granted and this person can reach nothing yet.
+    assert resp.json()["module_roles"] == {}
 
 
 def test_subsequent_login_updates_email_and_last_login(
@@ -289,26 +293,26 @@ def test_me_endpoint_401_with_invalid_token(
     assert resp.status_code == 401
 
 
-# ---- require_admin -----------------------------------------------------------
+# ---- require_install_admin -----------------------------------------------------------
 
 
-def test_require_admin_passes_for_admin_user(monkeypatch):
+def test_require_install_admin_passes_for_admin_user(monkeypatch):
     monkeypatch.setenv("AUTH_ENABLED", "False")
     monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "g@dev.local")
-    user = require_admin(get_current_user(authorization=None))
-    assert user.role == UserRole.ADMIN
+    user = require_install_admin()(get_current_user(authorization=None))
+    assert user.is_install_admin is True
 
 
-def test_require_admin_403s_for_non_admin():
+def test_require_install_admin_403s_for_non_admin():
     """Override the get_current_user dependency to return a non-admin
-    AuthUser and confirm require_admin rejects it with 403."""
+    AuthUser and confirm the install gate rejects it with 403."""
     from fastapi import APIRouter, Depends
 
     test_app = FastAPI()
     r = APIRouter()
 
     @r.get("/admin-only")
-    def admin_only(_user=Depends(require_admin)) -> dict:
+    def admin_only(_user=Depends(require_install_admin())) -> dict:
         return {"ok": True}
 
     test_app.include_router(r)
@@ -318,7 +322,7 @@ def test_require_admin_403s_for_non_admin():
             id="u-1",
             subject_id="s-1",
             email="alice@e.com",
-            role=UserRole.USER,
+            module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST},
         )
 
     test_app.dependency_overrides[get_current_user] = _non_admin

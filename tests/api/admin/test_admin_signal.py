@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
+from auth.roles import Module, ModuleRole
 from db.models import AuditEvent, UserRole
 from db.session import SessionLocal
 from settings.models import TelemetrySettings
@@ -54,7 +55,7 @@ def test_non_admin_gets_403_on_consent(app: FastAPI) -> None:
             id="u-non-admin",
             subject_id="s-x",
             email="bystander@e.com",
-            role=UserRole.USER,
+            module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST},
         )
 
     app.dependency_overrides[get_current_user] = _non_admin
@@ -72,7 +73,7 @@ def test_non_admin_gets_403_on_export(app: FastAPI) -> None:
             id="u-non-admin",
             subject_id="s-x",
             email="bystander@e.com",
-            role=UserRole.USER,
+            module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST},
         )
 
     app.dependency_overrides[get_current_user] = _non_admin

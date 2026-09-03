@@ -1,48 +1,57 @@
-"""Admin-only API surface, plus the one group a reviewer may reach.
+"""The admin API surface, split by who owns each part of it.
 
-Most routes here require the caller to have the `admin` role; non-admins get
-403. Mount via `app.include_router(admin_router)`.
+**Where the access rule lives.** On the router, once, not on each route. A
+route added to one of these files inherits its file's rule without anybody
+remembering to decorate it — which is the difference between a rule and a
+habit. `tests/auth/test_router_scoping.py` holds that line.
 
-**Two gates, not one.** SME ask 4.3 Q2 (2026-08-15) asked whether the software
-should grow a subject-matter reviewer role distinct from system administrator,
-and answered "Yes." Until then the person who administered the software was
-also the person who decided what the system was taught, how letters read, and
-which of the institution's documents it may consult — at an IRB those are not
-the same person, and the SME named the owner as "the IRB director or designee".
+**Two routers, not one, and the split is not admin-vs-reviewer.** It is
+install-wide vs module-owned. Settings, users, retention, signal, components,
+environment and audit belong to no module: an institution that bought only
+Consent still has to configure its LLM provider and export its audit trail, so
+these ask for admin of *something* (:func:`require_install_admin`). The
+knowledge base, the learning loop and removed documents are IRB Review's own
+content, so they ask for admin of that module
+(:func:`require_module_admin(Module.IRB_REVIEW)`).
 
-So the knowledge-base routes sit behind :func:`require_content_reviewer`
-(reviewer OR admin) while everything else stays admin-only. They are mounted as
-a sibling router rather than a child, because a FastAPI child router cannot
-remove a dependency its parent declares — nesting them under the admin router
-would keep the stricter gate no matter what the child asked for.
+**The reviewer role is gone (2026-09-03).** SME ask 4.3 Q2 (2026-08-15) asked
+whether the software should grow a subject-matter reviewer distinct from a
+system administrator and answered "Yes"; the product owner reversed that once
+the cost was put to them. What replaced it is not a demotion: role is now held
+*in a module*, so "the IRB director or designee" is an IRB Review admin and
+does not thereby administer Consent or the install. Existing reviewers map to
+`irb_review:admin` (migration 0028).
 
-Ask 8.4 settled the other end and is why this stops at two: asked whether every
-administrator should see every screen or whether finer roles were needed, the
-answer was "No need for finer roles."
+The IRB router is a sibling of the install router rather than a child, and
+that reasoning is unchanged by the rename: a FastAPI child router cannot
+remove or loosen a dependency its parent declares, so nesting would silently
+keep the stricter gate no matter what the child asked for.
 """
 
 from fastapi import APIRouter, Depends
 
-from auth.dependency import require_admin, require_content_reviewer
+from auth.dependency import require_install_admin, require_module_admin
+from auth.roles import Module
 
 from .audit import router as audit_router
+from .documents import router as documents_router
 from .environment import router as environment_router
 from .kb import context_router as kb_context_router
 from .kb import router as kb_router
 from .learning import router as learning_router
 from .mlpacks import router as mlpacks_router
 from .retention import router as retention_router
-from .documents import router as documents_router
 from .settings import router as settings_router
 from .signal import router as signal_router
 from .users import router as users_router
 
+#: Install-wide: settings, users, retention, signal, components, environment,
+#: audit. No module owns these.
 router = APIRouter(
     prefix="/api/admin",
     tags=["admin"],
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_install_admin())],
 )
-router.include_router(documents_router)
 router.include_router(settings_router)
 router.include_router(users_router)
 router.include_router(retention_router)
@@ -50,19 +59,19 @@ router.include_router(signal_router)
 router.include_router(mlpacks_router)
 router.include_router(environment_router)
 router.include_router(audit_router)
-# Learning stays admin-only: SME ask 4.2 declined the feature, so there is
-# nothing here for a reviewer to review. If it is ever re-enabled it moves to
-# the reviewer router below with the rest of the shared-content surfaces.
-router.include_router(learning_router)
 
-#: Reviewer-or-admin. Same `/api/admin` prefix — the URL an operator types does
-#: not change; only who may reach it does.
-reviewer_router = APIRouter(
+#: IRB Review's own admin surfaces. Same `/api/admin` prefix — the URL an
+#: operator types does not change, only who may reach it. A sibling router
+#: rather than a child, because a FastAPI child cannot loosen a dependency its
+#: parent declares.
+irb_router = APIRouter(
     prefix="/api/admin",
-    tags=["admin", "reviewer"],
-    dependencies=[Depends(require_content_reviewer)],
+    tags=["admin"],
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
 )
-reviewer_router.include_router(kb_router)
-reviewer_router.include_router(kb_context_router)
+irb_router.include_router(kb_router)
+irb_router.include_router(kb_context_router)
+irb_router.include_router(learning_router)
+irb_router.include_router(documents_router)
 
-__all__ = ["reviewer_router", "router"]
+__all__ = ["irb_router", "router"]

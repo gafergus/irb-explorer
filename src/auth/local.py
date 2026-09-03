@@ -22,6 +22,8 @@ from sqlalchemy.orm import Session
 from audit.log import record_event
 from db.models import User, UserRole, UserSession
 
+from .roles import Module, ModuleRole, grant_module_role
+
 SCRYPT_N = 2**15
 SCRYPT_R = 8
 SCRYPT_P = 1
@@ -137,6 +139,11 @@ def create_local_admin(username: str, password: str, session: Session) -> User:
     )
     session.add(user)
     session.flush()
+    # The row that actually confers the access. `users.role` is on its way
+    # out; `user_module_roles` is what the request-layer gates read, and
+    # irb_review:admin is the mapping migration 0028 used for every admin it
+    # carried across.
+    grant_module_role(user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session)
     record_event(
         event_type="auth.local_admin_created",
         user_id=user.id,
