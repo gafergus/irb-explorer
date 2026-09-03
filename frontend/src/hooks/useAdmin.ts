@@ -24,7 +24,6 @@ import type {
   StorageSettings,
   Summary,
   TelemetrySettings,
-  UserRole,
 } from "@/api/admin";
 
 const ADMIN = "/api/admin";
@@ -173,27 +172,6 @@ export function useRunRetentionSweep() {
       }>(await fetch(`${ADMIN}/retention/sweep`, { method: "POST" })),
     onSuccess: () =>
       qc.invalidateQueries({ queryKey: ["admin", "settings", "retention"] }),
-  });
-}
-
-export function usePatchUserRole() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      userId,
-      role,
-    }: {
-      userId: string;
-      role: UserRole;
-    }) =>
-      jsonOrThrow<AdminUser>(
-        await fetch(`${ADMIN}/users/${userId}/role`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ role }),
-        }),
-      ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "users"] }),
   });
 }
 

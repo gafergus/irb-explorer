@@ -18,7 +18,6 @@ from fastapi.testclient import TestClient
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
 from auth.roles import Module, ModuleRole
-from db.models import UserRole
 from mlpacks import catalog
 
 CATALOG = """\

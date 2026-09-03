@@ -93,9 +93,10 @@ class Settings(BaseSettings):
     # In dev the React app runs on Vite at :5173 and proxies /api to :8000.
     serve_frontend: bool = Field(default=False)
 
-    # Feature flag for the /admin/brand wizard. All mutating brand routes
-    # also require the admin role (require_admin) regardless of this flag —
-    # this only controls whether the wizard is present at all.
+    # Feature flag for the /admin/brand wizard. The wizard router also
+    # requires an install admin (require_install_admin) regardless of this
+    # flag — this only controls whether the wizard is present at all, and is
+    # checked first so a disabled wizard is a 404 rather than a 403.
     brand_admin_enabled: bool = False
 
     @property

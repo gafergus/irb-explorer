@@ -15,7 +15,7 @@ from sqlalchemy import select
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
 from auth.roles import Module, ModuleRole
-from db.models import AuditEvent, UserRole
+from db.models import AuditEvent
 from db.session import SessionLocal
 from settings.models import AuthSettings, StorageSettings
 from settings.store import SettingsGroup, get_group, set_group

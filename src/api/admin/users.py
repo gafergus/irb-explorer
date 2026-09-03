@@ -1,16 +1,18 @@
-"""User list + role management (admin-only)."""
+"""User list, and the role endpoint that is deliberately out of order.
+
+Install-wide admin. Listing works; changing a role does not, and says so —
+see :func:`patch_role`.
+"""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from audit.log import record_event
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import require_install_admin
 from db.models import User, UserRole
 from db.session import SessionLocal
 
@@ -29,10 +31,6 @@ class UserOut(BaseModel):
     role: UserRole
     created_at: datetime
     last_login_at: datetime | None
-
-
-class RolePatch(BaseModel):
-    role: UserRole
 
 
 @router.get("", response_model=list[UserOut])
@@ -54,48 +52,27 @@ def list_users() -> list[UserOut]:
         ]
 
 
-@router.patch("/{user_id}/role", response_model=UserOut)
-def patch_role(
-    user_id: str,
-    body: RolePatch,
-    current_user: Annotated[AuthUser, Depends(get_current_user)],
-) -> UserOut:
-    if user_id == current_user.id and body.role != UserRole.ADMIN:
-        # Prevent the lone admin from demoting themselves and locking the
-        # institution out of the admin panel.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot demote yourself; promote another admin first",
-        )
+@router.patch("/{user_id}/role", status_code=status.HTTP_501_NOT_IMPLEMENTED)
+def patch_role(user_id: str) -> None:
+    """Refuses. `users.role` no longer controls anything.
 
-    with SessionLocal() as session:
-        row = session.get(User, user_id)
-        if row is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
-            )
-        previous = row.role
-        row.role = body.role
-        record_event(
-            event_type="auth.role_changed",
-            user_id=current_user.id,
-            payload={
-                "target_user_id": row.id,
-                "target_email": row.email,
-                "from_role": previous,
-                "to_role": body.role,
-            },
-            session=session,
-        )
-        session.commit()
-        session.refresh(row)
-        return UserOut(
-            id=row.id,
-            subject_id=row.subject_id,
-            email=row.email,
-            display_name=row.display_name,
-            institution=row.institution,
-            role=UserRole(row.role),
-            created_at=row.created_at,
-            last_login_at=row.last_login_at,
-        )
+    This endpoint used to be how access was granted and taken away. Since
+    roles became per-module (`user_module_roles`), writing `users.role` would
+    change a column nothing reads: an admin demoting a colleague would watch
+    the row flip while that person kept every one of their grants. A revoke
+    control that appears to work and does not is worse than none, so this
+    refuses in the open until the per-module grant surface exists to replace
+    it.
+
+    501 rather than 404 or 405: the endpoint is not gone and the request is
+    not malformed — the server has simply stopped implementing it. That is
+    the one status that says "come back later" instead of "you asked wrong".
+    """
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail=(
+            "Role changes moved to per-module grants and this endpoint is "
+            "temporarily unavailable. Changing users.role would no longer "
+            "grant or revoke any access."
+        ),
+    )

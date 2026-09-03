@@ -55,7 +55,6 @@ import {
   useLLMSettings,
   useMlPacks,
   useRemovePack,
-  usePatchUserRole,
   usePostSignalConsent,
   usePutAnthropicKey,
   usePutAuthSettings,
@@ -867,7 +866,6 @@ function RetentionPanel() {
 function UsersPanel() {
   const q = useUsers();
   const me = useCurrentUser();
-  const mut = usePatchUserRole();
 
   if (q.isLoading) return <PanelLoading error={q.error} />;
   const users = q.data ?? [];
@@ -877,8 +875,10 @@ function UsersPanel() {
       <CardHeader>
         <CardTitle>Users</CardTitle>
         <CardDescription>
-          Users are created on first OIDC sign-in. Grant the admin role
-          to unlock this panel for additional operators.
+          Users are created on first OIDC sign-in. Changing a role is
+          temporarily unavailable: access is now granted per module, and the
+          role shown below no longer controls it. The server refuses the old
+          role change rather than appearing to apply one.
         </CardDescription>
       </CardHeader>
       <CardContent className="p-0">
@@ -887,18 +887,13 @@ function UsersPanel() {
             <tr>
               <th className="px-4 py-2 font-medium">Email</th>
               <th className="px-4 py-2 font-medium">Institution</th>
-              <th className="px-4 py-2 font-medium">Role</th>
+              <th className="px-4 py-2 font-medium">Legacy role</th>
               <th className="px-4 py-2 font-medium">Last sign-in</th>
-              <th className="px-4 py-2 font-medium">
-                <span className="sr-only">Actions</span>
-              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {users.map((u: AdminUser) => {
               const isSelf = u.id === me.data?.id;
-              const next = u.role === "admin" ? "user" : "admin";
-              const cannotDemote = isSelf && u.role === "admin";
               return (
                 <tr key={u.id}>
                   <td className="px-4 py-2">
@@ -928,32 +923,13 @@ function UsersPanel() {
                       ? new Date(u.last_login_at).toLocaleString()
                       : "—"}
                   </td>
-                  <td className="px-4 py-2 text-right">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={cannotDemote || mut.isPending}
-                      onClick={() =>
-                        mut.mutate(
-                          { userId: u.id, role: next },
-                          {
-                            onSuccess: () =>
-                              toast.success(`${u.email} → ${next}`),
-                            onError: (err) => toast.error(String(err)),
-                          },
-                        )
-                      }
-                    >
-                      Make {next}
-                    </Button>
-                  </td>
                 </tr>
               );
             })}
             {users.length === 0 && (
               <tr>
                 <td
-                  colSpan={5}
+                  colSpan={4}
                   className="px-4 py-6 text-center text-muted-foreground"
                 >
                   No users yet. They'll appear here after first sign-in.

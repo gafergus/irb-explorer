@@ -25,7 +25,7 @@ from api.admin import irb_router as admin_irb_router
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
 from auth.roles import Module, ModuleRole
-from db.models import KBDocument, UserRole
+from db.models import KBDocument
 from db.session import SessionLocal
 from ingest.storage import write_kb_deidentified, write_kb_original
 
