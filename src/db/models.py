@@ -86,30 +86,14 @@ class LLMCallStatus(StrEnum):
 
 
 class UserRole(StrEnum):
-    """Who a person is in this system.
+    """Legacy column, retained only so migration 0028 can read it.
 
-    ``REVIEWER`` was added 2026-08-15. SME ask 4.3 Q2 asked whether the
-    software should grow a subject-matter reviewer role distinct from system
-    administrator, and answered "Yes." Until then the person who administers
-    the software was also the person who decided what the system was taught,
-    how letters read, and which of the institution's documents it may consult
-    — at an IRB those are not the same person.
-
-    The role's owner is stated generally, not per-institution: "generally, the
-    IRB director or designee should be approving a teaching example."
-
-    What this role does NOT do: enforce separation of duties. Ask 4.3 Q3 asked
-    whether an analyst may approve their own proposed example and answered
-    "Analyst can approve it themselves." So `reviewer` gates WHO may change
-    shared content, not whether the same person may both propose and approve.
-
-    Ask 8.4 settled the other end: admin stays one undivided role ("No need
-    for finer roles"), held by both the IRB Director and an IT security
-    officer. `reviewer` is the one new tier, and that is the end of it.
+    Live authorization is `user_module_roles` (see `auth/roles.py`). `reviewer`
+    was retired 2026-09-03 -- the reversal and its consequence are recorded in
+    `tests/auth/test_reviewer_role_retired.py`.
     """
 
     USER = "user"
-    REVIEWER = "reviewer"
     ADMIN = "admin"
 
 

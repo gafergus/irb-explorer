@@ -284,6 +284,33 @@ def ensure_submissions(*submission_ids: str) -> None:
         session.commit()
 
 
+@pytest.fixture
+def client_factory():
+    """A TestClient whose caller holds exactly the roles you name.
+
+    Overrides `get_current_user` rather than performing a login, so a role
+    test is about the gate and not about the provider.
+    """
+    from fastapi.testclient import TestClient
+
+    from app import create_app
+    from auth.dependency import AuthUser, get_current_user
+
+    def _make(*, module_roles=None, is_super_admin=False, user_id="test-user"):
+        app = create_app()
+        user = AuthUser(
+            id=user_id,
+            subject_id=f"test:{user_id}",
+            email=f"{user_id}@example.test",
+            module_roles=module_roles or {},
+            is_super_admin=is_super_admin,
+        )
+        app.dependency_overrides[get_current_user] = lambda: user
+        return TestClient(app)
+
+    return _make
+
+
 @pytest.fixture(autouse=True)
 def _reset_run_progress():
     """Clear the in-process run registry between tests.
