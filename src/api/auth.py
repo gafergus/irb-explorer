@@ -25,6 +25,7 @@ hand a token directly in the Authorization header never touch these routes.
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime
 from typing import Annotated
 from uuid import uuid4
@@ -57,10 +58,47 @@ def me(current_user: Annotated[AuthUser, Depends(get_current_user)]) -> AuthUser
     return current_user
 
 
+#: Why a provider has no authorization redirect to begin, in words an operator
+#: can act on. `LocalProvider` and `OIDCProvider` both raise
+#: `NotImplementedError` from `begin_login` — correctly, since neither has a
+#: redirect leg — and an unconfigured install resolves to `LocalProvider`,
+#: so this is the login page a fresh deployment actually reaches.
+_NO_REDIRECT_FLOW = {
+    "local": (
+        "No federated identity provider is configured for this install, so "
+        "there is no sign-in page to redirect to. Set the auth provider "
+        "(Admin -> Auth, or AuthSettings.provider) to your institution's "
+        "OIDC provider. The desktop app signs in at POST /api/auth/local/login "
+        "instead."
+    ),
+    "oidc": (
+        "This install's OIDC integration is bearer-token only: there is no "
+        "server-side authorization redirect. Present the token your identity "
+        "provider issued as 'Authorization: Bearer <token>' on API requests."
+    ),
+}
+
+
 @router.get("/login")
 def login(request: Request) -> Response:
-    """Start the federated round trip with whichever provider is configured."""
-    return active_provider().begin_login(request)
+    """Start the federated round trip with whichever provider is configured.
+
+    A provider with no redirect leg answers with 501 and a sentence naming
+    what is unconfigured. It used to be an uncaught `NotImplementedError`,
+    which is a 500 on the login page of a fresh install — the worst possible
+    place to say nothing at all.
+    """
+    provider = active_provider()
+    try:
+        return provider.begin_login(request)
+    except NotImplementedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail=_NO_REDIRECT_FLOW.get(
+                provider.name,
+                f"The {provider.name} provider has no sign-in redirect.",
+            ),
+        ) from exc
 
 
 @router.get("/callback")
@@ -223,58 +261,61 @@ def _admin_groups() -> list[str]:
     return [group for group, mapped in table.items() if mapped == target]
 
 
-def _directory_subject_for(body: SetupRequest) -> str:
-    """Put the first admin in the mock directory, returning their subject id.
+#: Serializes the claim below. The re-check is a plain SELECT with no unique
+#: constraint behind it, so on Postgres two racers in READ COMMITTED can both
+#: see an empty users table and both insert. This closes that for the only
+#: configuration in which the endpoint exists at all: `mock` requires
+#: `MOCK_IDP_ENABLED`, which is a single-process demo, never a multi-worker
+#: deployment. It is NOT a substitute for a database constraint — the honest
+#: fix is a unique index guaranteeing at most one setup-created admin, and
+#: that needs a migration. Recorded for the final review rather than smuggled
+#: in here.
+_SETUP_LOCK = threading.Lock()
 
-    Reuses an existing directory row for the same address rather than failing
-    on `idp_users.email`'s unique constraint. Setup is only reachable while
-    the app has no users at all, so a directory entry that already exists here
-    is the debris of a half-finished setup, and the retry that finds it should
-    complete rather than dead-end. The password is not rewritten: a directory
-    credential that a second unauthenticated POST could change would be a
-    password-reset endpoint nobody asked for.
+
+def _existing_directory_subject(email: str) -> str | None:
+    """The directory's subject id for this address, or None. Reads only.
+
+    Setup is only reachable while the app has no users at all, so a directory
+    entry that already exists here is the debris of a half-finished setup, and
+    the retry that finds it should complete on the same subject id rather than
+    dead-end on `idp_users.email`'s unique constraint. The password is never
+    rewritten: a directory credential a second unauthenticated POST could
+    change would be a password-reset endpoint nobody asked for.
     """
-    from mockidp.db import create_idp_user, find_idp_user
+    from mockidp.db import find_idp_user
 
-    existing = find_idp_user(body.email)
-    if existing is not None:
-        return existing.subject_id
-
-    subject_id = f"mock:{uuid4().hex}"
-    create_idp_user(
-        subject_id=subject_id,
-        email=body.email,
-        password=body.password,
-        display_name=body.display_name,
-        groups=_admin_groups(),
-    )
-    return subject_id
+    existing = find_idp_user(email)
+    return None if existing is None else existing.subject_id
 
 
-@router.post("/setup", status_code=status.HTTP_201_CREATED)
-def setup(body: SetupRequest) -> dict:
-    """Create the first admin twice over, then get out of the way for good.
+def _claim_first_admin(body: SetupRequest, provider_name: str) -> None:
+    """Take the one first-admin slot, or 404 having changed nothing.
 
-    Twice over on purpose: an `idp_users` row in the mock directory AND a
-    `users` row in the app, sharing one subject id. The app row is what
-    carries `irb_review:admin`; the directory row is what lets that person
-    sign in. So even the first admin walks the real OIDC dance from their very
-    first login, and the demo rehearses the flow that ships instead of a
-    shortcut around it.
+    Ordering is load-bearing. The directory row is written **after** the app
+    row is claimed and **before** that claim commits:
 
-    **404, not 403, once any user exists** — and 404 forever after. A standing
-    admin-creation endpoint on a deployed system is a way in, and 403 would
-    still confirm the endpoint is there to be found.
+    - A racer who loses the re-check raises out before the directory write, so
+      it leaves no `idp_users` account behind. That matters far beyond the
+      instant of the race: an orphan directory row carrying admin groups
+      outlives setup closing, and the person holding it would later sign in
+      through the mock IdP, be mapped to admin by `map_groups`, and be
+      provisioned as an administrator of an install whose setup shut long ago.
+      A transient race must not mint a durable administrator.
+    - If the directory write itself fails, the app transaction never commits,
+      so setup stays open and the operator can simply try again.
+
+    The remaining window — directory row written, `commit()` then fails — is
+    self-healing: setup is still open and the retry reuses that subject id.
     """
-    name = _provider_name()
-    if not _setup_is_open(name):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    from mockidp.db import create_idp_user
 
-    subject_id = _directory_subject_for(body)
+    reused = _existing_directory_subject(body.email)
+    subject_id = reused or f"mock:{uuid4().hex}"
 
     with SessionLocal() as session:
-        # Re-asked inside the session that writes: two setup POSTs racing on a
-        # fresh install must not both mint an admin.
+        # Re-asked inside the session that writes, under _SETUP_LOCK: two
+        # setup POSTs racing on a fresh install must not both mint an admin.
         if local_auth.users_exist(session):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
         user = User(
@@ -303,12 +344,42 @@ def setup(body: SetupRequest) -> dict:
             payload={
                 "email": body.email,
                 "subject_id": subject_id,
-                "provider": name,
+                "provider": provider_name,
             },
             session=session,
         )
+        if reused is None:
+            create_idp_user(
+                subject_id=subject_id,
+                email=body.email,
+                password=body.password,
+                display_name=body.display_name,
+                groups=_admin_groups(),
+            )
         session.commit()
 
+
+@router.post("/setup", status_code=status.HTTP_201_CREATED)
+def setup(body: SetupRequest) -> dict:
+    """Create the first admin twice over, then get out of the way for good.
+
+    Twice over on purpose: an `idp_users` row in the mock directory AND a
+    `users` row in the app, sharing one subject id. The app row is what
+    carries `irb_review:admin`; the directory row is what lets that person
+    sign in. So even the first admin walks the real OIDC dance from their very
+    first login, and the demo rehearses the flow that ships instead of a
+    shortcut around it.
+
+    **404, not 403, once any user exists** — and 404 forever after. A standing
+    admin-creation endpoint on a deployed system is a way in, and 403 would
+    still confirm the endpoint is there to be found.
+    """
+    name = _provider_name()
+    if not _setup_is_open(name):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+    with _SETUP_LOCK:
+        _claim_first_admin(body, name)
     return {"ok": True}
 
 

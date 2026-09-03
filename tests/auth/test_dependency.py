@@ -255,6 +255,56 @@ def test_bootstrap_admin_skipped_once_an_admin_exists(
     assert resp.json()["module_roles"] == {}
 
 
+def test_bootstrap_admin_skipped_when_the_only_admin_is_a_module_role():
+    """The branch `_an_admin_already_exists` was widened for.
+
+    A mock install's first admin -- created by POST /api/auth/setup, or
+    granted by `map_groups` on a federated login -- may hold nothing but an
+    `irb_review:admin` row. `users.role` says USER. Asking only that retiring
+    column would answer "no admin exists" about an install that plainly has
+    one, and re-open the bootstrap promotion on it.
+    """
+    from auth.bootstrap import maybe_grant_bootstrap_admin
+    from auth.roles import Module, ModuleRole, grant_module_role, roles_for
+
+    with SessionLocal() as s:
+        # An administrator recorded ONLY where the gates actually look.
+        incumbent = User(
+            subject_id="mock:incumbent", email="incumbent@uni.test", role=UserRole.USER
+        )
+        s.add(incumbent)
+        s.flush()
+        grant_module_role(
+            incumbent.id,
+            Module.IRB_REVIEW,
+            ModuleRole.ADMIN,
+            session=s,
+            source="setup",
+        )
+        s.commit()
+        assert (
+            s.scalar(select(User.id).where(User.role == UserRole.ADMIN)) is None
+        ), "precondition: nothing is admin via the retiring users.role column"
+
+        newcomer = User(
+            subject_id="oidc-newcomer", email="g@example.com", role=UserRole.USER
+        )
+        s.add(newcomer)
+        s.flush()
+        newcomer_id = newcomer.id
+
+        import os
+
+        os.environ["BOOTSTRAP_ADMIN_EMAIL"] = "g@example.com"
+        try:
+            assert maybe_grant_bootstrap_admin(newcomer, s) is False
+        finally:
+            os.environ.pop("BOOTSTRAP_ADMIN_EMAIL", None)
+        s.commit()
+
+    assert roles_for(newcomer_id) == {}
+
+
 def test_subsequent_login_updates_email_and_last_login(
     monkeypatch, configured_oidc, patch_jwks, signing_key, app
 ):
