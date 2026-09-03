@@ -45,7 +45,9 @@ def test_setup_admin_creates_admin_and_sets_cookie(monkeypatch, tmp_path):
 
     me = client.get("/api/auth/me")
     assert me.status_code == 200
-    assert me.json()["role"] == "admin"
+    # The desktop's first account is an IRB Review admin, which is what makes
+    # it an install admin too — see auth/local.create_local_admin.
+    assert me.json()["module_roles"] == {"irb_review": "admin"}
 
     status = client.get("/api/desktop/status").json()
     assert status["admin_exists"] is True
@@ -90,7 +92,7 @@ def test_local_login_round_trip(monkeypatch, tmp_path):
         json={"username": "smeadmin", "password": "s3cure-password"},
     )
     assert login.status_code == 200
-    assert login.json()["role"] == "admin"
+    assert login.json()["module_roles"] == {"irb_review": "admin"}
 
     me = client.get("/api/auth/me")
     assert me.status_code == 200

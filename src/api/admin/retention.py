@@ -13,10 +13,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_install_admin
 from retention.sweeper import run_retention_sweep
 
-router = APIRouter(prefix="/retention")
+router = APIRouter(
+    prefix="/retention",
+    dependencies=[Depends(require_install_admin())],
+)
 
 
 class SweepResult(BaseModel):
@@ -28,7 +31,7 @@ class SweepResult(BaseModel):
 
 @router.post("/sweep", response_model=SweepResult)
 def sweep(
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> SweepResult:
     report = run_retention_sweep(user_id=current_user.id)
     return SweepResult(

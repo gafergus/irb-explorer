@@ -20,6 +20,12 @@ export type LLMProvider =
 
 export type UserRole = "user" | "admin";
 
+/** A product module, and the role someone holds inside it. Role is no longer
+ * a property of a person: an analyst on IRB Review has no standing in
+ * Consent unless somebody granted it. See src/auth/roles.py. */
+export type Module = "irb_review" | "consent";
+export type ModuleRole = "admin" | "analyst";
+
 export interface AuthSettings {
   mode: AuthMode;
   oidc_issuer: string | null;
@@ -66,7 +72,15 @@ export interface CurrentUser {
   email: string;
   display_name: string | null;
   institution: string | null;
-  role: UserRole;
+  module_roles: Partial<Record<Module, ModuleRole>>;
+  is_super_admin: boolean;
+}
+
+/** Admin of *something*. The admin panel is install-wide — settings, audit,
+ * retention belong to no one module — so it asks the same question the
+ * server's `require_install_admin` asks. */
+export function isInstallAdmin(user: CurrentUser): boolean {
+  return Object.values(user.module_roles ?? {}).includes("admin");
 }
 
 export interface EnvironmentState {

@@ -10,11 +10,14 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from audit.log import record_event
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_install_admin
 from db.models import User, UserRole
 from db.session import SessionLocal
 
-router = APIRouter(prefix="/users")
+router = APIRouter(
+    prefix="/users",
+    dependencies=[Depends(require_install_admin())],
+)
 
 
 class UserOut(BaseModel):
@@ -55,7 +58,7 @@ def list_users() -> list[UserOut]:
 def patch_role(
     user_id: str,
     body: RolePatch,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> UserOut:
     if user_id == current_user.id and body.role != UserRole.ADMIN:
         # Prevent the lone admin from demoting themselves and locking the

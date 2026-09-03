@@ -23,6 +23,7 @@ import type {
   RetentionSettings,
   StorageSettings,
 } from "@/api/admin";
+import { isInstallAdmin } from "@/api/admin";
 import { AuditPanel } from "@/components/audit/AuditPanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
@@ -137,15 +138,15 @@ export default function AdminPage() {
       </div>
     );
   }
-  if (me.data.role !== "admin") {
+  if (!isInstallAdmin(me.data)) {
     return (
       <div className="">
         <Card>
           <CardHeader>
             <CardTitle>Admin only</CardTitle>
             <CardDescription>
-              You're signed in as {me.data.email} ({me.data.role}). The
-              admin panel is restricted to administrators.
+              You're signed in as {me.data.email}. The admin panel is
+              restricted to administrators.
             </CardDescription>
           </CardHeader>
         </Card>

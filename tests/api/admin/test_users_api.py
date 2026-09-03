@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
+from auth.roles import Module, ModuleRole
 from db.models import AuditEvent, User, UserRole
 from db.session import SessionLocal
 
@@ -100,7 +101,7 @@ def test_admin_cannot_demote_themselves(app: FastAPI):
             id=uid,
             subject_id=f"s-{uid}",
             email="solo-admin@dev.local",
-            role=UserRole.ADMIN,
+            module_roles={Module.IRB_REVIEW: ModuleRole.ADMIN},
         )
 
     app.dependency_overrides[get_current_user] = _self

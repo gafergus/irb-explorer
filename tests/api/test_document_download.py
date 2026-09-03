@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 from api.studies import router as studies_router
 from api.submissions import router as submissions_router
 from auth.dependency import AuthUser, get_current_user
+from auth.roles import Module, ModuleRole
 from db.models import Document, Study, Submission, SubmissionKind, UserRole
 from db.session import SessionLocal
 from ingest.storage import write_deidentified, write_original
@@ -46,7 +47,7 @@ def app() -> FastAPI:
         subject_id="local:analyst",
         email="analyst@example.edu",
         display_name="Analyst",
-        role=UserRole.USER,
+        module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST},
     )
     return a
 

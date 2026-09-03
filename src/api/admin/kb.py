@@ -42,7 +42,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from auth.dependency import AuthUser, get_current_user
+from auth.dependency import AuthUser, get_current_user, require_module_admin
+from auth.roles import Module
 from db.models import (
     INGESTIBLE_KB_KINDS,
     KBChunk,
@@ -58,7 +59,11 @@ from kb.retrieve import render_kb_block, retrieve
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/kb", tags=["admin", "kb"])
+router = APIRouter(
+    prefix="/kb",
+    tags=["admin", "kb"],
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+)
 
 
 # --- schemas ----------------------------------------------------------------
@@ -377,7 +382,11 @@ __all__ = ["router"]
 
 # --- "prove exactly what the model saw" -------------------------------------
 
-_context_router = APIRouter(prefix="/llm-calls", tags=["admin", "kb"])
+_context_router = APIRouter(
+    prefix="/llm-calls",
+    tags=["admin", "kb"],
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+)
 
 
 class ResolvedSection(BaseModel):

@@ -26,11 +26,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_module_admin
+from auth.roles import Module
 from db.models import Document, Study, Submission
 from db.session import get_session
 
-router = APIRouter(prefix="/documents")
+router = APIRouter(
+    prefix="/documents",
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+)
 
 
 class RemovedDocumentOut(BaseModel):
@@ -64,7 +68,6 @@ def _rows(session: Session):
 
 @router.get("/removed", response_model=list[RemovedDocumentOut])
 def list_removed(
-    _user: Annotated[AuthUser, Depends(require_admin)],
     session: Session = Depends(get_session),
 ) -> list[RemovedDocumentOut]:
     """Every removed document, newest removal first."""
@@ -89,7 +92,7 @@ def list_removed(
 @router.post("/{document_id}/restore", response_model=RemovedDocumentOut)
 def restore(
     document_id: str,
-    user: Annotated[AuthUser, Depends(require_admin)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
     session: Session = Depends(get_session),
 ) -> RemovedDocumentOut:
     """Put a removed document back on its study.

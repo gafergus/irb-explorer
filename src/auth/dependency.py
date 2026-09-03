@@ -5,8 +5,11 @@ the configured OIDC issuer, and looks up / creates the matching `users`
 row. Returns the lightweight `AuthUser` Pydantic model that route
 handlers should accept as `Annotated[AuthUser, Depends(...)]`.
 
-`require_admin` builds on `get_current_user` and 403s for non-admin users;
-mount it on settings/* and any other admin-only route.
+The gates build on `get_current_user` and are *factories* — call them at the
+use site: `Depends(require_module_admin(Module.IRB_REVIEW))`,
+`Depends(require_install_admin())`. Mount them on the router, not on each
+route: a router is where a scope is stated once and cannot be forgotten by
+the next route somebody adds (`tests/auth/test_router_scoping.py`).
 
 When `Settings.auth_enabled` is False, both deps short-circuit to a stub
 dev user — useful for `make dev` so the API stays accessible without an
@@ -22,18 +25,19 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, cast
 
-from fastapi import Cookie, Depends, Header, HTTPException, status
-from pydantic import BaseModel
+from fastapi import Cookie, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from audit.log import record_event
 from config import get_settings
-from db.models import CONTENT_REVIEWER_ROLES, User, UserRole
+from db.models import User, UserRole
 from db.session import SessionLocal
 
 from . import local as local_auth
 from .bootstrap import maybe_grant_bootstrap_admin
 from .oidc import AuthError, validate_token
+from .roles import Module, ModuleRole, is_super_admin, roles_for
 
 
 class AuthUser(BaseModel):
@@ -45,19 +49,25 @@ class AuthUser(BaseModel):
     email: str
     display_name: str | None = None
     institution: str | None = None
-    role: UserRole
+    module_roles: dict[Module, ModuleRole] = Field(default_factory=dict)
+    is_super_admin: bool = False
+
+    def has_module(self, module: Module) -> bool:
+        """Any role at all in this module."""
+        return module in self.module_roles
+
+    def is_module_admin(self, module: Module) -> bool:
+        return self.module_roles.get(module) is ModuleRole.ADMIN
 
     @property
-    def is_admin(self) -> bool:
-        return self.role == UserRole.ADMIN
+    def is_install_admin(self) -> bool:
+        """Admin of *something*, which is what install-wide surfaces need.
 
-    @property
-    def is_content_reviewer(self) -> bool:
-        """May change what every future review sees — the KB, the house voice.
-
-        True for `reviewer` and for `admin`. See `require_content_reviewer`.
+        Settings, audit export and retention are not owned by one module, and
+        requiring admin of a specific module would lock out an institution
+        that only bought the other one.
         """
-        return self.role in CONTENT_REVIEWER_ROLES
+        return ModuleRole.ADMIN in self.module_roles.values()
 
 
 def to_auth_user(row: User) -> AuthUser:
@@ -67,7 +77,8 @@ def to_auth_user(row: User) -> AuthUser:
         email=row.email,
         display_name=row.display_name,
         institution=row.institution,
-        role=UserRole(row.role),
+        module_roles=roles_for(row.id),
+        is_super_admin=is_super_admin(row.id),
     )
 
 
@@ -188,44 +199,85 @@ def get_current_user(
     return to_auth_user(row)
 
 
-def require_admin(
-    current_user: Annotated[AuthUser, Depends(get_current_user)],
-) -> AuthUser:
-    """FastAPI dependency: as `get_current_user`, but 403 for non-admins."""
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin role required",
-        )
-    return current_user
+def require_module_member(module: Module):
+    """Any role in `module`. 404, not 403, when the caller has none.
 
-
-def require_content_reviewer(
-    current_user: Annotated[AuthUser, Depends(get_current_user)],
-) -> AuthUser:
-    """403 unless the caller is a `reviewer` OR an `admin`.
-
-    Gates the surfaces that change what every future review sees: the
-    institution knowledge base, and the house-voice addendum that shapes all
-    generated prose.
-
-    Added 2026-08-15. SME ask 4.3 Q2 asked whether the software should grow a
-    subject-matter reviewer role distinct from system administrator, and
-    answered "Yes." Before it, the person who administered the software was
-    also the person who decided what the system was taught and how letters
-    read — at an IRB those are not the same person.
-
-    Admin is included because an admin can already reach these settings. The
-    point of the reviewer role is to let an institution grant this WITHOUT
-    granting admin, per the SME's "the IRB director or designee".
-
-    This is not separation of duties. Ask 4.3 Q3 asked whether an analyst may
-    approve their own proposal and answered "Analyst can approve it
-    themselves" — so do not add a different-person rule on top of this.
+    404 because a 403 tells a caller the feature exists. An institution that
+    did not buy Consent should not learn about it from an error code.
     """
-    if current_user.role not in CONTENT_REVIEWER_ROLES:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Reviewer or admin role required",
+
+    def _dep(
+        current_user: Annotated[AuthUser, Depends(get_current_user)],
+    ) -> AuthUser:
+        if not current_user.has_module(module):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        return current_user
+
+    return _dep
+
+
+def require_module_admin(module: Module):
+    """Admin of `module`. 404 when the caller is not in the module at all,
+    403 when they are in it but only as an analyst — an analyst already knows
+    the module exists, so hiding it from them buys nothing and confuses."""
+
+    def _dep(
+        current_user: Annotated[AuthUser, Depends(get_current_user)],
+    ) -> AuthUser:
+        if not current_user.has_module(module):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        if not current_user.is_module_admin(module):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Admin of {module.value} required",
+            )
+        return current_user
+
+    return _dep
+
+
+def require_install_admin():
+    """Admin of any module, for surfaces no module owns.
+
+    Settings, audit export, retention and components are install-wide.
+    Requiring admin of a *specific* module here would lock out an institution
+    that bought only the other one.
+    """
+
+    def _dep(
+        current_user: Annotated[AuthUser, Depends(get_current_user)],
+    ) -> AuthUser:
+        if not current_user.is_install_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin role required",
+            )
+        return current_user
+
+    return _dep
+
+
+def require_super_admin():
+    """Live vendor elevation. Records that the privilege was *used*.
+
+    The `_used` event is the one a security reviewer cares about: it says
+    vendor access was not merely available but exercised, and on what.
+    """
+
+    def _dep(
+        request: Request,
+        current_user: Annotated[AuthUser, Depends(get_current_user)],
+    ) -> AuthUser:
+        if not current_user.is_super_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Vendor access required",
+            )
+        record_event(
+            event_type="auth.superadmin_used",
+            user_id=current_user.id,
+            payload={"path": request.url.path, "method": request.method},
         )
-    return current_user
+        return current_user
+
+    return _dep

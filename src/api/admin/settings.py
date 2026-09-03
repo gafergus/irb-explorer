@@ -25,7 +25,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_install_admin
 from settings.models import (
     AuthSettings,
     FeedbackSettings,
@@ -43,7 +43,10 @@ from settings.store import (
     set_group,
 )
 
-router = APIRouter(prefix="/settings")
+router = APIRouter(
+    prefix="/settings",
+    dependencies=[Depends(require_install_admin())],
+)
 
 
 def _merge_secrets(
@@ -71,7 +74,7 @@ def get_auth_settings() -> dict:
 @router.put("/auth", response_model=dict)
 def put_auth_settings(
     body: AuthSettings,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> dict:
     existing = get_group(SettingsGroup.AUTH)
     merged = _merge_secrets(body, existing)
@@ -88,7 +91,7 @@ def get_storage_settings() -> dict:
 @router.put("/storage", response_model=dict)
 def put_storage_settings(
     body: StorageSettings,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> dict:
     existing = get_group(SettingsGroup.STORAGE)
     merged = _merge_secrets(body, existing)
@@ -107,7 +110,7 @@ def get_llm_settings() -> LLMSettings:
 @router.put("/llm", response_model=LLMSettings)
 def put_llm_settings(
     body: LLMSettings,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> LLMSettings:
     set_group(SettingsGroup.LLM, body, user_id=current_user.id)
     cfg = get_group(SettingsGroup.LLM)
@@ -125,7 +128,7 @@ def get_retention_settings() -> RetentionSettings:
 @router.put("/retention", response_model=RetentionSettings)
 def put_retention_settings(
     body: RetentionSettings,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> RetentionSettings:
     # The model itself enforces ge=1095 — Pydantic rejects shorter windows
     # at request validation time, returning 422.
@@ -159,7 +162,7 @@ def get_telemetry_settings() -> TelemetrySettings:
 @router.put("/telemetry", response_model=TelemetrySettings)
 def put_telemetry_settings(
     body: TelemetryExportToggle,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> TelemetrySettings:
     """Toggle ``export_enabled`` only.
 
@@ -197,7 +200,7 @@ def get_feedback_settings() -> FeedbackSettings:
 @router.put("/feedback", response_model=FeedbackSettings)
 def put_feedback_settings(
     body: FeedbackSettings,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> FeedbackSettings:
     # The model enforces the ceiling (0 = unlimited, else <= 5), so a request
     # asking for 12 rounds is a 422 rather than a silent clamp.
@@ -230,7 +233,7 @@ def get_kb_settings() -> KBSettings:
 @router.put("/kb", response_model=KBSettings)
 def put_kb_settings(
     body: KBSettings,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> KBSettings:
     set_group(SettingsGroup.KB, body, user_id=current_user.id)
     cfg = get_group(SettingsGroup.KB)

@@ -22,12 +22,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_install_admin
 from config import get_settings
 from settings.models import EnvironmentSettings
 from settings.store import SettingsGroup, get_group, set_group
 
-router = APIRouter(prefix="/environment")
+router = APIRouter(
+    prefix="/environment",
+    dependencies=[Depends(require_install_admin())],
+)
 
 
 def _require_local_mode() -> None:
@@ -54,10 +57,7 @@ class AnthropicKeyRequest(BaseModel):
 
 
 @router.put("/anthropic-key")
-def put_anthropic_key(
-    body: AnthropicKeyRequest,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
-) -> dict:
+def put_anthropic_key(body: AnthropicKeyRequest) -> dict:
     _require_local_mode()
     key = body.api_key.strip()
     if not key.startswith("sk-"):
@@ -73,9 +73,7 @@ def put_anthropic_key(
 
 
 @router.post("/offline")
-def post_offline(
-    current_user: Annotated[AuthUser, Depends(require_admin)],
-) -> dict:
+def post_offline() -> dict:
     _require_local_mode()
     from desktop import config_store
 
@@ -87,7 +85,7 @@ def post_offline(
 @router.put("/flags")
 def put_flags(
     body: EnvironmentSettings,
-    current_user: Annotated[AuthUser, Depends(require_admin)],
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> dict:
     set_group(SettingsGroup.ENVIRONMENT, body, user_id=current_user.id)
     cfg = get_group(SettingsGroup.ENVIRONMENT)

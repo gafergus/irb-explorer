@@ -24,3 +24,50 @@ def test_module_role_has_exactly_two_values():
 @pytest.mark.parametrize("forbidden", ["super_admin", "superadmin", "reviewer", "user"])
 def test_dead_roles_are_not_module_roles(forbidden):
     assert forbidden not in set(ModuleRole)
+
+
+# --- AuthUser carries the module roles ---------------------------------------
+
+from auth.dependency import AuthUser  # noqa: E402
+
+
+def _auth_user(**kw) -> AuthUser:
+    base = dict(
+        id="u1",
+        subject_id="mock:u1",
+        email="a@x",
+        module_roles={},
+        is_super_admin=False,
+    )
+    return AuthUser(**{**base, **kw})
+
+
+def test_an_analyst_on_one_module_is_not_on_another():
+    """The whole point of per-module roles."""
+    u = _auth_user(module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST})
+    assert u.has_module(Module.IRB_REVIEW) is True
+    assert u.has_module(Module.CONSENT) is False
+    assert u.is_module_admin(Module.IRB_REVIEW) is False
+
+
+def test_a_module_admin_is_an_install_admin():
+    u = _auth_user(module_roles={Module.CONSENT: ModuleRole.ADMIN})
+    assert u.is_module_admin(Module.CONSENT) is True
+    assert u.is_install_admin is True
+
+
+def test_an_analyst_is_not_an_install_admin():
+    u = _auth_user(module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST})
+    assert u.is_install_admin is False
+
+
+def test_a_super_admin_is_not_automatically_a_module_admin():
+    """Vendor access is setup and diagnostics, never subject data.
+
+    Super-admin must not silently confer analyst reach over submissions,
+    findings or letters -- that should be a louder, separate decision.
+    """
+    u = _auth_user(is_super_admin=True)
+    assert u.is_super_admin is True
+    assert u.has_module(Module.IRB_REVIEW) is False
+    assert u.is_module_admin(Module.IRB_REVIEW) is False
