@@ -7,6 +7,8 @@ process means no network, so it still works on a client's guest wifi.
 
 from urllib.parse import parse_qs, urlparse
 
+import pytest
+
 from mockidp.db import create_idp_user, idp_db_path
 
 
@@ -17,9 +19,15 @@ def test_the_idp_has_its_own_database(tmp_path, monkeypatch):
     app learns about them only through claims -- which is how the real
     integration will behave.
     """
+    import db.models
+
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     assert idp_db_path().name == "mock-idp.db"
     assert idp_db_path().parent == tmp_path
+    # The path is only half of it. `IdpUser` on `db.models.Base` would put the
+    # directory in the app's metadata, alembic would want to manage it, and
+    # the separation would be a fiction the file name still agreed with.
+    assert "idp_users" not in db.models.Base.metadata.tables
 
 
 def test_a_full_round_trip_yields_claims(mock_idp_client):
@@ -92,12 +100,37 @@ def test_a_code_cannot_be_replayed(mock_idp_client):
 
 
 def test_a_mismatched_state_is_refused(mock_idp_client):
+    """A VALID, unspent code, presented against a state the browser no longer
+    holds -- which is code injection, the attack `state` exists to stop.
+
+    A callback carrying `code=whatever` proves nothing: it 401s on the code
+    lookup whether or not anyone checks `state`. So this starts a first login
+    (state A), mints a real code under it, then starts a second login, which
+    overwrites the cookie with state B. The `(code, state A)` pair is still
+    perfectly redeemable at the token endpoint; the only thing that refuses it
+    is the app comparing state A against the cookie. Delete that comparison
+    and this test fails.
+    """
     create_idp_user(subject_id="s-4", email="s@uni.test", password="pw", groups=[])
-    resp = mock_idp_client.get(
-        "/api/auth/callback?code=whatever&state=not-the-one",
+
+    first = mock_idp_client.get("/api/auth/login", follow_redirects=False)
+    state_a = parse_qs(urlparse(first.headers["location"]).query)["state"][0]
+    posted = mock_idp_client.post(
+        "/mock-idp/authorize",
+        data={"username": "s@uni.test", "password": "pw", "state": state_a},
         follow_redirects=False,
     )
+    code = parse_qs(urlparse(posted.headers["location"]).query)["code"][0]
+
+    second = mock_idp_client.get("/api/auth/login", follow_redirects=False)
+    state_b = parse_qs(urlparse(second.headers["location"]).query)["state"][0]
+    assert state_b != state_a
+
+    resp = mock_idp_client.get(
+        f"/api/auth/callback?code={code}&state={state_a}", follow_redirects=False
+    )
     assert resp.status_code == 401
+    assert mock_idp_client.get("/api/auth/me").status_code == 401
 
 
 def test_the_idp_is_absent_unless_it_is_the_provider(settings_store, tmp_path, monkeypatch):
@@ -108,7 +141,68 @@ def test_the_idp_is_absent_unless_it_is_the_provider(settings_store, tmp_path, m
     from app import create_app
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MOCK_IDP_ENABLED", "true")
     settings_store.put_auth_provider("oidc")
+    client = TestClient(create_app())
+    assert client.get("/mock-idp/authorize").status_code == 404
+    assert client.post(
+        "/mock-idp/authorize", data={"username": "a", "password": "b", "state": "s"}
+    ).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "https://evil.test/steal",
+        "//evil.test/steal",
+        "http://localhost:8000/api/auth/callback",
+        "/\\evil.test",
+    ],
+)
+def test_an_off_origin_redirect_uri_is_refused(mock_idp_client, hostile):
+    """An unvalidated `redirect_uri` hands the authorization code to whoever
+    named it, from our own origin. Refused before a code exists, so a rejected
+    request never has one in flight -- and refused with 400, never a redirect,
+    since redirecting is the thing being abused."""
+    create_idp_user(subject_id="s-5", email="v@uni.test", password="pw", groups=[])
+    start = mock_idp_client.get("/api/auth/login", follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+
+    posted = mock_idp_client.post(
+        "/mock-idp/authorize",
+        data={
+            "username": "v@uni.test",
+            "password": "pw",
+            "state": state,
+            "redirect_uri": hostile,
+        },
+        follow_redirects=False,
+    )
+    assert posted.status_code == 400
+    assert "location" not in posted.headers
+
+    form = mock_idp_client.get(f"/mock-idp/authorize?state={state}&redirect_uri={hostile}")
+    assert form.status_code == 400
+
+
+def test_without_the_env_opt_in_there_is_no_mock_idp(settings_store, tmp_path, monkeypatch):
+    """`AuthSettings.provider` defaults to "mock", so "nobody configured
+    anything" must not be a way into a demo IdP that mints its own users.
+    Without MOCK_IDP_ENABLED the provider is `local` and the router is absent.
+    """
+    from fastapi.testclient import TestClient
+
+    from app import create_app
+    from auth.providers import active_provider
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    # Explicitly false rather than delenv: pydantic-settings also reads the
+    # developer's own `.env`, which `delenv` cannot reach, and process env
+    # outranks it. This asserts "the flag is not on", deterministically.
+    monkeypatch.setenv("MOCK_IDP_ENABLED", "false")
+    settings_store.put_auth_provider("mock")
+
+    assert active_provider().name == "local"
     client = TestClient(create_app())
     assert client.get("/mock-idp/authorize").status_code == 404
     assert client.post(

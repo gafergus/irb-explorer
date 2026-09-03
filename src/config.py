@@ -99,6 +99,17 @@ class Settings(BaseSettings):
     # checked first so a disabled wizard is a 404 rather than a 403.
     brand_admin_enabled: bool = False
 
+    # Opt-in for the mock identity provider — the demo IdP with its own
+    # directory, its own database, and no app auth in front of the endpoints
+    # that mint directory users. `AuthSettings.provider` defaults to "mock"
+    # because mock-OIDC IS the demo default; this flag is what stops an
+    # install from reaching that path by omission. Without it,
+    # `active_provider()` falls back to "local" (the offline desktop
+    # credential) and `create_app` does not mount the mock IdP at all. A demo
+    # sets one variable; a customer deployment cannot arrive there by not
+    # configuring anything. Same shape as `brand_admin_enabled` above.
+    mock_idp_enabled: bool = False
+
     @property
     def resolved_auth_mode(self) -> AuthMode:
         if self.auth_mode is not None:

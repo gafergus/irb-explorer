@@ -61,19 +61,21 @@ class SPAStaticFiles(StaticFiles):
 def _mock_idp_is_the_provider() -> bool:
     """Whether to mount the mock IdP at all.
 
-    Reads the settings store, which needs the encryption key and a migrated
-    database. Neither is guaranteed at import time (``uvicorn app:app`` before
-    ``make db-upgrade``, a container starting ahead of its migration job), so
-    an unanswerable question is answered "no": a mock IdP that fails to appear
-    is a demo that needs a restart, while one that appears by accident is a
-    way in.
+    Asks ``active_provider()`` rather than reading the setting itself, so the
+    router that gets mounted and the provider that gets used cannot disagree —
+    including about ``MOCK_IDP_ENABLED``, the env opt-in that keeps an
+    unconfigured install off the mock path entirely.
+
+    That read needs the encryption key and a migrated database, neither
+    guaranteed at import time (``uvicorn app:app`` before ``make db-upgrade``,
+    a container starting ahead of its migration job), so an unanswerable
+    question is answered "no": a mock IdP that fails to appear is a demo that
+    needs a restart, while one that appears by accident is a way in.
     """
     try:
-        from settings.models import AuthSettings
-        from settings.store import SettingsGroup, get_group
+        from auth.providers import active_provider
 
-        cfg = get_group(SettingsGroup.AUTH)
-        return isinstance(cfg, AuthSettings) and cfg.provider == "mock"
+        return active_provider().name == "mock"
     except Exception:  # noqa: BLE001 — see docstring; never mount on doubt
         log.warning("could not read the auth provider; mock IdP not mounted")
         return False
