@@ -1,10 +1,15 @@
 """Authentication endpoints.
 
 - GET /api/auth/me — returns the current authenticated user.
+- GET /api/auth/provider — what the login page asks before it renders: which
+  door is this, and is there still a first-run door at all. Unauthenticated,
+  because nobody is signed in when it is asked.
 - GET /api/auth/login, GET /api/auth/callback — the federated round trip, one
   pair of routes for every provider. Both delegate to
   ``auth.providers.active_provider()``; nothing here knows which provider is
   configured, which is what keeps a demo on the same code path as a customer.
+- POST /api/auth/setup — first run, and only under ``mock``. It 404s the
+  moment any user exists, and never comes back.
 - POST /api/auth/local/login, POST /api/auth/local/logout — username/password
   sign-in for AUTH_MODE=local (the desktop app). Sets/clears the
   ``irb_session`` cookie; see src/auth/local.py for the session model.
@@ -19,12 +24,14 @@ hand a token directly in the Authorization header never touch these routes.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -34,9 +41,11 @@ from auth.bootstrap import maybe_grant_bootstrap_admin
 from auth.dependency import AuthUser, get_current_user, to_auth_user
 from auth.mapping import map_groups
 from auth.providers import ExternalIdentity, active_provider
-from auth.roles import grant_module_role
+from auth.roles import Module, ModuleRole, grant_module_role
 from db.models import User, UserRole
 from db.session import SessionLocal
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -125,6 +134,182 @@ def _provision_from_identity(identity: ExternalIdentity, session: Session) -> Us
 
 def _institution_from(email: str) -> str | None:
     return email.split("@", 1)[1] if "@" in email else None
+
+
+class ProviderInfo(BaseModel):
+    """What the login page needs to render itself, and nothing else."""
+
+    provider: str
+    #: Whether POST /api/auth/setup would be accepted right now. Deliberately
+    #: defined as "would that call work" rather than "does this install look
+    #: new" — one fact, computed one way, so the page and the endpoint cannot
+    #: disagree about whether first run is over.
+    setup_required: bool
+
+
+def _provider_name() -> str:
+    """The active provider's name, never raising.
+
+    `active_provider()` reads the encrypted settings store, which needs the
+    Fernet key and a migrated database — neither guaranteed on an install that
+    has not finished starting. The login page is exactly the page someone
+    loads in that state, so an unanswerable question is answered "local": the
+    offline credential, the same fail-closed fallback `active_provider()`
+    itself takes for an un-opted-in mock, and the one provider under which
+    `POST /api/auth/setup` creates nobody.
+    """
+    try:
+        return active_provider().name
+    except Exception:  # noqa: BLE001 — see docstring; the login page must render
+        log.warning("could not read the auth provider; reporting 'local'")
+        return "local"
+
+
+def _setup_is_open(provider_name: str) -> bool:
+    """Whether first-run setup is still a thing that can happen.
+
+    Two conditions, and the second is permanent. Only `mock` has a first run
+    to offer at all: `oidc` gets its first admin from
+    `BOOTSTRAP_ADMIN_EMAIL` matching a real federated identity, and `local`
+    from the desktop app's own /setup screen. And any user row at all closes
+    it — not any *admin* row. "No admins yet" on a populated install would
+    leave a standing endpoint that mints one.
+    """
+    if provider_name != "mock":
+        return False
+    with SessionLocal() as session:
+        return not local_auth.users_exist(session)
+
+
+@router.get("/provider", response_model=ProviderInfo)
+def provider_info() -> ProviderInfo:
+    """Name the door. A demo that cannot say which provider it is running is
+    a demo that can silently exercise a different path from what ships."""
+    name = _provider_name()
+    return ProviderInfo(provider=name, setup_required=_setup_is_open(name))
+
+
+class SetupRequest(BaseModel):
+    """The first admin, as the person setting up a demo describes them.
+
+    No password policy: this is a credential in a demo directory that exists
+    only where `MOCK_IDP_ENABLED` was deliberately set. `auth.local`'s
+    minimum lengths guard the desktop app's single real credential and stay
+    there.
+    """
+
+    email: str = Field(min_length=3)
+    password: str = Field(min_length=1)
+    display_name: str | None = None
+
+
+def _admin_groups() -> list[str]:
+    """The directory groups this institution's map treats as IRB admin.
+
+    Seeded onto the first admin's directory entry so that their claims say
+    what their app row already says. Without it the mapping would be silent
+    for them and the two halves would drift apart on the first login — the
+    role would survive (`grant_module_role` is an upsert and an empty map
+    revokes nothing), but the directory would be describing a different
+    person from the one the app knows.
+    """
+    from settings.store import SettingsGroup, get_group
+
+    target = f"{Module.IRB_REVIEW.value}:{ModuleRole.ADMIN.value}"
+    try:
+        table = get_group(SettingsGroup.AUTH).group_map
+    except Exception:  # noqa: BLE001 — an unreadable map costs a seeded group, not setup
+        return []
+    return [group for group, mapped in table.items() if mapped == target]
+
+
+def _directory_subject_for(body: SetupRequest) -> str:
+    """Put the first admin in the mock directory, returning their subject id.
+
+    Reuses an existing directory row for the same address rather than failing
+    on `idp_users.email`'s unique constraint. Setup is only reachable while
+    the app has no users at all, so a directory entry that already exists here
+    is the debris of a half-finished setup, and the retry that finds it should
+    complete rather than dead-end. The password is not rewritten: a directory
+    credential that a second unauthenticated POST could change would be a
+    password-reset endpoint nobody asked for.
+    """
+    from mockidp.db import create_idp_user, find_idp_user
+
+    existing = find_idp_user(body.email)
+    if existing is not None:
+        return existing.subject_id
+
+    subject_id = f"mock:{uuid4().hex}"
+    create_idp_user(
+        subject_id=subject_id,
+        email=body.email,
+        password=body.password,
+        display_name=body.display_name,
+        groups=_admin_groups(),
+    )
+    return subject_id
+
+
+@router.post("/setup", status_code=status.HTTP_201_CREATED)
+def setup(body: SetupRequest) -> dict:
+    """Create the first admin twice over, then get out of the way for good.
+
+    Twice over on purpose: an `idp_users` row in the mock directory AND a
+    `users` row in the app, sharing one subject id. The app row is what
+    carries `irb_review:admin`; the directory row is what lets that person
+    sign in. So even the first admin walks the real OIDC dance from their very
+    first login, and the demo rehearses the flow that ships instead of a
+    shortcut around it.
+
+    **404, not 403, once any user exists** — and 404 forever after. A standing
+    admin-creation endpoint on a deployed system is a way in, and 403 would
+    still confirm the endpoint is there to be found.
+    """
+    name = _provider_name()
+    if not _setup_is_open(name):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+    subject_id = _directory_subject_for(body)
+
+    with SessionLocal() as session:
+        # Re-asked inside the session that writes: two setup POSTs racing on a
+        # fresh install must not both mint an admin.
+        if local_auth.users_exist(session):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        user = User(
+            subject_id=subject_id,
+            email=body.email,
+            display_name=body.display_name,
+            institution=_institution_from(body.email),
+            role=UserRole.ADMIN,
+        )
+        session.add(user)
+        session.flush()
+        # `user_module_roles` is what the request-layer gates actually read.
+        # Only irb_review is granted: whether a module is installed is
+        # `module_entitlements`' question and that table does not exist yet,
+        # so "admin of every installed module" is, today, admin of the one.
+        grant_module_role(
+            user.id,
+            Module.IRB_REVIEW,
+            ModuleRole.ADMIN,
+            session=session,
+            source="setup",
+        )
+        record_event(
+            event_type="auth.setup_admin_created",
+            user_id=user.id,
+            payload={
+                "email": body.email,
+                "subject_id": subject_id,
+                "provider": name,
+            },
+            session=session,
+        )
+        session.commit()
+
+    return {"ok": True}
 
 
 class LocalLoginRequest(BaseModel):

@@ -371,10 +371,15 @@ def mock_idp_client(tmp_path, monkeypatch, settings_store):
     `tmp_path` is what keeps one test's directory users out of the next
     test's directory.
 
-    `AUTH_MODE=local` is what makes the `irb_session` cookie the callback
-    sets actually authenticate the next request; `get_current_user` only
-    consults the cookie in that mode. Reconciling `resolved_auth_mode` with
-    the provider seam so this is not an env-var arrangement is Task 9's.
+    `AUTH_MODE` is deliberately NOT set. It used to be: the callback's
+    `irb_session` cookie only authenticated under `AUTH_MODE=local`, so a
+    mock login had to borrow the desktop app's env var to work at all. Task 9
+    reconciled that -- `AuthSettings.provider` decides how identity arrives
+    and `get_current_user` accepts the session any provider opened -- and the
+    absence of that line here is what the reconciliation looks like from the
+    outside. `AUTH_ENABLED=True` is set because `isolated_database` turns auth
+    off for the suite at large; these tests are about auth, so they turn it
+    back on.
     """
     from fastapi.testclient import TestClient
 
@@ -387,7 +392,7 @@ def mock_idp_client(tmp_path, monkeypatch, settings_store):
         {"irb-analysts": "irb_review:analyst", "irb-admins": "irb_review:admin"}
     )
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AUTH_MODE", "local")
+    monkeypatch.setenv("AUTH_ENABLED", "True")
     # The env opt-in without which `active_provider()` falls back to `local`
     # and `create_app` mounts nothing. A demo sets it; a deployment does not.
     monkeypatch.setenv("MOCK_IDP_ENABLED", "true")
@@ -402,3 +407,23 @@ def mock_idp_client(tmp_path, monkeypatch, settings_store):
     finally:
         reset_idp_engines()
         reset_grants()
+
+
+@pytest.fixture
+def oidc_client(tmp_path, monkeypatch, settings_store):
+    """A TestClient on the provider a real institution deploys.
+
+    Nothing is stubbed at the IdP end because these tests never sign anyone
+    in: what `oidc` needs to prove is what it *refuses* -- there is no
+    first-run account creation, because the institution's directory already
+    knows who everyone is and a locally-created account would be a second way
+    in that the directory has never heard of.
+    """
+    from fastapi.testclient import TestClient
+
+    from app import create_app
+
+    settings_store.put_auth_provider("oidc")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AUTH_ENABLED", "True")
+    return TestClient(create_app())
