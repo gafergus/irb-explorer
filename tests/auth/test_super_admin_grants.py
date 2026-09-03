@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from auth.roles import Module, ModuleRole, active_grant, is_super_admin, roles_for
 from db.models import SuperAdminGrant, User, UserModuleRole
 from db.session import SessionLocal
 
@@ -76,3 +77,77 @@ def test_the_same_user_may_hold_different_roles_in_different_modules():
             for r in session.query(UserModuleRole).filter_by(user_id=u.id).all()
         }
     assert held == {"irb_review": "admin", "consent": "analyst"}
+
+
+def _grant(s, user_id, admin_id, *, hours: float, revoked: bool = False):
+    row = SuperAdminGrant(
+        user_id=user_id,
+        granted_by=admin_id,
+        reason="vendor setup",
+        granted_at=datetime.utcnow(),
+        expires_at=datetime.utcnow() + timedelta(hours=hours),
+        revoked_at=datetime.utcnow() if revoked else None,
+    )
+    s.add(row)
+    s.flush()
+    return row
+
+
+def test_roles_are_returned_per_module():
+    with SessionLocal() as s:
+        u = _user(s, "lookup@x")
+        s.add(UserModuleRole(user_id=u.id, module="irb_review", role="admin"))
+        s.add(UserModuleRole(user_id=u.id, module="consent", role="analyst"))
+        s.commit()
+        uid = u.id
+    assert roles_for(uid) == {
+        Module.IRB_REVIEW: ModuleRole.ADMIN,
+        Module.CONSENT: ModuleRole.ANALYST,
+    }
+
+
+def test_a_live_grant_makes_a_super_admin():
+    with SessionLocal() as s:
+        a, v = _user(s, "a1@x"), _user(s, "v1@x")
+        _grant(s, v.id, a.id, hours=1)
+        s.commit()
+        vid = v.id
+    assert is_super_admin(vid) is True
+
+
+def test_an_expired_grant_does_not():
+    """Checked per request, so expiry takes effect without a re-login."""
+    with SessionLocal() as s:
+        a, v = _user(s, "a2@x"), _user(s, "v2@x")
+        _grant(s, v.id, a.id, hours=-1)
+        s.commit()
+        vid = v.id
+    assert is_super_admin(vid) is False
+
+
+def test_expiry_is_exclusive_at_the_boundary():
+    with SessionLocal() as s:
+        a, v = _user(s, "a3@x"), _user(s, "v3@x")
+        row = _grant(s, v.id, a.id, hours=1)
+        s.commit()
+        vid, exact = v.id, row.expires_at
+    assert is_super_admin(vid, now=exact - timedelta(seconds=1)) is True
+    assert is_super_admin(vid, now=exact) is False
+
+
+def test_a_revoked_grant_does_not_survive_its_expiry_window():
+    with SessionLocal() as s:
+        a, v = _user(s, "a4@x"), _user(s, "v4@x")
+        _grant(s, v.id, a.id, hours=8, revoked=True)
+        s.commit()
+        vid = v.id
+    assert is_super_admin(vid) is False
+    assert active_grant(vid) is None
+
+
+def test_a_user_with_no_grant_is_not_a_super_admin():
+    with SessionLocal() as s:
+        u = _user(s, "plain@x")
+        s.commit()
+        uid = u.id
+    assert is_super_admin(uid) is False
