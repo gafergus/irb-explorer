@@ -235,10 +235,15 @@ user, types a reason, and chooses a duration from a bounded set — 1 hour,
 8 hours, 7 days. There is no "never expires" option.
 
 **Audit events**, following existing namespacing:
-`auth.superadmin_granted`, `auth.superadmin_used`, `auth.superadmin_expired`,
-`auth.superadmin_revoked`. The `_used` event is the one a security reviewer
-cares about: it records that vendor access was not merely available but
-exercised, and on what.
+`auth.superadmin_granted`, `auth.superadmin_used`, `auth.superadmin_revoked`.
+The `_used` event is the one a security reviewer cares about: it records that
+vendor access was not merely available but exercised, and on what.
+
+An earlier draft listed a fourth, `auth.superadmin_expired`. There is no
+emitter for it and there should not be: expiry is a clock fact, not something
+anyone performs, and a background job existing only to log it would be the
+wrong shape. `_used` says when access was exercised and `expires_at` says when
+it lapsed, which is the whole question.
 
 **Scope is deliberately narrow.** Super-admin gets install-wide setup and
 diagnostics, plus enabling and disabling modules (§7). It is **not** a
@@ -287,6 +292,11 @@ The registry discovers descriptors from both roots, bundled first. A disabled
 module's routers are **never mounted**, so its endpoints 404 rather than 403:
 a 403 tells an attacker the feature exists, and tells a customer they are
 missing something they did not buy.
+
+**404 and 403 divide on knowledge, not on permission.** A caller with no role
+in a module gets 404 — they should not learn it exists. A caller who *is* in
+the module but lacks admin there gets 403, because they already know it
+exists and a 404 would only make a real permission problem look like a bug.
 
 ### Activation order is the mitigation
 
