@@ -813,6 +813,53 @@ class User(Base):
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
+class UserModuleRole(Base):
+    """What a person may do *in one module*.
+
+    Replaces `users.role`. The unique constraint is the interesting part: one
+    role per person per module, so "is this analyst also an admin here?" has
+    exactly one answer and no precedence rule to get wrong.
+    """
+
+    __tablename__ = "user_module_roles"
+    __table_args__ = (UniqueConstraint("user_id", "module", name="uq_user_module"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), index=True, nullable=False
+    )
+    module: Mapped[str] = mapped_column(String(32), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    granted_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=True
+    )
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SuperAdminGrant(Base):
+    """Time-limited vendor elevation. The row IS the privilege.
+
+    `expires_at` is NOT NULL because there is no permanent grant: a vendor with
+    standing access to a system holding human-subjects data is the thing this
+    design exists to prevent. Revocation sets `revoked_at` rather than deleting,
+    so the audit trail keeps the fact that access once existed.
+    """
+
+    __tablename__ = "super_admin_grants"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), index=True, nullable=False
+    )
+    granted_by: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=False
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class UserSession(Base):
     """Server-side session for local-password auth (AUTH_MODE=local).
 
