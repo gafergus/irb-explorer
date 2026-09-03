@@ -24,6 +24,7 @@ nothing was wrong with the browser and node had never started.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -56,20 +57,55 @@ def browsers_dir() -> Path:
     return Path.home() / "Library" / "Caches" / "ms-playwright"
 
 
-def browser_is_installed() -> bool:
-    """True when a chromium build is present in the configured directory.
+def _expected_browser_dirs() -> set[str] | None:
+    """The directory names this Playwright expects, or None if unknowable.
 
-    Deliberately a directory check rather than a launch attempt: launching
-    costs seconds and spawns a process, and this is called to decide whether
-    to *offer* the download.
+    Read from the driver's own ``browsers.json`` rather than pinned here, so
+    the answer tracks whichever Playwright version is installed instead of a
+    constant we would forget to bump. None means "could not tell", which is
+    the signal to fall back to the loose check rather than to claim nothing is
+    installed.
+    """
+    try:
+        import playwright
+
+        manifest = (
+            Path(playwright.__file__).parent / "driver" / "package" / "browsers.json"
+        )
+        data = json.loads(manifest.read_text())
+    except Exception:  # noqa: BLE001 - any failure means "cannot tell"
+        return None
+    dirs = {
+        f"{entry['name'].replace('-', '_')}-{entry['revision']}"
+        for entry in data.get("browsers", [])
+        if entry.get("installByDefault") and str(entry.get("name", "")).startswith(_BROWSER)
+    }
+    return dirs or None
+
+
+def browser_is_installed() -> bool:
+    """True when the chromium build *this Playwright wants* is present.
+
+    Asking whether any ``chromium*`` directory exists was a bug, not a
+    simplification. Playwright pins an exact build and upgrading the package
+    moves the pin, so a machine holding build 1223 while the package wanted
+    1234 reported "installed": the wizard never offered the download,
+    ``launch()`` failed anyway, and the analyst was told it was "a packaging
+    problem" and asked for logs. Checking the build is what turns that dead
+    end back into the one-click download it was supposed to be.
+
+    Still a directory check, not a launch attempt: launching costs seconds and
+    spawns a process, and this is called to decide whether to *offer* the
+    download.
     """
     root = browsers_dir()
     if not root.is_dir():
         return False
-    return any(
-        child.is_dir() and child.name.startswith("chromium")
-        for child in root.iterdir()
-    )
+    present = {child.name for child in root.iterdir() if child.is_dir()}
+    expected = _expected_browser_dirs()
+    if expected is not None:
+        return expected <= present
+    return any(name.startswith("chromium") for name in present)
 
 
 def _driver_command() -> list[str] | None:

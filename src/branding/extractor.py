@@ -54,8 +54,11 @@ class RenderResult:
     final_url: str
 
 
-def render_page(url: str, *, timeout_ms: int = 20_000) -> RenderResult:
+def render_page(
+    url: str, *, timeout_ms: int = 20_000, settle_ms: int = 3_000
+) -> RenderResult:
     try:
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
         from playwright.sync_api import sync_playwright
     except Exception as exc:  # noqa: BLE001 - import may fail in a slim build
         raise BrandingBrowserUnavailable(_browser_msg()) from exc
@@ -76,7 +79,19 @@ def render_page(url: str, *, timeout_ms: int = 20_000) -> RenderResult:
         try:
             context = browser.new_context(viewport={"width": 1280, "height": 800})
             page = context.new_page()
-            page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+            page.goto(url, wait_until="load", timeout=timeout_ms)
+            # Wait for the network to settle, but never fail on it. A brand
+            # site's hero image and webfonts often land after `load`, and the
+            # screenshot is what the vision call sees -- so the wait is worth
+            # making. It is not worth failing on: an institutional site with
+            # analytics or a chat widget never reaches `networkidle` at all.
+            # tulane.edu measured 2026-09-03: `load` 0.2s, `networkidle` a
+            # 25s timeout. Waiting on idle is why branding extraction had
+            # never once succeeded against a real site.
+            try:
+                page.wait_for_load_state("networkidle", timeout=settle_ms)
+            except PlaywrightTimeout:
+                pass
             html = page.content()
             png = page.screenshot(full_page=False, type="png")
             final_url = page.url
