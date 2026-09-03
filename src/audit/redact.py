@@ -243,18 +243,18 @@ REVIEWED_SAFE_KEYS = frozenset(
         # auth.module_role_granted / auth.module_role_changed
         # (src/auth/roles.py). `module` and `role` / `previous_role` are the
         # Module and ModuleRole enums — closed vocabularies that cannot carry
-        # prose — and `source` (already below) is one of a fixed set naming
+        # prose — and `source` (further down) is one of a fixed set naming
         # WHERE the grant came from: "idp", "bootstrap", "setup", "admin".
         # None of the four narrows who the pseudonymised actor is; what a
         # redacted export keeps is "somebody became an admin of irb_review,
         # and the IdP decided it", which is the auditable claim.
         "module",
-        "previous_role",
-        "role",
         "pack_version",
+        "previous_role",  # see the auth.module_role_* note above
         "reason_codes",
         "rerun_llm_call_id",
         "revision",
+        "role",  # see the auth.module_role_* note above
         "round",
         "steer_given",
         "steer_hash",

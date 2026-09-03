@@ -58,35 +58,31 @@ def _unauthorized(detail: str) -> HTTPException:
 
 
 def checked_redirect_uri(candidate: str) -> str:
-    """Refuse anywhere but this origin, before a code is minted.
+    """Refuse anywhere but the one registered redirect URI.
 
     An unvalidated `redirect_uri` is an open redirect from the app's own
     origin AND authorization-code disclosure: `?redirect_uri=https://evil.test`
     and the code lands in someone else's logs. A real IdP answers this with a
-    registered-redirect-URI allowlist; the mock's allowlist has one entry.
+    registered-redirect-URI allowlist, and so does this one -- the allowlist
+    has exactly one entry because there is exactly one client.
+
+    An allowlist, not a sanitizer, deliberately. Every "is this string
+    same-origin" test has to survive scheme-relative `//host`, backslash forms
+    browsers read as scheme-relative, percent-encoded separators, userinfo
+    `@`, tabs and newlines; equality against a known-good string has no such
+    surface. It also closes the smaller leak a permissive same-origin check
+    would leave: a code reflected onto some *other* page of this origin can
+    walk out in that page's Referer header.
 
     Rejected explicitly rather than quietly rewritten to the default, because
     a demo that silently ignores a bad parameter teaches nothing, and 400 is
     what OAuth requires here -- never a redirect, since redirecting is the
     thing being abused.
-
-    The path cases that are not what they look like: `//evil.test` is
-    protocol-relative and leaves the origin; `/\evil.test` is treated as
-    protocol-relative by browsers; anything with a scheme is absolute. Only a
-    single-slash relative path survives.
     """
-    if candidate == DEFAULT_REDIRECT_URI:
-        return candidate
-    bad = (
-        not candidate.startswith("/")
-        or candidate.startswith("//")
-        or "\\" in candidate
-        or any(c in candidate for c in "\r\n")
-    )
-    if bad:
+    if candidate != DEFAULT_REDIRECT_URI:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="redirect_uri must be a relative path on this origin",
+            detail=f"redirect_uri must be {DEFAULT_REDIRECT_URI}",
         )
     return candidate
 
