@@ -11,6 +11,12 @@ use site: `Depends(require_module_admin(Module.IRB_REVIEW))`,
 route: a router is where a scope is stated once and cannot be forgotten by
 the next route somebody adds (`tests/auth/test_router_scoping.py`).
 
+`AuthSettings.provider` decides how identity ARRIVES (which login flow);
+`get_current_user` only decides how an already-established identity is
+PRESENTED — a session cookie or a bearer token. Those are different
+questions, which is why there is no longer a mode setting choosing between
+them: every provider's login ends at the same `user_sessions` row.
+
 When `Settings.auth_enabled` is False, both deps short-circuit to a stub
 dev user — useful for `make dev` so the API stays accessible without an
 IdP. The stub user is also persisted (or reused) in the `users` table so
@@ -147,38 +153,57 @@ def _dev_user() -> AuthUser:
     return to_auth_user(row)
 
 
+def _user_from_session_cookie(token: str) -> AuthUser | None:
+    """The `irb_session` cookie, resolved. `None` for expired or revoked."""
+    with SessionLocal() as session:
+        row = local_auth.get_user_by_session_token(token, session)
+        return None if row is None else to_auth_user(row)
+
+
 def get_current_user(
     authorization: Annotated[str | None, Header()] = None,
     irb_session: Annotated[str | None, Cookie()] = None,
 ) -> AuthUser:
     """FastAPI dependency: returns the authenticated user, or raises 401.
 
-    Dispatches on ``Settings.resolved_auth_mode``:
-    - "disabled" — stub dev user (make dev / tests).
-    - "local" — session cookie set by POST /api/auth/local/login (the
-      desktop app).
-    - "oidc" — `Authorization: Bearer <jwt>` (server deploys).
+    Dispatches on the *credential presented*, not on a mode setting:
+
+    - Auth switched off entirely (``AUTH_MODE=disabled`` / ``AUTH_ENABLED``
+      false) — stub dev user, for `make dev` and the suite at large.
+    - An ``irb_session`` cookie — a real `user_sessions` row. **Whichever
+      provider opened it.** Local password sign-in opens one; so does the
+      federated callback in `api/auth.py`. A session is the app's own object;
+      which door someone came through is not a property of it.
+    - ``Authorization: Bearer <jwt>`` — the OIDC integration for clients that
+      hand a token straight to the API and never walk /login at all.
+
+    This used to branch on ``Settings.resolved_auth_mode``, which meant
+    ``AUTH_MODE`` and ``AuthSettings.provider`` were two switches answering
+    one question — and disagreeing: ``provider=mock`` under ``AUTH_MODE=oidc``
+    completed the whole OIDC dance and then 401'd every subsequent request,
+    because the cookie was only consulted in local mode. ``AuthSettings.
+    provider`` is now the only thing that decides how identity arrives;
+    ``AUTH_MODE`` no longer has a vote here. See
+    `tests/auth/test_first_run.py::test_a_provider_session_authenticates_whatever_auth_mode_says`.
+
+    A stale cookie does not shadow a valid bearer token: the token is tried
+    before the cookie's failure is reported, so a client holding both is
+    authenticated by the one that still works.
     """
-    mode = get_settings().resolved_auth_mode
-    if mode == "disabled":
+    if get_settings().resolved_auth_mode == "disabled":
         return _dev_user()
 
-    if mode == "local":
-        if not irb_session:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not signed in",
-            )
-        with SessionLocal() as session:
-            row = local_auth.get_user_by_session_token(irb_session, session)
-            if row is None:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Session expired or revoked",
-                )
-            return to_auth_user(row)
+    if irb_session:
+        user = _user_from_session_cookie(irb_session)
+        if user is not None:
+            return user
 
     if not authorization or not authorization.lower().startswith("bearer "):
+        if irb_session:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired or revoked",
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Bearer token required",

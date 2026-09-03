@@ -45,10 +45,16 @@ class Settings(BaseSettings):
     # below; kept only as the fallback auth_mode resolves from when unset.
     auth_enabled: bool = Field(default=True)
 
-    # Explicit auth mode. "oidc" is the bearer-token flow (server deploys),
-    # "local" is username/password + session cookie (desktop app), "disabled"
-    # is the stub dev-user bypass (make dev / tests). When unset, resolves
-    # from auth_enabled for back-compat: True -> "oidc", False -> "disabled".
+    # Deployment shape, NOT "how is a request authenticated" — that question
+    # now has exactly one answer, `AuthSettings.provider`, read through the
+    # provider seam (see src/auth/dependency.py::get_current_user, which used
+    # to branch on this and no longer does). Two things still depend on it:
+    # "disabled" is the stub dev-user bypass (make dev / tests), and "local"
+    # is how the process says it is the packaged desktop app — which is what
+    # mounts /setup and /api/desktop/* (src/app.py) and what makes the
+    # Anthropic-key controls appear in Admin -> Environment. Neither is a
+    # statement about credentials. When unset, resolves from auth_enabled for
+    # back-compat: True -> "oidc", False -> "disabled".
     auth_mode: AuthMode | None = Field(default=None)
 
     # On first OIDC sign-in matching this email, the user is auto-promoted
@@ -112,6 +118,8 @@ class Settings(BaseSettings):
 
     @property
     def resolved_auth_mode(self) -> AuthMode:
+        """Deployment shape. "oidc" here means only "not the desktop app and
+        not auth-disabled" — it does not select a credential type."""
         if self.auth_mode is not None:
             return self.auth_mode
         return "oidc" if self.auth_enabled else "disabled"
