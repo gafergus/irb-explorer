@@ -357,3 +357,38 @@ def _reset_run_progress():
     run_progress.reset()
     yield
     run_progress.reset()
+
+
+@pytest.fixture
+def mock_idp_client(tmp_path, monkeypatch, settings_store):
+    """A TestClient wired to the mock IdP, directory and all.
+
+    Three things have to line up for the round trip to be real:
+    `AuthSettings.provider` (which `active_provider()` reads, and which
+    `create_app` reads to decide whether to mount the directory-minting
+    routes), the group map (claims mean nothing without it), and the data
+    dir -- the mock IdP keeps its own SQLite file there, so pointing it at
+    `tmp_path` is what keeps one test's directory users out of the next
+    test's directory.
+
+    `AUTH_MODE=local` is what makes the `irb_session` cookie the callback
+    sets actually authenticate the next request; `get_current_user` only
+    consults the cookie in that mode. Reconciling `resolved_auth_mode` with
+    the provider seam so this is not an env-var arrangement is Task 9's.
+    """
+    from fastapi.testclient import TestClient
+
+    from app import create_app
+    from mockidp.db import reset_idp_engines
+
+    settings_store.put_auth_provider("mock")
+    settings_store.put_auth_group_map(
+        {"irb-analysts": "irb_review:analyst", "irb-admins": "irb_review:admin"}
+    )
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AUTH_MODE", "local")
+    reset_idp_engines()
+    try:
+        yield TestClient(create_app())
+    finally:
+        reset_idp_engines()
