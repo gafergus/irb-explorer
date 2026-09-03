@@ -1,9 +1,10 @@
 # Identity, module roles, and a mock IdP (design spec)
 
 **Date:** 2026-09-03 · **Status:** approved for planning · **Scope:** pieces
-**B + C** of a five-part restructure — the identity layer only. **Migration
-0028** replaces `users.role` with per-module roles and adds time-limited
-vendor elevation.
+**B + C + D + E-shell** of a five-part restructure. **Migration 0028**
+replaces `users.role` with per-module roles and adds time-limited vendor
+elevation; **0029** adds module entitlement. The Consent module arrives as a
+shell whose only job is to prove the seam is real.
 
 ## 0. Why this is only part of the ask
 
@@ -13,16 +14,27 @@ mock the institution's SSO. Those are not one change.
 
 | | Piece | Depends on | Status |
 |---|---|---|---|
-| **A** | Fix branding (Playwright build mismatch) | — | separate, diagnosed, not specced |
+| **A** | Fix branding | — | **done**, commit `626ea66` |
 | **B** | Identity: one login, 3 roles, vendor tier | — | **this spec** |
 | **C** | Mock IdP as a separate local DB | B | **this spec** |
-| **D** | Module system: install/remove, entitlements | B | its own cycle |
-| **E** | Consent module | D | its own cycle; documents pending |
+| **D** | Module system: install/remove, entitlement | B | **this spec** |
+| **E-shell** | Consent module, shell only | D | **this spec** |
+| **E** | Consent module, for real | E-shell | its own cycle; documents pending |
 
-B and C are one subsystem and are specced together. **D is deliberately not
-here.** Entitlement — whether a module is licensed and installed — is a
-different question from who has what role in it, and building entitlements on
-a guessed identity model is the expensive mistake this ordering avoids.
+A is finished and unrelated to the rest: branding waited for a page's network
+to go quiet, which an institutional site never does, and the "is a browser
+installed" check ignored the build Playwright had pinned. Both are fixed and
+verified end to end against a real site.
+
+B, C and D are one restructure. An earlier draft deferred D on the argument
+that building entitlement on a guessed identity model is expensive rework.
+That argument expired the moment identity was designed, and it was the only
+argument — so D is here.
+
+**E-shell is in scope because D cannot be tested without it.** A module system
+with exactly one always-present module exercises none of its own machinery:
+nothing installs, nothing mounts, nothing is refused. The Consent shell is not
+a preview of the Consent product. It is D's only real test.
 
 ## 1. Decisions taken, and by whom
 
@@ -51,6 +63,19 @@ later like an accident.
    standing vendor access, no seeded vendor account, no build-time backdoor.
 6. **SAML is a slot, not a stub.** A provider seam is built now; SAML is
    written when there is a real IdP to test against.
+7. **IRB Review's code is always present**, switched on or off. It never
+   installs and never unmounts its files. Consent is the first module that
+   genuinely arrives from outside.
+8. **Modules install like ML packs**, into `<data dir>/modules/`. On the
+   container the same module arrives by updating the image, which is why code
+   presence and entitlement are two separate facts (§7).
+9. **A module owns its database tables**, carrying its own migrations under
+   its own alembic version table. Chosen 2026-09-03 over shipping module
+   tables in the core chain. It is the riskier option and was taken with that
+   named; §7 is mostly the rails that make it survivable.
+10. **Enabling a module is a super-admin action.** That is the commercial
+    control — the vendor turns on what the institution bought. No licence
+    keys, no phone-home, nothing to check at runtime but a row.
 
 ### On (6), explicitly
 
@@ -76,8 +101,10 @@ Role stops being a property of a person and becomes a property of a person
 irb_review | consent
 ```
 
-Whether a module is licensed and installed is piece D's question. This enum
-only says which module a role is scoped to.
+Whether a module is entitled and installed is `module_entitlements`' question
+(§7). This enum only says which module a role is scoped to — a role may be
+granted for a module that is not currently enabled, and simply does nothing
+until it is.
 
 ### `user_module_roles`
 
@@ -108,6 +135,19 @@ revoked_at   datetime | null
 An unexpired, unrevoked row **is** the privilege. There is no boolean that can
 drift out of sync with it, and a non-nullable `expires_at` makes "forever"
 unrepresentable rather than merely discouraged.
+
+### `module_entitlements` — migration 0029
+
+```
+module       Module          PRIMARY KEY
+enabled      bool            NOT NULL
+version      text | null     the installed pack version, null when bundled
+enabled_by   FK users        the super-admin who turned it on
+enabled_at   datetime | null
+```
+
+Deliberately separate from migration 0028. Identity and entitlement answer
+different questions and one must be revertible without the other.
 
 ### Migration behaviour
 
@@ -201,7 +241,7 @@ cares about: it records that vendor access was not merely available but
 exercised, and on what.
 
 **Scope is deliberately narrow.** Super-admin gets install-wide setup and
-diagnostics, plus enabling/disabling modules when D lands. It is **not** a
+diagnostics, plus enabling and disabling modules (§7). It is **not** a
 super-analyst: no access to submissions, findings, or letters. Vendor access to
 subject data should be a louder, separate decision than this one.
 
@@ -209,7 +249,151 @@ subject data should be a louder, separate decision than this one.
 expires. Vendor access to a system holding human-subjects data must never be
 ambient.
 
-## 7. Blast radius, and why it is 11 decisions rather than 43
+## 7. The module system
+
+### Two facts, not one
+
+A module is active only when **its code is present** and **it is entitled**.
+Keeping these separate is what lets one design serve both deployments.
+
+| Route | Where the code sits | Who arrives this way |
+|---|---|---|
+| **Bundled** | inside the `.app` or the container image | IRB Review, always; any module added in a future release |
+| **Installed** | `<data dir>/modules/` or a mounted volume | Consent, the first real install |
+
+On the container, "an update that adds a new module" is just a new image: the
+code becomes present and the switch turns it on. The pack installer is the
+desktop route and still works in a container against a mounted volume. Both
+end in the same state, so nothing downstream needs to know which happened.
+
+### A module is a descriptor, not a directory
+
+```python
+@dataclass(frozen=True, slots=True)
+class ModuleDescriptor:
+    id: Module                     # irb_review | consent
+    display_name: str
+    routers: list[APIRouter]
+    nav: list[NavEntry]
+    migrations_dir: Path | None    # None for a module that owns no tables
+```
+
+**IRB Review does not move on disk.** Its descriptor points at `src/review`,
+`src/triage`, `src/kb` and the rest where they already are. Extracting a
+module system from a one-module app is only affordable if it costs zero file
+moves, and a descriptor buys the seam without the churn.
+
+The registry discovers descriptors from both roots, bundled first. A disabled
+module's routers are **never mounted**, so its endpoints 404 rather than 403:
+a 403 tells an attacker the feature exists, and tells a customer they are
+missing something they did not buy.
+
+### Activation order is the mitigation
+
+Install code → run the module's migrations → **then** flip the entitlement
+row. The flip is the commit point.
+
+A migration that fails leaves the module **inactive**, not the app broken: no
+router mounted, no nav entry, and a failure reported the way a failed pack
+install is. What remains in the database is some unused tables, which are
+inert. This is the whole answer to "two migration chains can leave a database
+half-migrated" — the half-migrated state is never a state the application
+runs in.
+
+### Removal never drops tables
+
+Disabling unmounts routers and touches no schema. Uninstalling removes code
+and leaves both the tables and the version row, so a reinstall resumes rather
+than restarts.
+
+This is the same rule as documents-are-removed-never-deleted, for the same
+reason: data a determination relied on keeps its evidence. Retention, not
+deactivation, is what governs how long anything is kept.
+
+**Reinstalling an older version is refused** — its head is behind the recorded
+version row, and silently downgrading a customer's schema is how data
+disappears.
+
+### Module-owned migrations
+
+Each module ships **only version scripts**. One shared `env.py` stays in core,
+so a pack contains no alembic plumbing to get wrong:
+
+```
+src/modules/_alembic/env.py          core, shared by every module
+modules/consent/migrations/c001_*.py the pack ships this and nothing else
+```
+
+The runner builds a `Config` at activation time with `script_location` on the
+shared env, `version_locations` on the module's scripts, and — the load-bearing
+part — **`version_table` set per module**.
+
+**Separate version tables, never an alembic branch.** Branches share one
+version table and need merge revisions, which is exactly the entanglement to
+avoid. Separate version tables means the chains never interact at all.
+
+Verified against a real core-chain database, 2026-09-03:
+
+| | |
+|---|---|
+| Module chain applies under `alembic_version_consent` | yes |
+| Core `alembic_version` afterward | unchanged |
+| Module table foreign key → core `users.id` | works |
+| Core `upgrade head` afterward | a no-op |
+| Module downgrade | drops only its own table |
+
+### Three structural rails
+
+In the style of `test_record_event_is_the_only_writer_in_src`:
+
+1. **Module tables are prefixed** (`consent_*`). Two modules cannot collide,
+   and a core migration touching a module table fails the suite.
+2. **No core → module foreign key.** A module may reference `users`; core may
+   never reference a module, because the module may not be installed. This is
+   the one rule that, if broken, makes core migrations fail on a customer who
+   did not buy the module — a failure that would appear only in the field.
+3. **Every module chain has its own `version_table`**, never a branch of the
+   core chain.
+
+### Validate before replace — a prerequisite, not a follow-up
+
+The ML-pack installer currently removes the existing component *before*
+validating the new archive, so a rejected install destroys a working one. That
+already cost a working embedding pack an afternoon.
+
+Under D that same code path installs **modules**. A failed Consent install
+wiping a working IRB Review is a materially worse outcome than a lost model
+file, so the fix — validate, stage, then swap — lands as part of D rather than
+after it.
+
+### Frontend
+
+Nav is data, from `GET /api/modules`: enabled modules only, each with its
+display name and entries. The frontend gains no knowledge of which modules
+exist, which is what stops "hide the Consent tab" from being a client-side
+lie.
+
+## 8. The Consent shell
+
+A descriptor, one router, one nav entry, one placeholder page, and `c001`
+creating a single `consent_documents` table.
+
+That is deliberately almost nothing. Its purpose is to be **the thing that
+gets installed**, so the following are exercised by a real module rather than
+by a test double:
+
+- install → migrate → enable → disable → re-enable
+- a migration that raises, leaving entitlement off and the app running
+- an `irb_review` analyst denied on `consent`
+- reinstalling an older version, refused
+- uninstall, then reinstall, resuming rather than restarting
+
+**No Consent product decisions are taken here.** Drafting consents, auditing
+old consents for contactability, and non-compliance handling all wait for the
+documents that are coming. Anything this shell asserts about them would be a
+guess that later reads as a requirement.
+
+## 9. Blast radius, and why it is 11 decisions rather than 43
 
 Measured 2026-09-03:
 
@@ -266,7 +450,7 @@ is apparent from the prefixes, but uniformity must be *verified* per router
 during implementation, not assumed. A mixed router keeps route-level gates and
 the structural test allows it explicitly.
 
-## 8. Testing
+## 10. Testing
 
 **Structural tests**, in the style of
 `test_record_event_is_the_only_writer_in_src`:
@@ -288,10 +472,27 @@ because exercising a real flow needed an IdP. New coverage:
 - revocation taking effect on the next request, not the next login
 - first-run under each provider
 
-## 9. Out of scope
+**Module coverage rides on the Consent shell**, not on a test double, for the
+reason it exists at all (§8). Two of its cases are the ones worth naming:
 
-- **Module entitlement** (install/remove/licensing) — piece D
-- **The Consent module** — piece E
+- **A module migration that raises** must leave entitlement off and the rest
+  of the app serving. This is the case that justifies the activation ordering,
+  and the one that would otherwise be discovered at a customer site.
+- **A disabled module's endpoints 404**, not 403. Asserted, because the
+  natural implementation of a permission check produces 403 and it takes a
+  test to keep the distinction.
+
+The three structural rails in §7 are tests, not review conventions.
+
+## 11. Out of scope
+
+- **The Consent product** — everything past the shell waits for the documents
+  that are coming (§8)
 - **SAML** — a slot, written when an IdP exists to test against
-- **Branding fix** — piece A, unrelated to identity
+- **Licence keys and any runtime licence check** — enabling a module is a
+  super-admin row and nothing more (decision 10)
+- **Dropping a module's tables on uninstall** — deliberately never (§7)
+- **Pruning stale Playwright browser builds** — piece A left ~550 MB of
+  superseded chromium on any machine that had an older build; real, small,
+  and unrelated
 - **Multi-tenancy** — explicitly rejected; the vendor tier is per-install
