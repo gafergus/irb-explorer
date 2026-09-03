@@ -10,7 +10,6 @@ from api.admin import irb_router as admin_irb_router
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
 from auth.roles import Module, ModuleRole
-from db.models import UserRole
 from db.models import KBChunk, KBDocument, LLMCall
 from db.session import SessionLocal
 from kb.embed import to_bytes

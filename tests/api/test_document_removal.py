@@ -28,7 +28,7 @@ from api.admin import router as admin_router
 from app import create_app
 from auth.dependency import AuthUser, get_current_user
 from auth.roles import Module, ModuleRole
-from db.models import AuditEvent, Document, DeidStatus, UserRole
+from db.models import AuditEvent, Document, DeidStatus
 from db.session import SessionLocal
 
 

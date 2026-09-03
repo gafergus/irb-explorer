@@ -30,7 +30,7 @@ from api.studies import router as studies_router
 from api.submissions import router as submissions_router
 from auth.dependency import AuthUser, get_current_user
 from auth.roles import Module, ModuleRole
-from db.models import Document, Study, Submission, SubmissionKind, UserRole
+from db.models import Document, Study, Submission, SubmissionKind
 from db.session import SessionLocal
 from ingest.storage import write_deidentified, write_original
 

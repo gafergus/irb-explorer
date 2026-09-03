@@ -1,4 +1,4 @@
-"""/api/admin/users — list + role patch."""
+"""/api/admin/users — listing works; the role patch refuses."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from api.admin import router as admin_router
-from auth.dependency import AuthUser, get_current_user
-from auth.roles import Module, ModuleRole
 from db.models import AuditEvent, User, UserRole
 from db.session import SessionLocal
 
@@ -58,54 +56,40 @@ def test_list_users_returns_seeded_records(client: TestClient):
     assert {"alice@e.com", "bob@e.com"} <= emails
 
 
-def test_patch_role_promotes_user_to_admin(client: TestClient):
+def test_patch_role_refuses_instead_of_pretending(client: TestClient):
+    """The column it used to write no longer grants anything.
+
+    Access lives in `user_module_roles` now. Writing `users.role` would let an
+    admin watch a demotion "succeed" while the demoted person kept every
+    grant they had — so the endpoint refuses in the open until the per-module
+    grant surface replaces it.
+    """
     uid = _add_user("alice@e.com", role=UserRole.USER)
-    resp = client.patch(
-        f"/api/admin/users/{uid}/role", json={"role": "admin"}
-    )
-    assert resp.status_code == 200
-    assert resp.json()["role"] == "admin"
+    resp = client.patch(f"/api/admin/users/{uid}/role", json={"role": "admin"})
+    assert resp.status_code == 501
+    assert "per-module grants" in resp.json()["detail"]
+
+
+def test_a_refused_role_patch_changes_nothing(client: TestClient):
+    """Refusing has to mean refusing — no half-write, no audit event
+    claiming a change that did not happen."""
+    uid = _add_user("alice@e.com", role=UserRole.USER)
+    client.patch(f"/api/admin/users/{uid}/role", json={"role": "admin"})
 
     with SessionLocal() as s:
         row = s.get(User, uid)
         assert row is not None
-        assert row.role == "admin"
-
-
-def test_patch_role_emits_audit_event(client: TestClient):
-    uid = _add_user("alice@e.com")
-    client.patch(f"/api/admin/users/{uid}/role", json={"role": "admin"})
-    with SessionLocal() as s:
+        assert row.role == "user"
         events = s.scalars(
             select(AuditEvent).where(AuditEvent.event_type == "auth.role_changed")
         ).all()
-    assert any(
-        ev.payload and ev.payload.get("target_user_id") == uid for ev in events
-    )
+    assert events == []
 
 
-def test_patch_role_404_for_unknown_user(client: TestClient):
+def test_the_refusal_does_not_depend_on_the_user_existing(client: TestClient):
+    """Nothing is implemented, so there is nothing to look up first. A 404
+    here would imply the endpoint still works for real users."""
     resp = client.patch(
         "/api/admin/users/no-such-id/role", json={"role": "admin"}
     )
-    assert resp.status_code == 404
-
-
-def test_admin_cannot_demote_themselves(app: FastAPI):
-    """If the only admin demotes themselves, the institution gets locked
-    out of the admin panel — guard against it."""
-    uid = _add_user("solo-admin@dev.local", role=UserRole.ADMIN)
-
-    def _self() -> AuthUser:
-        return AuthUser(
-            id=uid,
-            subject_id=f"s-{uid}",
-            email="solo-admin@dev.local",
-            module_roles={Module.IRB_REVIEW: ModuleRole.ADMIN},
-        )
-
-    app.dependency_overrides[get_current_user] = _self
-    client = TestClient(app)
-    resp = client.patch(f"/api/admin/users/{uid}/role", json={"role": "user"})
-    assert resp.status_code == 400
-    assert "demote" in resp.json()["detail"].lower()
+    assert resp.status_code == 501

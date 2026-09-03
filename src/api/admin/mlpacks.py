@@ -51,8 +51,7 @@ def _require_spec(pack_id: str):
 
 
 @router.get("/mlpacks", response_model=list[PackState])
-def list_packs(
-) -> list[PackState]:
+def list_packs() -> list[PackState]:
     return list_states()
 
 

@@ -113,15 +113,6 @@ class UserRole(StrEnum):
     ADMIN = "admin"
 
 
-#: Roles permitted to change content that affects every future review — the
-#: institution knowledge base and the house-voice addendum. Admin is included
-#: because an admin can already reach these settings; the point of the reviewer
-#: role is to let an institution grant this WITHOUT granting admin.
-CONTENT_REVIEWER_ROLES: frozenset[str] = frozenset(
-    {UserRole.REVIEWER.value, UserRole.ADMIN.value}
-)
-
-
 class ElementType(StrEnum):
     """Every surface an analyst can attach feedback to.
 
