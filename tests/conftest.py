@@ -380,6 +380,7 @@ def mock_idp_client(tmp_path, monkeypatch, settings_store):
 
     from app import create_app
     from mockidp.db import reset_idp_engines
+    from mockidp.server import reset_grants
 
     settings_store.put_auth_provider("mock")
     settings_store.put_auth_group_map(
@@ -387,8 +388,17 @@ def mock_idp_client(tmp_path, monkeypatch, settings_store):
     )
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AUTH_MODE", "local")
+    # The env opt-in without which `active_provider()` falls back to `local`
+    # and `create_app` mounts nothing. A demo sets it; a deployment does not.
+    monkeypatch.setenv("MOCK_IDP_ENABLED", "true")
+    # Codes and tokens are process-global by design (a restart should
+    # invalidate everything in flight), which makes them the one piece of
+    # mock-IdP state `isolated_database` cannot reach. Cleared both sides so
+    # a code minted in one test can never be spent in the next.
     reset_idp_engines()
+    reset_grants()
     try:
         yield TestClient(create_app())
     finally:
         reset_idp_engines()
+        reset_grants()

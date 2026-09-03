@@ -143,7 +143,9 @@ def create_local_admin(username: str, password: str, session: Session) -> User:
     # out; `user_module_roles` is what the request-layer gates read, and
     # irb_review:admin is the mapping migration 0028 used for every admin it
     # carried across.
-    grant_module_role(user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session)
+    grant_module_role(
+        user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session, source="setup"
+    )
     record_event(
         event_type="auth.local_admin_created",
         user_id=user.id,

@@ -42,7 +42,9 @@ def maybe_grant_bootstrap_admin(user: User, session: Session) -> bool:
         return False
 
     user.role = UserRole.ADMIN
-    grant_module_role(user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session)
+    grant_module_role(
+        user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session, source="bootstrap"
+    )
     record_event(
         event_type="auth.bootstrap_admin_granted",
         user_id=user.id,

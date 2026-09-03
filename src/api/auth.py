@@ -108,10 +108,14 @@ def _provision_from_identity(identity: ExternalIdentity, session: Session) -> Us
         row.display_name = identity.display_name
     row.last_login_at = datetime.utcnow()
 
-    # `granted_by` stays null: it is a users.id FK, and no person granted
-    # this — the directory did. A null there says exactly that.
+    # `granted_by` stays null and `source="idp"` says why: it is a users.id
+    # FK, and no *person* granted this — the directory did. `grant_module_role`
+    # is silent and leaves the row alone when the claims agree with the role
+    # already held, so a login cannot quietly overwrite a human grantor's
+    # attribution; when the claims genuinely change someone's role it records
+    # `auth.module_role_changed` naming the role it replaced.
     for module, role in map_groups(identity.groups).items():
-        grant_module_role(row.id, module, role, session=session)
+        grant_module_role(row.id, module, role, session=session, source="idp")
     maybe_grant_bootstrap_admin(row, session)
 
     session.commit()

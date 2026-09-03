@@ -57,6 +57,40 @@ def _unauthorized(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
 
+def checked_redirect_uri(candidate: str) -> str:
+    """Refuse anywhere but this origin, before a code is minted.
+
+    An unvalidated `redirect_uri` is an open redirect from the app's own
+    origin AND authorization-code disclosure: `?redirect_uri=https://evil.test`
+    and the code lands in someone else's logs. A real IdP answers this with a
+    registered-redirect-URI allowlist; the mock's allowlist has one entry.
+
+    Rejected explicitly rather than quietly rewritten to the default, because
+    a demo that silently ignores a bad parameter teaches nothing, and 400 is
+    what OAuth requires here -- never a redirect, since redirecting is the
+    thing being abused.
+
+    The path cases that are not what they look like: `//evil.test` is
+    protocol-relative and leaves the origin; `/\evil.test` is treated as
+    protocol-relative by browsers; anything with a scheme is absolute. Only a
+    single-slash relative path survives.
+    """
+    if candidate == DEFAULT_REDIRECT_URI:
+        return candidate
+    bad = (
+        not candidate.startswith("/")
+        or candidate.startswith("//")
+        or "\\" in candidate
+        or any(c in candidate for c in "\r\n")
+    )
+    if bad:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="redirect_uri must be a relative path on this origin",
+        )
+    return candidate
+
+
 def _expire(store: dict[Any, _Grant], now: datetime) -> None:
     for key in [k for k, grant in store.items() if grant.expires_at <= now]:
         del store[key]
@@ -136,7 +170,10 @@ def authorize_form(
     redirect_uri: str = DEFAULT_REDIRECT_URI,
 ) -> HTMLResponse:
     return HTMLResponse(
-        _FORM.format(state=html.escape(state), redirect_uri=html.escape(redirect_uri))
+        _FORM.format(
+            state=html.escape(state),
+            redirect_uri=html.escape(checked_redirect_uri(redirect_uri)),
+        )
     )
 
 
@@ -152,13 +189,17 @@ def authorize_submit(
     A failed sign-in mints nothing -- there is no code to leak, replay or
     forget to clean up.
     """
+    # Checked BEFORE the credential and before a code exists: a request that
+    # names somewhere to send a code is refused whether or not the password
+    # was right, so there is never a code in flight to a rejected address.
+    target = checked_redirect_uri(redirect_uri)
     user = authenticate_idp_user(username, password)
     if user is None:
         raise _unauthorized("Invalid username or password")
     code = issue_code(user.subject_id, state)
-    separator = "&" if "?" in redirect_uri else "?"
+    separator = "&" if "?" in target else "?"
     return RedirectResponse(
-        f"{redirect_uri}{separator}code={code}&state={state}",
+        f"{target}{separator}code={code}&state={state}",
         status_code=status.HTTP_303_SEE_OTHER,
     )
 
@@ -185,6 +226,7 @@ def userinfo(
 
 
 __all__ = [
+    "checked_redirect_uri",
     "claims_for_token",
     "exchange_code",
     "issue_code",

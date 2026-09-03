@@ -55,7 +55,11 @@ def test_admin_wins_when_a_user_is_in_both_groups(settings_store):
 
 
 @pytest.mark.parametrize("provider", ["mock", "oidc", "local"])
-def test_every_configured_provider_resolves(settings_store, provider):
+def test_every_configured_provider_resolves(settings_store, monkeypatch, provider):
+    """The mock needs its env opt-in to resolve at all -- see
+    `tests/mockidp/test_oidc_roundtrip.py::test_without_the_env_opt_in_there_is_no_mock_idp`
+    for the other half. Set here so this test stays about the seam."""
+    monkeypatch.setenv("MOCK_IDP_ENABLED", "true")
     settings_store.put_auth_provider(provider)
     assert active_provider().name == provider
 

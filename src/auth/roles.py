@@ -41,6 +41,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from audit.log import record_event
 from db.models import SuperAdminGrant, UserModuleRole
 from db.session import SessionLocal
 
@@ -52,23 +53,43 @@ def grant_module_role(
     *,
     session: Session,
     granted_by: str | None = None,
+    source: str = "admin",
 ) -> UserModuleRole:
     """Give (or change) this person's role in one module.
 
-    Takes the caller's session rather than opening its own: the two callers
-    are both mid-transaction creating the user the grant is for, and a grant
-    that committed while the user row rolled back would be a row pointing at
-    nobody.
+    Takes the caller's session rather than opening its own: the callers are
+    mid-transaction creating or signing in the user the grant is for, and a
+    grant that committed while the user row rolled back would be a row
+    pointing at nobody.
 
     Upserts rather than inserts because `uq_user_module` allows exactly one
     role per person per module — re-granting is how a role is *changed*, and
     that is the whole point of there being no precedence rule.
+
+    Two things this function is careful about, both because a federated login
+    now calls it on every sign-in with whatever the claims say:
+
+    **It is silent when nothing changed.** Re-granting the role someone
+    already holds writes no audit event and does not touch `granted_by` or
+    `granted_at`. Otherwise every login would rewrite the row and bury the
+    real change — who granted admin, and when — under a stream of identical
+    events. A person's attribution survives their own logins.
+
+    **It says so when something did change.** A new role records
+    `auth.module_role_granted`; a changed one records
+    `auth.module_role_changed` carrying the role it replaced. `source` is the
+    provenance: "idp" means the claims decided it and no person did, which is
+    why `granted_by` is null in that case rather than misleadingly blank.
     """
     row = session.scalar(
         select(UserModuleRole)
         .where(UserModuleRole.user_id == user_id)
         .where(UserModuleRole.module == module.value)
     )
+    if row is not None and row.role == role.value:
+        return row
+    previous = row.role if row is not None else None
+
     if row is None:
         row = UserModuleRole(user_id=user_id, module=module.value, role=role.value)
         session.add(row)
@@ -77,6 +98,22 @@ def grant_module_role(
     row.granted_by = granted_by
     row.granted_at = datetime.utcnow()
     session.flush()
+
+    record_event(
+        event_type=(
+            "auth.module_role_granted"
+            if previous is None
+            else "auth.module_role_changed"
+        ),
+        user_id=user_id,
+        payload={
+            "module": module.value,
+            "role": role.value,
+            "previous_role": previous,
+            "source": source,
+        },
+        session=session,
+    )
     return row
 
 
