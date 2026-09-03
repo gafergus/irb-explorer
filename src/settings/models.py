@@ -31,6 +31,16 @@ class AuthSettings(BaseModel):
     oidc_client_secret: str | None = None
     allowed_email_pattern: str | None = None
     admin_emails: list[str] = Field(default_factory=list)
+    #: Which `auth.providers.AuthProvider` implementation `active_provider()`
+    #: resolves to. Independent of `mode` above (which governs the OIDC
+    #: broker choice specifically) -- this is the outer switch across the
+    #: whole provider seam, including the mock IdP and local desktop auth.
+    provider: Literal["mock", "oidc", "local"] = "mock"
+    #: IdP group name -> "module:role" (e.g. "irb_review:admin"). Read by
+    #: `auth.mapping.map_groups`, which lives outside every provider so it is
+    #: written once and reused by all of them. SME/admin-owned per
+    #: institution, not engineering-owned.
+    group_map: dict[str, str] = Field(default_factory=dict)
 
 
 class StorageSettings(BaseModel):

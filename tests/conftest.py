@@ -311,6 +311,37 @@ def client_factory():
     return _make
 
 
+@pytest.fixture
+def settings_store():
+    """Writes `AuthSettings` fields through `src/settings/store.py`.
+
+    CLAUDE.md is explicit: `app_settings` is never touched directly (it's
+    an encrypted column) -- `set_group`/`get_group` is the only sanctioned
+    path, same as every other settings group. `model_copy(update=...)`
+    rather than re-validating construction, deliberately: it lets
+    `put_auth_provider("saml")` write a value outside the `Literal` without
+    raising here, so the refusal the test wants to see happens in
+    `active_provider()`, not in this fixture.
+    """
+    from settings.models import AuthSettings
+    from settings.store import SettingsGroup, get_group, set_group
+
+    class _SettingsStore:
+        def put_auth_provider(self, name: str) -> None:
+            current = get_group(SettingsGroup.AUTH)
+            assert isinstance(current, AuthSettings)
+            set_group(SettingsGroup.AUTH, current.model_copy(update={"provider": name}))
+
+        def put_auth_group_map(self, mapping: dict[str, str]) -> None:
+            current = get_group(SettingsGroup.AUTH)
+            assert isinstance(current, AuthSettings)
+            set_group(
+                SettingsGroup.AUTH, current.model_copy(update={"group_map": mapping})
+            )
+
+    return _SettingsStore()
+
+
 @pytest.fixture(autouse=True)
 def _reset_run_progress():
     """Clear the in-process run registry between tests.
