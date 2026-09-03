@@ -58,6 +58,27 @@ class SPAStaticFiles(StaticFiles):
             return await super().get_response("index.html", scope)
 
 
+def _mock_idp_is_the_provider() -> bool:
+    """Whether to mount the mock IdP at all.
+
+    Reads the settings store, which needs the encryption key and a migrated
+    database. Neither is guaranteed at import time (``uvicorn app:app`` before
+    ``make db-upgrade``, a container starting ahead of its migration job), so
+    an unanswerable question is answered "no": a mock IdP that fails to appear
+    is a demo that needs a restart, while one that appears by accident is a
+    way in.
+    """
+    try:
+        from settings.models import AuthSettings
+        from settings.store import SettingsGroup, get_group
+
+        cfg = get_group(SettingsGroup.AUTH)
+        return isinstance(cfg, AuthSettings) and cfg.provider == "mock"
+    except Exception:  # noqa: BLE001 — see docstring; never mount on doubt
+        log.warning("could not read the auth provider; mock IdP not mounted")
+        return False
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.storage_dir.mkdir(parents=True, exist_ok=True)
@@ -113,6 +134,14 @@ def create_app() -> FastAPI:
         app.include_router(setup_router)
     app.include_router(onboarding_router)
     app.include_router(docs_router)
+    # The mock IdP mints directory users and issues codes with no app auth in
+    # front of it — which is exactly what a demo needs and exactly what a
+    # customer deployment must not have. It exists only where it is the
+    # configured provider.
+    if _mock_idp_is_the_provider():
+        from mockidp.server import router as mockidp_router
+
+        app.include_router(mockidp_router)
 
     # When SERVE_FRONTEND is enabled and the production build exists, mount
     # the React app at root. In development the React app runs on Vite at
