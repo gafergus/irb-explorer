@@ -225,3 +225,179 @@ def test_backfill_chains_preexisting_rows(tmp_path):
         assert r[3] == expected, f"backfill hash mismatch at seq={r[1]}"
         prev = r[3]
     assert head == (prev, 3)
+
+
+# ---------------------------------------------------------------------------
+# Migration 0031 — the attribution snapshot must not touch a hashed row
+# ---------------------------------------------------------------------------
+
+
+def _seed_chained_events(db: Path, user_id: str, rows: list[tuple[str, str, str]]) -> None:
+    """Insert `rows` as a correctly-chained `audit_events` table.
+
+    `rows` is `(id, timestamp, event_type)`; every row names `user_id` in BOTH
+    actor columns, which is what makes the backfill defect reachable — a row
+    with a null `user_id_fk` would be skipped by the UPDATE's WHERE clause and
+    prove nothing.
+
+    Hashes come from the PRODUCT hasher on purpose (unlike migration 0018's
+    frozen copy, which is pinned for reproducibility). The property under test
+    is that `verify_chain` still agrees with these rows after the migration,
+    so they must be written the way `record_event` would write them today.
+    """
+    prev = GENESIS_HASH
+    seeded = []
+    for seq, (event_id, stamp, event_type) in enumerate(rows, start=1):
+        row_hash = compute_row_hash(
+            prev_hash=prev,
+            event_id=event_id,
+            timestamp=datetime.fromisoformat(stamp),
+            user_id=user_id,
+            user_id_fk=user_id,
+            submission_id=None,
+            event_type=event_type,
+            payload={},
+            user_name=None,  # the column does not exist yet at 0030
+        )
+        seeded.append((event_id, stamp, user_id, user_id, event_type, "{}",
+                       "install", seq, prev, row_hash))
+        prev = row_hash
+
+    con = sqlite3.connect(db)
+    con.executemany(
+        "INSERT INTO audit_events (id, timestamp, user_id, user_id_fk, "
+        "event_type, payload, scope, seq, prev_hash, row_hash) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        seeded,
+    )
+    con.execute(
+        "UPDATE audit_chain_head SET head_hash = ?, seq = ? WHERE id = 1",
+        (prev, len(rows)),
+    )
+    con.commit()
+    con.close()
+
+
+def _alembic(root: Path, env: dict, target: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", target],
+        cwd=root, env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_0031_does_not_break_the_chain_on_a_populated_table(tmp_path):
+    """Migration 0031 must leave an existing, correctly-chained trail verifying.
+
+    `compute_row_hash` appends `user_name` to the hashed material whenever it
+    is truthy. A backfill that SET `user_name` on rows whose `row_hash` was
+    computed without it would therefore change their material after the fact,
+    and `verify_chain` would report `ok=False` at the first pre-0031 row —
+    indistinguishable from tampering, on every install that had ever recorded
+    an event. `_BACKFILL_EXCLUDED` in the migration is what prevents it.
+
+    The suite otherwise migrates an EMPTY database, so no other test has a
+    chained row for the migration to break. That is why this one stands up a
+    real one.
+
+    Mutation: delete the `if table in _BACKFILL_EXCLUDED: continue` guard in
+    `alembic/versions/0031_attribution_snapshots.py::upgrade`. This fails with
+    `ok=False, first_divergent_id='e-1'`; nothing else in the suite notices.
+    """
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session as SASession
+
+    from audit.chain import verify_chain
+
+    db = tmp_path / "chained.db"
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}", "PYTHONPATH": "src"}
+
+    _alembic(root, env, "0030_audit_event_scope")
+
+    user_id = "11111111-2222-3333-4444-555555555555"
+    con = sqlite3.connect(db)
+    con.execute(
+        "INSERT INTO users (id, subject_id, email, display_name, institution) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (user_id, "idp:dana", "dana@example.edu", "Dana Reyes", "Test University"),
+    )
+    con.commit()
+    con.close()
+
+    _seed_chained_events(
+        db,
+        user_id,
+        [
+            ("e-1", "2026-08-01 09:00:00.000000", "auth.system_admin_granted"),
+            ("e-2", "2026-08-01 09:00:01.000000", "settings.changed"),
+            ("e-3", "2026-08-01 09:00:02.000000", "study.created"),
+        ],
+    )
+
+    _alembic(root, env, "0031_attribution_snapshots")
+
+    engine = create_engine(f"sqlite:///{db}")
+    try:
+        with SASession(engine) as s:
+            report = verify_chain(s)
+    finally:
+        engine.dispose()
+
+    assert report.ok is True, (
+        f"migration 0031 broke the chain at {report.first_divergent_id!r}; "
+        "the attribution backfill must not touch already-hashed audit rows"
+    )
+    assert report.rows_checked == 3
+
+
+def test_0031_leaves_audit_user_name_null_and_backfills_everything_else(tmp_path):
+    """The trade the exclusion makes, asserted in both directions.
+
+    Pre-0031 audit rows keep a null `user_name` (readers fall back to the live
+    `users` row via `attribution.attributed_name`), while a NON-hashed actor
+    column on the same database is backfilled normally. Without the second
+    half, a migration whose backfill loop was broken outright would pass the
+    chain test above for the wrong reason.
+
+    Mutation: add any hashed table to `_BACKFILL_EXCLUDED`, or widen the guard
+    to skip every table. The second assertion fails.
+    """
+    db = tmp_path / "trade.db"
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}", "PYTHONPATH": "src"}
+
+    _alembic(root, env, "0030_audit_event_scope")
+
+    user_id = "99999999-8888-7777-6666-555555555555"
+    con = sqlite3.connect(db)
+    con.execute(
+        "INSERT INTO users (id, subject_id, email, display_name, institution) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (user_id, "idp:sam", "sam@example.edu", "Sam Okonkwo", "Test University"),
+    )
+    con.execute(
+        "INSERT INTO user_module_roles (id, user_id, module, role, granted_by, "
+        "granted_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ("role-1", user_id, "irb_review", "admin", user_id,
+         "2026-08-02 08:00:00.000000"),
+    )
+    con.commit()
+    con.close()
+
+    _seed_chained_events(
+        db, user_id, [("e-1", "2026-08-02 09:00:00.000000", "study.created")]
+    )
+    _alembic(root, env, "0031_attribution_snapshots")
+
+    con = sqlite3.connect(db)
+    audit_name = con.execute(
+        "SELECT user_name FROM audit_events WHERE id = 'e-1'"
+    ).fetchone()[0]
+    role_name = con.execute(
+        "SELECT granted_by_name FROM user_module_roles WHERE id = 'role-1'"
+    ).fetchone()[0]
+    con.close()
+
+    assert audit_name is None, "a hashed audit row must not be backfilled"
+    assert role_name == "Sam Okonkwo", "the backfill itself must still work"
