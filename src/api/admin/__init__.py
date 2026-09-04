@@ -44,9 +44,10 @@ from .retention import router as retention_router
 from .settings import router as settings_router
 from .signal import router as signal_router
 from .users import router as users_router
+from .vendor import router as vendor_router
 
 #: Install-wide: settings, users, retention, signal, components, environment,
-#: audit. No module owns these.
+#: audit, vendor access. No module owns these.
 router = APIRouter(
     prefix="/api/admin",
     tags=["admin"],
@@ -59,6 +60,10 @@ router.include_router(signal_router)
 router.include_router(mlpacks_router)
 router.include_router(environment_router)
 router.include_router(audit_router)
+#: Vendor access is granted BY the institution, so it is an institution-admin
+#: surface, not a super-admin one: an elevation that can renew itself has no
+#: expiry in practice.
+router.include_router(vendor_router)
 
 #: IRB Review's own admin surfaces. Same `/api/admin` prefix — the URL an
 #: operator types does not change, only who may reach it. A sibling router

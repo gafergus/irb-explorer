@@ -48,6 +48,14 @@ PII_KEYS = frozenset(
         "filename",
         "pi_name",
         "target_user_id",
+        # `granted_to` (src/api/admin/vendor.py, `auth.superadmin_*`) is the
+        # same thing as `target_user_id` above wearing a different name: the
+        # raw `users.id` of the person a vendor grant was made to, and
+        # GET /users returns that id verbatim. A redacted export that kept it
+        # would name whoever held vendor access. The full export keeps it, and
+        # "vendor access was used, and on what" still survives redaction via
+        # `auth.superadmin_used` — which carries no identifier at all.
+        "granted_to",
         "recorded_by",
         "error",
         "error_message",
@@ -213,6 +221,17 @@ REVIEWED_SAFE_KEYS = frozenset(
         # nobody.
         "method",
         "path",
+        # `auth.superadmin_granted` / `_revoked` (src/api/admin/vendor.py).
+        # `grant_id` is the internal UUID of a `super_admin_grants` row — the
+        # same class as `document_id` and `llm_call_id` already here, opaque
+        # outside the instance that minted it. `duration` is one of exactly
+        # three tokens ("1h" / "8h" / "7d"); a closed vocabulary cannot carry
+        # prose. Keeping both is the point: a redacted export can still show
+        # that vendor access was granted for a week and revoked after an hour,
+        # without saying to whom. The operator-typed `reason` alongside them
+        # is classified PII above, on the same footing as `recorded_by`.
+        "grant_id",
+        "duration",
         "output_hash",
         "output_tokens",
         "pack",

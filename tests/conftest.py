@@ -312,6 +312,38 @@ def client_factory():
 
 
 @pytest.fixture
+def seeded_users() -> dict[str, str]:
+    """Real `users` rows for the people a role test talks about.
+
+    `client_factory` overrides the auth dependency, so its caller need not
+    exist in the database to be authenticated — but the rows those routes
+    WRITE do have foreign keys (`super_admin_grants.granted_by`,
+    `user_module_roles.user_id`), and SQLite runs with
+    `PRAGMA foreign_keys=ON`. "admin" is seeded under `client_factory`'s
+    default id so the common case — grant, as the default caller, to the
+    vendor — has a real granter behind it.
+    """
+    from db.models import User
+    from db.session import SessionLocal
+
+    with SessionLocal() as session:
+        admin = User(
+            id="test-user",
+            subject_id="test:test-user",
+            email="test-user@example.test",
+            role="user",
+        )
+        vendor = User(
+            subject_id="test:vendor",
+            email="vendor@example.test",
+            role="user",
+        )
+        session.add_all([admin, vendor])
+        session.commit()
+        return {"admin": admin.id, "vendor": vendor.id}
+
+
+@pytest.fixture
 def settings_store():
     """Writes `AuthSettings` fields through `src/settings/store.py`.
 
