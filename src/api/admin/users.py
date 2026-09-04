@@ -18,13 +18,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import select
 
-from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user, require_install_admin
-from auth.roles import Module, ModuleRole, grant_module_role
-from db.models import User, UserModuleRole, UserRole
+from auth.roles import LastAdminError, Module, ModuleRole, grant_module_role, revoke_module_role
+from db.models import User, UserRole
 from db.session import SessionLocal
 
 router = APIRouter(
@@ -119,47 +117,6 @@ def _must_administer(module: Module, current_user: AuthUser) -> None:
         )
 
 
-def _refuse_lockout(
-    session: Session, *, user_id: str, module: Module, becoming: ModuleRole | None
-) -> None:
-    """Refuse the change that would leave a module with no administrator.
-
-    Only reachable for the caller's own role today — reaching this endpoint
-    at all requires being an admin of the module, so any OTHER admin being
-    removed means the remover is still one. It is written against the row
-    rather than against "is this me" anyway, because that is the fact that
-    actually matters: the guard should survive someone adding a second way
-    in (a super-admin path, a CLI) without being re-derived.
-
-    409, not 403: the caller has the right to do this, and would in a moment
-    where somebody else held admin too. What is wrong is the resulting state.
-    """
-    if becoming is ModuleRole.ADMIN:
-        return
-    current = session.scalar(
-        select(UserModuleRole)
-        .where(UserModuleRole.user_id == user_id)
-        .where(UserModuleRole.module == module.value)
-    )
-    if current is None or current.role != ModuleRole.ADMIN.value:
-        return
-    others = session.scalar(
-        select(func.count())
-        .select_from(UserModuleRole)
-        .where(UserModuleRole.module == module.value)
-        .where(UserModuleRole.role == ModuleRole.ADMIN.value)
-        .where(UserModuleRole.user_id != user_id)
-    )
-    if not others:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"{module.value} would be left with no administrator. Grant "
-                "someone else admin of this module first."
-            ),
-        )
-
-
 @router.put("/{user_id}/modules/{module}", response_model=ModuleRoleResponse)
 def put_module_role(
     user_id: str,
@@ -170,9 +127,16 @@ def put_module_role(
     """Grant, or change, this person's role in one module.
 
     Goes through `grant_module_role` rather than writing `user_module_roles`
-    here: the upsert (one role per person per module), the audit event and
-    the `source` provenance all live there, and none of their absences would
-    fail a test that only checked the role landed.
+    here: the upsert (one role per person per module), the audit event, the
+    `source` provenance, and — as of this fix — the last-admin lockout guard
+    all live there, and none of their absences would fail a test that only
+    checked the role landed. The guard lives below this route on purpose: a
+    federated login calls `grant_module_role` too, with no route in the
+    loop at all, and the invariant has to hold there or not at all.
+
+    409, not 403, on `LastAdminError`: the caller has the right to make this
+    change, and would in a moment where somebody else held admin too — what
+    is wrong is the resulting state, not the request.
     """
     _must_administer(module, current_user)
     with SessionLocal() as session:
@@ -180,15 +144,23 @@ def put_module_role(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="No such user"
             )
-        _refuse_lockout(session, user_id=user_id, module=module, becoming=body.role)
-        grant_module_role(
-            user_id,
-            module,
-            body.role,
-            session=session,
-            granted_by=current_user.id,
-            source="admin",
-        )
+        try:
+            grant_module_role(
+                user_id,
+                module,
+                body.role,
+                session=session,
+                granted_by=current_user.id,
+                source="admin",
+            )
+        except LastAdminError as exc:
+            # Commit anyway: grant_module_role already queued the refusal's
+            # own audit event on this session, and the refusal is itself
+            # worth keeping even though the change it describes was refused.
+            session.commit()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            ) from exc
         session.commit()
     return ModuleRoleResponse(user_id=user_id, module=module, role=body.role)
 
@@ -201,35 +173,31 @@ def delete_module_role(
 ) -> ModuleRoleResponse:
     """Take the role away, for real.
 
-    The row is deleted rather than flagged, because the row IS the access and
-    a revocation that leaves it behind is the failure `patch_role` refused to
-    commit. What survives is the audit event: `auth.module_role_revoked` says
-    the access existed and was taken back, which is the part a trail owes.
+    Goes through `revoke_module_role` — the row is deleted rather than
+    flagged there, because the row IS the access and a revocation that
+    leaves it behind is the failure `patch_role` refused to commit — which
+    is also where the last-admin guard and the `auth.module_role_revoked`
+    audit event (naming who lost access AND, since this fix, who took it
+    away) live. See `put_module_role` for why the guard is not here.
     """
     _must_administer(module, current_user)
     with SessionLocal() as session:
-        row = session.scalar(
-            select(UserModuleRole)
-            .where(UserModuleRole.user_id == user_id)
-            .where(UserModuleRole.module == module.value)
-        )
-        if row is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"No role in {module.value} to revoke",
+        try:
+            revoke_module_role(
+                user_id,
+                module,
+                session=session,
+                revoked_by=current_user.id,
+                source="admin",
             )
-        _refuse_lockout(session, user_id=user_id, module=module, becoming=None)
-        revoked = row.role
-        session.delete(row)
-        session.flush()
-        # `user_id` is the person whose access changed, matching
-        # grant_module_role — so a role's grant and its revocation read as one
-        # story about one person. Who did it is the request's actor.
-        record_event(
-            event_type="auth.module_role_revoked",
-            user_id=user_id,
-            payload={"module": module.value, "role": revoked, "source": "admin"},
-            session=session,
-        )
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+            ) from exc
+        except LastAdminError as exc:
+            session.commit()  # persist the refusal's own audit event
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            ) from exc
         session.commit()
     return ModuleRoleResponse(user_id=user_id, module=module, role=None)

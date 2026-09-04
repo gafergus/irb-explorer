@@ -42,7 +42,7 @@ from auth.bootstrap import maybe_grant_bootstrap_admin
 from auth.dependency import AuthUser, get_current_user, to_auth_user
 from auth.mapping import map_groups
 from auth.providers import ExternalIdentity, active_provider
-from auth.roles import Module, ModuleRole, grant_module_role
+from auth.roles import LastAdminError, Module, ModuleRole, grant_module_role
 from db.models import User, UserRole
 from db.session import SessionLocal
 
@@ -161,8 +161,25 @@ def _provision_from_identity(identity: ExternalIdentity, session: Session) -> Us
     # already held, so a login cannot quietly overwrite a human grantor's
     # attribution; when the claims genuinely change someone's role it records
     # `auth.module_role_changed` naming the role it replaced.
+    #
+    # A directory group edit that would demote this person out of a
+    # module's last admin slot is refused, not applied: `grant_module_role`
+    # raises `LastAdminError` (having already recorded the refusal as
+    # `auth.module_role_lockout_refused` on this same session) rather than
+    # silently locking the institution out of its own install because
+    # somebody's group membership changed. The refusal must not fail the
+    # sign-in itself — this person still needs to get in, just still as
+    # admin — so it is caught and logged here rather than left to propagate.
     for module, role in map_groups(identity.groups).items():
-        grant_module_role(row.id, module, role, session=session, source="idp")
+        try:
+            grant_module_role(row.id, module, role, session=session, source="idp")
+        except LastAdminError:
+            log.warning(
+                "directory claims for %s would demote the last admin of "
+                "%s; keeping their existing role instead",
+                identity.subject_id,
+                module.value,
+            )
     maybe_grant_bootstrap_admin(row, session)
 
     session.commit()
