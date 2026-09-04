@@ -66,6 +66,16 @@ export interface AdminUser {
   last_login_at: string | null;
 }
 
+/** Mirrors `ProviderInfo` (`GET /api/auth/provider`) — what the sign-in
+ * screen asks before it renders, so a demo can never silently run a
+ * different door from the one that ships. */
+export type AuthProvider = "mock" | "oidc" | "local";
+
+export interface ProviderInfo {
+  provider: AuthProvider;
+  setup_required: boolean;
+}
+
 export interface CurrentUser {
   id: string;
   subject_id: string;
@@ -81,6 +91,32 @@ export interface CurrentUser {
  * server's `require_install_admin` asks. */
 export function isInstallAdmin(user: CurrentUser): boolean {
   return Object.values(user.module_roles ?? {}).includes("admin");
+}
+
+// --- Vendor access (super-admin elevation) ----------------------------------
+
+/** The only lengths a grant may have — mirrors `src/api/admin/vendor.py`'s
+ * `_DURATIONS`. Not a free-text "how long": that argument is always won by
+ * whoever is in a hurry. */
+export type VendorGrantDuration = "1h" | "8h" | "7d";
+
+export interface VendorGrantRequest {
+  user_id: string;
+  reason: string;
+  duration: VendorGrantDuration;
+}
+
+/** Mirrors `GrantResponse`. The row IS the privilege — there is no separate
+ * boolean anywhere that could drift from it. */
+export interface VendorGrant {
+  id: string;
+  user_id: string;
+  granted_by: string;
+  reason: string;
+  granted_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  active: boolean;
 }
 
 export interface EnvironmentState {

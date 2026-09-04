@@ -23,10 +23,11 @@ import type {
   RetentionSettings,
   StorageSettings,
 } from "@/api/admin";
-import { isInstallAdmin } from "@/api/admin";
+import { useIsInstallAdmin } from "@/api/roles";
 import { AuditPanel } from "@/components/audit/AuditPanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
+import { VendorAccessTab } from "@/pages/admin/VendorAccessTab";
 import { reopenGettingStarted } from "@/components/GettingStarted";
 import LearningTab from "@/pages/admin/LearningTab";
 import { Button } from "@/components/ui/button";
@@ -93,7 +94,14 @@ export const GROUPS = {
   people: {
     label: "People",
     hint: "Who can sign in, and what they are allowed to do.",
-    tabs: [{ value: "users", label: "Users", render: () => <UsersPanel /> }],
+    tabs: [
+      { value: "users", label: "Users", render: () => <UsersPanel /> },
+      {
+        value: "vendor",
+        label: "Vendor access",
+        render: () => <VendorAccessTab />,
+      },
+    ],
   },
   content: {
     label: "Content",
@@ -122,6 +130,7 @@ export default function AdminPage() {
   const [group, setGroup] = useState<string>("setup");
   const [tab, setTab] = useState<string>(GROUPS.setup.tabs[0].value);
   const me = useCurrentUser();
+  const installAdmin = useIsInstallAdmin();
 
   if (me.isLoading) {
     return (
@@ -137,7 +146,7 @@ export default function AdminPage() {
       </div>
     );
   }
-  if (!isInstallAdmin(me.data)) {
+  if (!installAdmin) {
     return (
       <div className="">
         <Card>

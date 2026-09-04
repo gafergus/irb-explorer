@@ -16,6 +16,8 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
+import { ElevatedBanner } from "@/components/ElevatedBanner";
+import { useActiveGrant } from "@/hooks/useAdmin";
 import type { components } from "@/api/types.gen";
 
 type AppInfo = components["schemas"]["AppInfo"];
@@ -91,6 +93,7 @@ function CorpusPin() {
 export function AppShell() {
   const { theme, toggle } = useTheme();
   const location = useLocation();
+  const activeGrant = useActiveGrant();
 
   return (
     <div className="min-h-screen bg-background">
@@ -100,6 +103,14 @@ export function AppShell() {
       >
         Skip to content
       </a>
+
+      {/* Vendor access must never be ambient — see ElevatedBanner. Mounted
+          here, above the header, so it is the first thing on every screen
+          inside the shell for as long as the elevation is live. */}
+      <ElevatedBanner
+        grantedBy={activeGrant?.grantedBy}
+        expiresAt={activeGrant?.expiresAt}
+      />
 
       <header className="sticky top-0 z-40 border-b border-border bg-surface/85 backdrop-blur">
         <div className="flex h-14 items-center gap-4 px-4 sm:px-6">

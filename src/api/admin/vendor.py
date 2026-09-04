@@ -70,6 +70,14 @@ class GrantRequest(BaseModel):
 class GrantResponse(BaseModel):
     id: str
     user_id: str
+    #: The `users.id` of whoever ran POST /grant. Was on the ORM row
+    #: (`SuperAdminGrant.granted_by`, NOT NULL) but missing here — an
+    #: oversight the frontend's elevation banner surfaced (design.md §6: "a
+    #: banner on every page while elevated, naming who granted it"; a caller
+    #: cannot name what this endpoint never sent). The frontend resolves it
+    #: to an email against the users list it already fetches
+    #: (`GET /api/admin/users`) rather than this endpoint joining one in.
+    granted_by: str
     reason: str
     granted_at: datetime
     expires_at: datetime
@@ -81,6 +89,7 @@ def _to_response(row: SuperAdminGrant, *, now: datetime) -> GrantResponse:
     return GrantResponse(
         id=row.id,
         user_id=row.user_id,
+        granted_by=row.granted_by,
         reason=row.reason,
         granted_at=row.granted_at,
         expires_at=row.expires_at,
