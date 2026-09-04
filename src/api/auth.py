@@ -172,14 +172,7 @@ def callback(request: Request) -> Response:
         token = local_auth.create_session(user.id, session)
 
     response = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
-    response.set_cookie(
-        key=local_auth.SESSION_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        max_age=int(local_auth.SESSION_TTL.total_seconds()),
-        path="/",
-    )
+    local_auth.set_session_cookie(response, token)
     return response
 
 
@@ -459,14 +452,7 @@ def local_login(body: LocalLoginRequest, response: Response) -> AuthUser:
             ) from exc
 
         token = local_auth.create_session(user.id, session)
-        response.set_cookie(
-            key=local_auth.SESSION_COOKIE_NAME,
-            value=token,
-            httponly=True,
-            samesite="lax",
-            max_age=int(local_auth.SESSION_TTL.total_seconds()),
-            path="/",
-        )
+        local_auth.set_session_cookie(response, token)
         return to_auth_user(user)
 
 
@@ -503,6 +489,14 @@ def renew_session(
     - **It has a threshold.** `SESSION_RENEW_WITHIN` (7 of the 30 days) means
       the row and the audit event are written at most once every 23 days of
       continuous use, not once per call.
+
+    The extension and the event that records it commit together, in one
+    transaction: `local_auth.renew_session` flushes the new `expires_at` and
+    leaves the commit here, after `record_event` has queued its row. It used
+    to commit inside `renew_session`, which meant a failed audit write left a
+    session extended by 30 days with nothing in the trail saying so — an
+    unaudited renewal being precisely the thing this route exists to make
+    impossible.
 
     Requires the cookie specifically. A bearer-token client holds no
     `user_sessions` row at all — its lifetime is its IdP's to manage, not
@@ -543,14 +537,7 @@ def renew_session(
         # The cookie carries its own lifetime, so sliding the row without
         # re-sending `max_age` would leave the browser discarding a session
         # the server still honours.
-        response.set_cookie(
-            key=local_auth.SESSION_COOKIE_NAME,
-            value=irb_session,
-            httponly=True,
-            samesite="lax",
-            max_age=int(local_auth.SESSION_TTL.total_seconds()),
-            path="/",
-        )
+        local_auth.set_session_cookie(response, irb_session)
     return SessionRenewal(expires_at=expires_at, renewed=renewed)
 
 

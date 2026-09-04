@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 from fastapi import HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 
+from auth import local as local_auth
 from auth.providers import ExternalIdentity
 
 #: The login attempt's nonce, held by the browser. A callback whose `state`
@@ -51,6 +52,11 @@ class MockProvider:
             key=STATE_COOKIE,
             value=state,
             httponly=True,
+            # Same rule as the session cookie (`auth.local.set_session_cookie`)
+            # and for a weaker but real reason: this is the CSRF state the
+            # callback compares against, so a plaintext leak of it removes the
+            # only thing stopping a forged callback.
+            secure=local_auth.session_cookie_is_secure(),
             samesite="lax",
             max_age=STATE_TTL_SECONDS,
             path="/",

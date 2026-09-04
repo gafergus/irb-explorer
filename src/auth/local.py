@@ -16,10 +16,12 @@ import os
 import secrets
 from datetime import datetime, timedelta
 
+from fastapi import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
+from config import get_settings
 from db.models import User, UserRole, UserSession
 
 from .roles import Module, ModuleRole, grant_module_role
@@ -49,6 +51,66 @@ SESSION_TTL = timedelta(days=30)
 #: endpoint still answers 200 and reports the unchanged expiry, so a caller
 #: cannot tell whether it is allowed to ask, only whether anything moved.
 SESSION_RENEW_WITHIN = timedelta(days=7)
+
+#: Hostnames that are never reachable over TLS, so a `Secure` cookie set for
+#: one is a cookie the browser silently discards. `app_hostname` is documented
+#: on `config.Settings` as "the public hostname Caddy terminates TLS on", so a
+#: deployment that has TLS has already set it to something real; leaving it at
+#: the default IS the statement that this is a local, unterminated install.
+_NON_TLS_HOSTNAMES = frozenset({"", "localhost", "127.0.0.1", "::1", "[::1]"})
+
+
+def session_cookie_is_secure() -> bool:
+    """Whether the session cookie should carry `Secure`.
+
+    It should, on every real deployment — the cookie IS the session, and
+    without this flag a browser will send it over plain HTTP, where a network
+    attacker can lift it and be that person for 30 days. It was missing on all
+    three paths that set it (federated callback, local login, renewal — the
+    last simply copied the first two) until 2026-09-04.
+
+    It must NOT, in two cases, and they are the reason this is a function
+    rather than `secure=True` at each call site:
+
+    - ``resolved_auth_mode == "local"`` — the packaged desktop app, which
+      serves itself over ``http://127.0.0.1`` on a private port. A `Secure`
+      cookie there is dropped by WKWebView and the user cannot sign in at all.
+    - ``resolved_auth_mode == "disabled"`` — `make dev` and the suite, which
+      have no TLS in front of them either.
+
+    Beyond those, the question is whether TLS terminates in front of this
+    process, and `app_hostname` is where this codebase already records that
+    answer (see `_NON_TLS_HOSTNAMES`). Same accommodation shape as
+    `brand_admin_enabled` / `mock_idp_enabled`: the insecure behaviour is what
+    an explicitly-local configuration selects, never what an unconfigured
+    production one falls into — a deployment that sets a real hostname gets
+    `Secure` without asking for it.
+    """
+    settings = get_settings()
+    if settings.resolved_auth_mode in ("local", "disabled"):
+        return False
+    return settings.app_hostname.strip().lower() not in _NON_TLS_HOSTNAMES
+
+
+def set_session_cookie(response: Response, token: str) -> None:
+    """Set `irb_session` the one way it is ever set.
+
+    Four call sites wrote these five keyword arguments out longhand
+    (`api/auth.py` x3, `api/desktop.py`), which is how `Secure` came to be
+    missing from all of them: there was no single place for it to be missing
+    FROM. A cookie's flags are a security property of the session, not of the
+    route that happens to issue it.
+    """
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=session_cookie_is_secure(),
+        samesite="lax",
+        max_age=int(SESSION_TTL.total_seconds()),
+        path="/",
+    )
+
 
 MIN_USERNAME_LENGTH = 3
 MIN_PASSWORD_LENGTH = 8
@@ -249,6 +311,18 @@ def renew_session(
     `SESSION_RENEW_WITHIN` from expiry: nothing is written, and the caller
     reports the expiry the session already had. Renewal is a sliding window on
     an authenticated request, not a keep-alive to be called in a loop.
+
+    **The new expiry is flushed, not committed** (changed 2026-09-04). This
+    used to commit here, which put the renewal on disk *before* the caller
+    wrote its `auth.session_renewed` event — so an audit write that failed
+    (a chain-head lock timeout, a full disk) left a session extended by 30
+    days with nothing in the trail saying it had been. The renewal and the row
+    that records it are one fact, and they now commit together, the way every
+    other audited write on this branch does: `grant_module_role` queues its
+    event on the caller's session, `api/admin/users.py` commits both. The
+    flush is what makes `row.expires_at` readable by the caller before that
+    commit; an exception anywhere after it rolls the extension back with the
+    event.
     """
     moment = now or datetime.utcnow()
     row = live_session(raw_token, session, now=moment)
@@ -257,8 +331,7 @@ def renew_session(
     if row.expires_at - moment > SESSION_RENEW_WITHIN:
         return row, False
     row.expires_at = moment + SESSION_TTL
-    session.commit()
-    session.refresh(row)
+    session.flush()
     return row, True
 
 
