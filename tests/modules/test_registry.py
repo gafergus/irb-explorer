@@ -32,12 +32,36 @@ def test_the_irb_review_descriptor_moved_no_files() -> None:
     """The whole affordability argument. Its descriptor hands back the very
     router objects `src/app.py` already mounts, from the very places they
     already live, and owns no migrations directory because its tables have
-    always been in the core alembic chain."""
+    always been in the core alembic chain.
+
+    Asserted for every router the descriptor lists, not just one -- a single
+    `review_router` check survives seven of the eight being re-created fresh
+    instead of imported, which is the same "moved no files" promise broken
+    for everything but Stage 4.
+    """
+    from api.admin import irb_router as admin_irb_router
+    from api.determination import router as determination_router
+    from api.feedback import router as feedback_router
+    from api.jurisdictional import router as jurisdictional_router
     from api.review import router as review_router
+    from api.studies import router as studies_router
+    from api.submissions import router as submissions_router
+    from api.triage import router as triage_router
 
     descriptor = discover()[Module.IRB_REVIEW]
     assert descriptor.migrations_dir is None
-    assert any(r is review_router for r in descriptor.routers)
+    expected_routers = [
+        submissions_router,
+        studies_router,
+        jurisdictional_router,
+        triage_router,
+        review_router,
+        determination_router,
+        feedback_router,
+        admin_irb_router,
+    ]
+    for expected in expected_routers:
+        assert any(r is expected for r in descriptor.routers)
 
 
 def test_discovery_is_not_entitlement() -> None:
@@ -88,12 +112,21 @@ def test_a_bundled_module_wins_over_an_installed_one(
 ) -> None:
     """If a release starts bundling what a customer had installed, the
     release's copy is the supported one -- and an installed directory named
-    after a bundled module cannot substitute its own code for it."""
+    after a bundled module cannot substitute its own code for it.
+
+    `!= "Impostor"` would already pass if bundled-wins were dropped and
+    "IRB Review" simply never lost a coin flip; asserting the exact bundled
+    name plus router identity is what actually pins precedence rather than
+    coincidence.
+    """
+    from api.review import router as review_router
+
     install_fake_module("irb_review", display_name="Impostor")
 
     descriptor = discover()[Module.IRB_REVIEW]
-    assert descriptor.display_name != "Impostor"
+    assert descriptor.display_name == "IRB Review"
     assert descriptor.migrations_dir is None
+    assert any(r is review_router for r in descriptor.routers)
 
 
 def test_a_directory_that_names_no_module_is_ignored(modules_root: Path) -> None:
@@ -134,6 +167,69 @@ def test_every_discovered_descriptor_is_filed_under_its_own_id(
     for module, descriptor in discover().items():
         assert isinstance(descriptor, ModuleDescriptor)
         assert descriptor.id == module
+
+
+def test_a_descriptor_that_lies_about_its_id_is_refused(
+    install_fake_module: Callable[..., Path],
+) -> None:
+    """The guard the test above cannot actually exercise on its own.
+
+    `_installed_descriptors` files every descriptor under `descriptor.id`
+    (`found[descriptor.id] = descriptor`), so "every entry is filed under its
+    own id" is true *by construction* no matter what the mismatch guard does
+    -- it would still pass with the guard deleted, as long as the fake pack's
+    declared id happens to equal its directory name, which is all
+    `install_fake_module` used to be able to produce.
+
+    This is the case that actually distinguishes the guard: a pack sitting in
+    a directory named `irb_review` (a name that passes the `Module(child.
+    name)` check) whose `DESCRIPTOR.id` is actually `Module.CONSENT`. With the
+    guard in place it is refused outright, so Consent -- never bundled --
+    stays entirely absent. Delete the guard and `_load_installed` hands back
+    the mismatched descriptor; because nothing bundled ever claims
+    `Module.CONSENT`, it is not overwritten the way a mismatched `irb_review`
+    claim would be, and it surfaces in `discover()` under an id it never
+    earned.
+    """
+    install_fake_module("irb_review", declared_id="consent")
+    assert Module.CONSENT not in discover()
+
+
+def test_a_directory_with_no_init_at_all_is_skipped_silently(
+    install_fake_module: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Distinct from `test_an_installed_package_that_will_not_import_is_
+    skipped`: that one has a real (broken) `__init__.py`, and is caught by
+    the `except Exception` around `exec_module`, which logs a warning. A
+    directory with no `__init__.py` at all is not a broken pack -- it may
+    just be unrelated data sitting under a name `Module()` happens to
+    recognize -- so `_load_installed`'s early return skips it before ever
+    reaching the try/except, and logs nothing.
+
+    Deleting that early return does not change *whether* the module is
+    discovered: `spec.loader.exec_module` then raises `FileNotFoundError`
+    reading the nonexistent file, the same `except Exception` catches it, and
+    `_load_installed` still returns `None`. What changes is that this now
+    logs "failed to import" about a pack that was never there to fail --
+    which is what this test actually checks, by replacing `log.warning`
+    rather than trusting log propagation (alembic's `fileConfig`, run by the
+    `isolated_database` fixture ahead of every test, disables any logger that
+    already existed when it ran, `modules.registry` included, so `caplog`
+    silently sees nothing whichever way the guard goes).
+    """
+    import modules.registry as registry_module
+
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        registry_module.log,
+        "warning",
+        lambda msg, *args, **kwargs: warnings.append(msg),
+    )
+
+    install_fake_module("consent", skip_init=True)
+    assert Module.CONSENT not in discover()
+    assert not any("failed to import" in w for w in warnings)
 
 
 def test_installed_root_is_under_the_data_dir(

@@ -31,11 +31,31 @@ def install_fake_module(modules_root: Path) -> Callable[..., Path]:
     This is the shape a real pack has to take: a package exposing a single
     `DESCRIPTOR`, importing the descriptor types from the host. Nothing about
     the fake is special-cased in the registry.
+
+    ``declared_id`` defaults to ``module_id`` -- the honest pack, filed under
+    the id it claims. Passing a different value is what lets a test build the
+    dishonest one: a directory named ``irb_review`` whose ``DESCRIPTOR.id`` is
+    actually ``Module.CONSENT``. Without this parameter every fake this helper
+    ever wrote had `id == directory name` by construction, which is exactly
+    why `registry._load_installed`'s mismatch guard had nothing that could
+    catch its own removal.
+
+    ``skip_init`` writes the directory with no `__init__.py` at all, for
+    exercising the "not even a package" branch.
     """
 
-    def _install(module_id: str, *, display_name: str | None = None) -> Path:
+    def _install(
+        module_id: str,
+        *,
+        display_name: str | None = None,
+        declared_id: str | None = None,
+        skip_init: bool = False,
+    ) -> Path:
         pkg = modules_root / module_id
         pkg.mkdir(parents=True, exist_ok=True)
+        if skip_init:
+            return pkg
+        id_value = declared_id or module_id
         (pkg / "__init__.py").write_text(
             textwrap.dedent(
                 f'''
@@ -47,7 +67,7 @@ def install_fake_module(modules_root: Path) -> Callable[..., Path]:
                 from modules import ModuleDescriptor, NavEntry
 
                 DESCRIPTOR = ModuleDescriptor(
-                    id=Module("{module_id}"),
+                    id=Module("{id_value}"),
                     display_name="{display_name or module_id}",
                     routers=[APIRouter(prefix="/api/{module_id}")],
                     nav=[NavEntry(label="{display_name or module_id}",
