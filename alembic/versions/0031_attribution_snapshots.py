@@ -56,7 +56,7 @@ from sqlalchemy.engine import Connection
 from alembic import op
 
 revision = "0031_attribution_snapshots"
-down_revision = "0029_system_admin"
+down_revision = "0030_audit_event_scope"
 branch_labels = None
 depends_on = None
 
