@@ -87,7 +87,6 @@ export function UsersPanel() {
     setError(null);
     try {
       if (value === "") {
-        if (!u.module_roles[module]) return; // already has no role here
         await revokeMut.mutateAsync({ userId: u.id, module });
       } else if (isModuleRole(value)) {
         await grantMut.mutateAsync({ userId: u.id, module, role: value });

@@ -227,6 +227,19 @@ export function useUsers() {
   });
 }
 
+/** Both mutations below invalidate this too, on top of `["admin", "users"]`.
+ *
+ * `["auth", "me"]` is `useCurrentUser()`'s cache — the same query
+ * `navItemsForModules` (`@/api/roles`) reads to build nav, and `isInstallAdmin`
+ * reads to gate the admin panel itself. Nav is *meant* to be server-driven
+ * precisely so it cannot lie about what a session can still reach; an admin
+ * who revokes their OWN module role would otherwise keep seeing that
+ * module's nav item (and keep passing `isInstallAdmin`, if this was their
+ * last admin grant) until an unrelated reload happened to refetch `/auth/me`.
+ * Invalidating it here is what makes the revoke take effect on screen at
+ * the moment it takes effect on the server, not later. */
+const CURRENT_USER_KEY = ["auth", "me"];
+
 /** `PUT /api/admin/users/{id}/modules/{module}` — grant, or change, a
  * person's role in one module. Refuses with 409 (surfaced as the server's
  * own sentence — see `jsonOrThrowDetailed`) when the change would leave the
@@ -242,7 +255,10 @@ export function useGrantModuleRole() {
           body: JSON.stringify({ role: body.role }),
         }),
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "users"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "users"] });
+      qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+    },
   });
 }
 
@@ -257,7 +273,10 @@ export function useRevokeModuleRole() {
           method: "DELETE",
         }),
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "users"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "users"] });
+      qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+    },
   });
 }
 

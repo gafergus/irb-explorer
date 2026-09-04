@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
-from auth.roles import Module, ModuleRole, roles_for
+from auth.roles import LAST_ADMIN_DETAIL, Module, ModuleRole, roles_for
 from db.models import AuditEvent, UserModuleRole
 from db.session import SessionLocal
 
@@ -280,6 +280,46 @@ def test_the_last_admin_of_a_module_cannot_revoke_themselves(
     resp = c.delete(_url(seeded_users["admin"], Module.IRB_REVIEW))
     assert resp.status_code == 409
     assert roles_for(seeded_users["admin"]) == {Module.IRB_REVIEW: ModuleRole.ADMIN}
+
+
+def test_the_lockout_refusal_names_the_module_that_would_go_admin_less(
+    client_factory, seeded_users
+):
+    """The 409 body's `detail` is not just a status code — it is the
+    sentence `UsersPanel.tsx` shows verbatim to the admin who tripped the
+    guard (see `frontend/src/pages/admin/UsersPanel.test.tsx`'s "surfaces
+    the server's own 409 explanation" test, which pins the same words on
+    its own, separately-mocked, side of the boundary — there is no runtime
+    that can share one literal between a Python backend and a TypeScript
+    frontend test, so both sides hardcode it independently on purpose).
+
+    The literal string below is deliberately retyped rather than built from
+    `LAST_ADMIN_DETAIL.format(...)`: comparing the raised message against
+    the very constant it was raised from would pass no matter how the
+    wording changed, since both sides of the assertion move together. Only
+    an independently-typed literal actually catches a wording change here —
+    which is the whole point of a test meant to notice when the sentence an
+    admin reads stops matching what ships.
+    """
+    _seed_role(seeded_users["admin"], Module.IRB_REVIEW, ModuleRole.ADMIN)
+    c = client_factory(module_roles=IRB_ADMIN, user_id=seeded_users["admin"])
+
+    resp = c.delete(_url(seeded_users["admin"], Module.IRB_REVIEW))
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "irb_review would be left with no administrator."
+
+
+def test_the_lockout_detail_constant_is_what_actually_ships(client_factory, seeded_users):
+    """The companion to the test above: `LAST_ADMIN_DETAIL` is not a second,
+    unread copy of the wording — it IS what `LastAdminError` raises with,
+    which IS what the 409 body carries. If a future edit added a second
+    inline string at the `raise` site instead of using the constant, this
+    is what would catch the two drifting apart."""
+    _seed_role(seeded_users["admin"], Module.IRB_REVIEW, ModuleRole.ADMIN)
+    c = client_factory(module_roles=IRB_ADMIN, user_id=seeded_users["admin"])
+
+    resp = c.delete(_url(seeded_users["admin"], Module.IRB_REVIEW))
+    assert resp.json()["detail"] == LAST_ADMIN_DETAIL.format(module="irb_review")
 
 
 def test_the_last_admin_cannot_demote_themselves_either(client_factory, seeded_users):
