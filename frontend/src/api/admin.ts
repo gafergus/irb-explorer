@@ -26,13 +26,29 @@ export type UserRole = "user" | "admin";
 export type Module = "irb_review" | "consent";
 export type ModuleRole = "admin" | "analyst";
 
+/** The whole `/api/admin/settings/auth` group, including the two fields the
+ * Auth panel does not render.
+ *
+ * `provider` and `group_map` are here so the panel ROUND-TRIPS them. The
+ * form GETs this object, edits the issuer, and PUTs it back; a field missing
+ * from this interface is a field missing from that body, and the server
+ * fills an absent field with its Pydantic default — which for `provider` is
+ * `"mock"` and for `group_map` is `{}`. Saving the issuer would therefore
+ * have switched an OIDC install to the demo provider and deleted every
+ * directory mapping. Both fields are now also authorization-relevant
+ * (`_authorize_identity_change` / `_authorize_group_map_change`), so the same
+ * omission would additionally read as an unauthorized change and 403.
+ *
+ * `admin_emails` was here and is gone: nothing on the server ever read it.
+ * See `src/settings/models.py::AuthSettings`. */
 export interface AuthSettings {
   mode: AuthMode;
   oidc_issuer: string | null;
   oidc_client_id: string | null;
   oidc_client_secret: string | null;
   allowed_email_pattern: string | null;
-  admin_emails: string[];
+  provider: AuthProvider;
+  group_map: Record<string, string>;
 }
 
 export interface StorageSettings {
@@ -57,7 +73,10 @@ export interface RetentionSettings {
 
 export interface AdminUser {
   id: string;
-  subject_id: string;
+  /** No `subject_id`. The server stopped returning the raw federated identity
+   * key to install admins (see `src/api/admin/users.py::UserOut`); nothing
+   * here ever read it. `id` is the app's own row id and is what the
+   * grant/revoke endpoints are addressed by. */
   email: string;
   display_name: string | null;
   institution: string | null;

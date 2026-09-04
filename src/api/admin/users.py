@@ -32,8 +32,26 @@ router = APIRouter(
 
 
 class UserOut(BaseModel):
+    """What an install admin may learn about everyone else.
+
+    **`subject_id` is deliberately absent (2026-09-04).** It is the raw
+    federated identity key — the OIDC ``sub`` — and `sub` is the *whole* of
+    how identity is established here: `api/auth.py::_provision_from_identity`
+    and `auth/dependency.py::_get_or_create_user` both look a person up by it
+    and by nothing else. So handing it to every install admin is handing them
+    the one value they would need to impersonate a specific colleague if they
+    ever got a directory to assert it — which is precisely the second half of
+    the escalation `api/admin/settings.py::_authorize_identity_change` closes
+    the first half of. Two gates on the same attack, and this is the cheaper
+    one: nothing read it. Not the Users panel, not `AppShell`, not any test
+    that asserted on it; `frontend/src/api/admin.ts` merely declared it.
+
+    `id` (the app's own row id) stays, because the role endpoints are
+    addressed by it. It is meaningless to an identity provider, which is the
+    difference that matters.
+    """
+
     id: str
-    subject_id: str
     email: str
     display_name: str | None
     institution: str | None
@@ -66,7 +84,6 @@ def list_users() -> list[UserOut]:
         return [
             UserOut(
                 id=r.id,
-                subject_id=r.subject_id,
                 email=r.email,
                 display_name=r.display_name,
                 institution=r.institution,

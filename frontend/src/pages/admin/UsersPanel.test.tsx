@@ -32,7 +32,6 @@ const ME = {
 function user(over: Partial<AdminUser> = {}): AdminUser {
   return {
     id: "u-alice",
-    subject_id: "s-alice",
     email: "alice@e.com",
     display_name: null,
     institution: "Test University",
@@ -56,7 +55,6 @@ const ALICE = user({
 });
 const BOB = user({
   id: "u-bob",
-  subject_id: "s-bob",
   email: "bob@e.com",
   module_roles: {},
 });
