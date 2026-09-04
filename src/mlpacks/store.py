@@ -208,6 +208,14 @@ def _verify_layout(spec: PackSpec, dest: Path) -> None:
 
 
 def _install_archive(spec: PackSpec, archive: Path) -> None:
+    """Extract and validate into staging, then swap.
+
+    The old order was destroy-then-extract, which meant any rejection -- a
+    checksum mismatch, an unrecognised archive, a wrong layout -- destroyed a
+    working install. An admin who fed the Components tab the wrong file lost a
+    working embedding pack and was left with an `error.txt`. Nothing about
+    extracting first is harder; the old order simply had no reason.
+    """
     if spec.sha256:
         digest = _sha256(archive)
         if digest != spec.sha256:
@@ -215,19 +223,28 @@ def _install_archive(spec: PackSpec, archive: Path) -> None:
                 f"checksum mismatch for {spec.id}: expected {spec.sha256[:12]}…, "
                 f"got {digest[:12]}…"
             )
+
     dest = pack_dir(spec)
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
+    staging = dest.with_name(dest.name + ".staging")
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
     try:
-        _extract(archive, dest)
-        _prune_mac_cruft(dest)
-        _verify_layout(spec, dest)
+        _extract(archive, staging)
+        _prune_mac_cruft(staging)
+        _verify_layout(spec, staging)
     except Exception:
-        # Never leave a partial tree behind — it has no .complete marker, but a
-        # half-extracted 800 MB pack would still eat the user's disk.
-        shutil.rmtree(dest, ignore_errors=True)
+        shutil.rmtree(staging, ignore_errors=True)
         raise
+
+    # Only now is the existing install touched. The window between these two
+    # lines is the only moment a pack is absent, and nothing can fail in it.
+    previous = dest.with_name(dest.name + ".previous")
+    shutil.rmtree(previous, ignore_errors=True)
+    if dest.exists():
+        dest.rename(previous)
+    staging.rename(dest)
+    shutil.rmtree(previous, ignore_errors=True)
+
     complete_marker(spec).write_text("ok")
     _clear_error(spec)
 
