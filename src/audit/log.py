@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from attribution import actor_display_name
 from audit.chain import append_to_chain
-from audit.scope import scope_for_event_type
+from audit.scope import scope_for_event
 from db.models import AuditEvent
 from db.session import SessionLocal
 
@@ -45,13 +45,17 @@ def record_event(
     were built against a column no writer populated.
 
     **`scope` is derived here and is deliberately not a parameter.** Which
-    module an event belongs to is a property of the event type, not of the
-    call site, and there are over a hundred call sites — a hundred chances to
+    module an event belongs to is a property of the event type (and, for the
+    four module-role events, of the payload it already carries) — not of the
+    call site, and there are over a hundred call sites: a hundred chances to
     pass the wrong one, with a failure mode (a row visible to people who
     should not see it) that nobody reports because nobody sees it. Deriving it
     at the one sanctioned writer means a new event type is classified in
     `audit/scope.py` or the structural test fails; it cannot be classified
-    ad hoc, one caller at a time.
+    ad hoc, one caller at a time. Note that `payload` is passed to
+    `scope_for_event` BEFORE the `or {}` below — an event type in
+    `MODULE_FROM_PAYLOAD` with no payload at all gets the fail-closed
+    fallback, which is the same answer either way.
 
     ``user_name`` is the attribution snapshot that rides beside ``user_id_fk``
     (migration 0031): the display name that id resolved to at the moment of
@@ -71,7 +75,7 @@ def record_event(
             user_id_fk=user_id_fk,
             user_name=user_name or actor_display_name(s, user_id_fk),
             payload=payload or {},
-            scope=scope_for_event_type(event_type),
+            scope=scope_for_event(event_type, payload),
         )
         # The hash covers id and timestamp, so both must be settled BEFORE
         # chaining — SQLAlchemy would otherwise assign them at flush time and
