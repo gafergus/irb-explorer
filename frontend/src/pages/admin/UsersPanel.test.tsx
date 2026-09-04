@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import type { AdminUser } from "@/api/admin";
+import type { AdminUser, SystemAdminRow } from "@/api/admin";
 import { UsersPanel } from "./UsersPanel";
 
 const ME = {
@@ -307,5 +307,163 @@ describe("UsersPanel", () => {
     // — nav would keep reading the stale `/auth/me` response until some
     // unrelated refetch happened.
     await waitFor(() => expect(api.meCallCount()).toBeGreaterThan(before));
+  });
+});
+
+/** The system-administrator column.
+ *
+ * Two things worth holding, and the second is the one a screenshot would
+ * miss: the column must not be shown to a module admin at all. They DO reach
+ * this screen (`require_any_module_admin`) and they do NOT reach
+ * `/api/admin/system-admins` (`require_system_admin`), so a rendered
+ * checkbox there would be a control that 403s — and `useSystemAdmins` would
+ * fire a request that fails on every render.
+ */
+function mockSystemAdminApi(opts: { meIsSystemAdmin: boolean }) {
+  const me = { ...ME, is_system_admin: opts.meIsSystemAdmin };
+  const rows: SystemAdminRow[] = [
+    {
+      user_id: "u-admin",
+      email: "admin@e.com",
+      display_name: null,
+      granted_by: null,
+      granted_at: "2026-01-01T00:00:00Z",
+    },
+  ];
+  const calls: { method: string; path: string }[] = [];
+  let deleteFailure: string | null = null;
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://test.local");
+    const method = (init?.method ?? "GET").toUpperCase();
+    calls.push({ method, path: url.pathname });
+
+    if (url.pathname === "/api/auth/me") return jsonResponse(200, me);
+    if (url.pathname === "/api/admin/users")
+      return jsonResponse(200, [user({ id: "u-admin", email: "admin@e.com" }), ALICE]);
+    if (url.pathname === "/api/admin/system-admins" && method === "GET")
+      return jsonResponse(200, rows);
+    const m = url.pathname.match(/^\/api\/admin\/system-admins\/([^/]+)$/);
+    if (m && method === "PUT") {
+      rows.push({
+        user_id: m[1],
+        email: "alice@e.com",
+        display_name: null,
+        granted_by: "u-admin",
+        granted_at: "2026-02-01T00:00:00Z",
+      });
+      return jsonResponse(200, rows[rows.length - 1]);
+    }
+    if (m && method === "DELETE") {
+      if (deleteFailure) return jsonResponse(409, { detail: deleteFailure });
+      return jsonResponse(204, null);
+    }
+    throw new Error(`unstubbed route: ${method} ${url.pathname}`);
+  });
+
+  vi.stubGlobal("fetch", fetchMock);
+  return {
+    calls,
+    failNextDelete: (detail: string) => {
+      deleteFailure = detail;
+    },
+  };
+}
+
+describe("UsersPanel system-administrator column", () => {
+  it("offers the control to a system admin and reflects who holds the tier", async () => {
+    // Mutation: render the column unconditionally AND drop the
+    // `systemAdminIds` lookup (checked={false}) — the second assertion
+    // fails, and the tier stops being visible on the one screen that shows
+    // access.
+    mockSystemAdminApi({ meIsSystemAdmin: true });
+    renderPanel();
+
+    // `waitFor`, not a bare assertion: the users list and the system-admin
+    // list are two queries, and the checkbox exists (unchecked) from the
+    // moment the first resolves.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", {
+          name: "admin@e.com is a system administrator",
+        }),
+      ).toBeChecked(),
+    );
+    expect(
+      screen.getByRole("checkbox", {
+        name: "alice@e.com is a system administrator",
+      }),
+    ).not.toBeChecked();
+  });
+
+  it("hides the column from a module admin, and asks nothing on their behalf", async () => {
+    // The half a screenshot would miss. `enabled` on `useSystemAdmins` is
+    // what keeps the request from firing; the column gate is what keeps a
+    // 403ing control off the screen. Mutation: drop either — the checkbox
+    // appears, or `/api/admin/system-admins` shows up in `calls`.
+    const api = mockSystemAdminApi({ meIsSystemAdmin: false });
+    renderPanel();
+
+    await screen.findByText("alice@e.com");
+    expect(
+      screen.queryByRole("checkbox", {
+        name: "alice@e.com is a system administrator",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      api.calls.some((c) => c.path === "/api/admin/system-admins"),
+    ).toBe(false);
+  });
+
+  it("grants the tier through PUT and reflects it without a reload", async () => {
+    const api = mockSystemAdminApi({ meIsSystemAdmin: true });
+    renderPanel();
+
+    const box = await screen.findByRole("checkbox", {
+      name: "alice@e.com is a system administrator",
+    });
+    fireEvent.click(box);
+
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (c) => c.method === "PUT" && c.path === "/api/admin/system-admins/u-alice",
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", {
+          name: "alice@e.com is a system administrator",
+        }),
+      ).toBeChecked(),
+    );
+  });
+
+  it("shows the server's own sentence when the last system admin cannot go", async () => {
+    // 409 with a detail, not a status code. Mutation: have
+    // `useRevokeSystemAdmin` throw `Request failed: 409` without reading
+    // `detail` — the administrator who just tried to remove themselves is
+    // told a number instead of why.
+    const api = mockSystemAdminApi({ meIsSystemAdmin: true });
+    api.failNextDelete("The install would be left with no system administrator.");
+    renderPanel();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", {
+          name: "admin@e.com is a system administrator",
+        }),
+      ).toBeChecked(),
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "admin@e.com is a system administrator",
+      }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("no system administrator");
+    expect(alert).toHaveTextContent("admin@e.com");
   });
 });

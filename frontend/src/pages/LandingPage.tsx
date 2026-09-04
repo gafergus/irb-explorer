@@ -20,7 +20,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AuroraField, Guilloche, RuledPaper } from "@/components/Ornament";
 import { Button } from "@/components/ui/button";
 import { ElevatedBanner } from "@/components/ElevatedBanner";
-import { isInstallAdmin } from "@/api/admin";
+import { isAnyModuleAdmin, isSystemAdmin } from "@/api/admin";
 import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
 import { navItemsForModules } from "@/api/roles";
 import type { components } from "@/api/types.gen";
@@ -97,7 +97,11 @@ function ConsoleNav() {
     );
   }
 
-  const consoles = navItemsForModules(me.data.module_roles);
+  const consoles = navItemsForModules(
+    me.data.module_roles,
+    undefined,
+    isSystemAdmin(me.data),
+  );
 
   return (
     <>
@@ -106,7 +110,7 @@ function ConsoleNav() {
           <Link to={c.to}>{c.label}</Link>
         </Button>
       ))}
-      {isInstallAdmin(me.data) && (
+      {isAnyModuleAdmin(me.data) && (
         <Button asChild variant="ghost" size="sm">
           <Link to="/admin">Administration</Link>
         </Button>

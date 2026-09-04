@@ -116,19 +116,39 @@ export interface CurrentUser {
   display_name: string | null;
   institution: string | null;
   module_roles: Partial<Record<Module, ModuleRole>>;
+  /** Administrator of the whole install (`system_admins`). A server-sent
+   *  field, never derived here from `module_roles` — deriving it is the bug
+   *  this tier replaced. */
+  is_system_admin: boolean;
+  /** Vendor elevation: a separate axis, time-limited, setup and diagnostics
+   *  only. Not a higher rung of `is_system_admin` and not implied by it. */
   is_super_admin: boolean;
 }
 
-/** Admin of *something*. The admin panel is install-wide — settings, users,
- * retention and components belong to no one module — so entering it asks the
- * same question the server's `require_install_admin` asks.
+/** Administrator of the whole install — the server's `require_system_admin`.
  *
- * It is the gate for the PANEL, not for every tab in it. Knowledge Base,
- * Calibration, Documents and Audit are IRB Review's own content and sit
- * behind `require_module_admin(Module.IRB_REVIEW)` on the server; `AdminPage`
- * filters those with `visibleTabs` rather than asking this. */
-export function isInstallAdmin(user: CurrentUser): boolean {
-  return Object.values(user.module_roles ?? {}).includes("admin");
+ * Read straight off the server's answer. It is deliberately NOT computed from
+ * `module_roles`: "admin of any module" is what `isInstallAdmin` used to mean
+ * here and what `is_install_admin` meant on the server, and it made
+ * administering one product look like administering the install. Holding
+ * `irb_review:admin` and `consent:admin` is still not this. */
+export function isSystemAdmin(user: CurrentUser): boolean {
+  return user.is_system_admin === true;
+}
+
+/** Admin of *something* — the old `isInstallAdmin`, under a name that says
+ * what it asks. Mirrors the server's `require_any_module_admin`, which gates
+ * exactly one surface: the Users screen, where a module admin staffs their
+ * own module.
+ *
+ * A system admin satisfies it too (the waterfall), so this is "may open the
+ * admin panel at all", not "may see everything in it". Which tabs are
+ * offered is `visibleTabs` in `AdminPage`, against both this and
+ * `isSystemAdmin`. */
+export function isAnyModuleAdmin(user: CurrentUser): boolean {
+  return (
+    isSystemAdmin(user) || Object.values(user.module_roles ?? {}).includes("admin")
+  );
 }
 
 // --- Vendor access (super-admin elevation) ----------------------------------
@@ -155,6 +175,18 @@ export interface VendorGrant {
   expires_at: string;
   revoked_at: string | null;
   active: boolean;
+}
+
+/** Mirrors `SystemAdminOut` (`GET /api/admin/system-admins`). No
+ * `subject_id`: this list names the highest-value accounts on the install,
+ * and `sub` is the key an IdP swap aims at — the Users list stopped
+ * publishing it on 2026-09-04 for exactly that reason. */
+export interface SystemAdminRow {
+  user_id: string;
+  email: string;
+  display_name: string | null;
+  granted_by: string | null;
+  granted_at: string;
 }
 
 export interface EnvironmentState {

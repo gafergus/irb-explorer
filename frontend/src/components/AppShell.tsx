@@ -17,7 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { ElevatedBanner } from "@/components/ElevatedBanner";
-import { isInstallAdmin, type Module } from "@/api/admin";
+import { isAnyModuleAdmin, isSystemAdmin, type Module } from "@/api/admin";
 import { MODULE_ROUTES, navItemsForModules } from "@/api/roles";
 import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
 import type { components } from "@/api/types.gen";
@@ -35,8 +35,14 @@ export interface NavEntry {
  * frontend decided on its own. `navItemsForModules` supplies the
  * module-scoped entries (Studies, for whoever holds a role in
  * `irb_review`); "Documentation" is install-wide and shown to anyone
- * signed in; "Administration" is install-wide and gated the same way the
- * server gates it (`isInstallAdmin`, i.e. admin of *something*).
+ * signed in; "Administration" is gated the same way the server gates the
+ * panel's door (`isAnyModuleAdmin` — admin of something, or of the install),
+ * because a module admin still has the Users screen and their own module's
+ * tabs in there. Which tabs they then see is `AdminPage`'s `visibleTabs`.
+ *
+ * A system administrator holds no module role and reaches every module, so
+ * `navItemsForModules` is told about the tier separately — otherwise the
+ * person who runs the install would see a nav with no consoles in it.
  *
  * `routes` defaults to the real `MODULE_ROUTES` and exists so a test can
  * inject a synthetic map (one that also covers Consent, which has no
@@ -52,13 +58,17 @@ export interface NavEntry {
 export function useNav(routes: Partial<Record<Module, string>> = MODULE_ROUTES): NavEntry[] {
   const { data } = useCurrentUser();
   if (!data) return [];
-  const items: NavEntry[] = navItemsForModules(data.module_roles, routes).map((m) => ({
+  const items: NavEntry[] = navItemsForModules(
+    data.module_roles,
+    routes,
+    isSystemAdmin(data),
+  ).map((m) => ({
     to: m.to,
     label: m.label,
     end: true,
   }));
   items.push({ to: "/docs", label: "Documentation", end: false });
-  if (isInstallAdmin(data)) {
+  if (isAnyModuleAdmin(data)) {
     items.push({ to: "/admin", label: "Administration", end: false });
   }
   return items;

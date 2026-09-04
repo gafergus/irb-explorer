@@ -22,7 +22,12 @@ import type {
   RetentionSettings,
   StorageSettings,
 } from "@/api/admin";
-import { useIsInstallAdmin, type Module, type ModuleRole } from "@/api/roles";
+import {
+  useIsAnyModuleAdmin,
+  useIsSystemAdmin,
+  type Module,
+  type ModuleRole,
+} from "@/api/roles";
 import { AuditPanel } from "@/components/audit/AuditPanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
@@ -79,25 +84,35 @@ import type { FeedbackSettings } from "@/hooks/useAdmin";
  * The order inside each group is the order you meet them: Authentication
  * before Storage, Audit before Signal.
  *
- * `moduleAdmin` on a tab mirrors the server's router split
- * (`src/api/admin/__init__.py`): most of this panel is install-wide and asks
- * only `isInstallAdmin`, but the Knowledge Base, Calibration, Documents and
- * — since 2026-09-04 — Audit sections sit behind
- * `require_module_admin(Module.IRB_REVIEW)`. Without this field an admin of
- * Consent alone would see four tabs that answer 404, which is worse than not
- * offering them: it reads as a broken panel rather than as access they do
- * not have. See `visibleTabs` for the filter and `AdminPage.test.tsx` for
- * the property that keeps this list honest against the server's. */
+ * Two flags on a tab mirror the server's three-way router split
+ * (`src/api/admin/__init__.py`), and every tab carries exactly one of them or
+ * neither:
+ *
+ * - `systemAdmin` — the install-wide routers, behind `require_system_admin`.
+ *   Settings, Environment, Retention, Signal, Components and Vendor access.
+ *   These used to ask only "admin of something", which is how a Consent-only
+ *   admin came to be able to repoint this install's IdP.
+ * - `moduleAdmin` — behind `require_module_admin(Module.IRB_REVIEW)`:
+ *   Knowledge Base, Calibration, Documents and Audit are IRB Review's own
+ *   content.
+ * - neither — Users, behind `require_any_module_admin`, because a module
+ *   admin has to be able to staff their own module.
+ *
+ * Without these fields a caller would be offered tabs that answer 403 or 404,
+ * which is worse than not offering them: it reads as a broken panel rather
+ * than as access they do not have. See `visibleTabs` for the filter and
+ * `AdminPage.test.tsx` for the property that keeps this list honest against
+ * the server's. */
 export const GROUPS = {
   setup: {
     label: "Setup",
     hint: "How this installation is configured. Mostly set once.",
     tabs: [
-      { value: "auth", label: "Authentication", render: () => <AuthPanel /> },
-      { value: "llm", label: "LLM Provider", render: () => <LLMPanel /> },
-      { value: "feedback", label: "Analyst feedback", render: () => <FeedbackPanel /> },
-      { value: "storage", label: "Storage", render: () => <StoragePanel /> },
-      { value: "environment", label: "Environment", render: () => <EnvironmentPanel /> },
+      { value: "auth", label: "Authentication", systemAdmin: true, render: () => <AuthPanel /> },
+      { value: "llm", label: "LLM Provider", systemAdmin: true, render: () => <LLMPanel /> },
+      { value: "feedback", label: "Analyst feedback", systemAdmin: true, render: () => <FeedbackPanel /> },
+      { value: "storage", label: "Storage", systemAdmin: true, render: () => <StoragePanel /> },
+      { value: "environment", label: "Environment", systemAdmin: true, render: () => <EnvironmentPanel /> },
     ],
   },
   people: {
@@ -108,6 +123,7 @@ export const GROUPS = {
       {
         value: "vendor",
         label: "Vendor access",
+        systemAdmin: true,
         render: () => <VendorAccessTab />,
       },
     ],
@@ -116,7 +132,7 @@ export const GROUPS = {
     label: "Content",
     hint: "What the system has been given to work with — models, institution documents, examples.",
     tabs: [
-      { value: "components", label: "Components", render: () => <ComponentsPanel /> },
+      { value: "components", label: "Components", systemAdmin: true, render: () => <ComponentsPanel /> },
       {
         value: "kb",
         label: "Knowledge Base",
@@ -147,8 +163,8 @@ export const GROUPS = {
         moduleAdmin: "irb_review",
         render: () => <RemovedDocumentsPanel />,
       },
-      { value: "retention", label: "Retention", render: () => <RetentionPanel /> },
-      { value: "signal", label: "Signal", render: () => <SignalPanel /> },
+      { value: "retention", label: "Retention", systemAdmin: true, render: () => <RetentionPanel /> },
+      { value: "signal", label: "Signal", systemAdmin: true, render: () => <SignalPanel /> },
     ],
   },
 } as const;
@@ -171,16 +187,23 @@ export type AdminTab = {
   readonly value: string;
   readonly label: string;
   readonly moduleAdmin?: Module;
+  readonly systemAdmin?: boolean;
   readonly render: () => ReactNode;
 };
 
 /**
  * The tabs this caller can actually open, in order.
  *
- * A pure function of the tab list and `module_roles` — no hooks, no fetch —
- * because the property worth testing is "a tab whose server router the
- * caller cannot reach is not offered", and that is a statement about data.
- * Exported for `AdminPage.test.tsx`.
+ * A pure function of the tab list, `module_roles` and the system tier — no
+ * hooks, no fetch — because the property worth testing is "a tab whose server
+ * router the caller cannot reach is not offered", and that is a statement
+ * about data. Exported for `AdminPage.test.tsx`.
+ *
+ * `systemAdmin` short-circuits everything, which is the waterfall: the
+ * install's administrator reaches every router, including the module-owned
+ * ones they hold no role in (`AuthUser.is_module_admin` on the server says
+ * so). Written as an early return rather than folded into the filter so it
+ * cannot be read as "and also holds the module role".
  *
  * Fail-closed on an absent `moduleRoles`: while `/auth/me` is unresolved the
  * module-scoped tabs are hidden rather than shown-then-withdrawn. The panel
@@ -190,9 +213,13 @@ export type AdminTab = {
 export function visibleTabs(
   tabs: readonly AdminTab[],
   moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
+  systemAdmin = false,
 ): AdminTab[] {
+  if (systemAdmin) return [...tabs];
   return tabs.filter(
-    (t) => !t.moduleAdmin || moduleRoles?.[t.moduleAdmin] === "admin",
+    (t) =>
+      !t.systemAdmin &&
+      (!t.moduleAdmin || moduleRoles?.[t.moduleAdmin] === "admin"),
   );
 }
 
@@ -200,7 +227,8 @@ export default function AdminPage() {
   const [group, setGroup] = useState<string>("setup");
   const [tab, setTab] = useState<string>(GROUPS.setup.tabs[0].value);
   const me = useCurrentUser();
-  const installAdmin = useIsInstallAdmin();
+  const anyAdmin = useIsAnyModuleAdmin();
+  const systemAdmin = useIsSystemAdmin();
   const roles = me.data?.module_roles;
 
   if (me.isLoading) {
@@ -217,7 +245,7 @@ export default function AdminPage() {
       </div>
     );
   }
-  if (!installAdmin) {
+  if (!anyAdmin) {
     return (
       <div className="">
         <Card>
@@ -232,6 +260,17 @@ export default function AdminPage() {
       </div>
     );
   }
+
+  // A group with nothing in it for this caller is not offered either — the
+  // same rule as `visibleTabs`, one level up. Without this a module admin
+  // lands on "Setup", every tab of which is now system-admin-only, and the
+  // panel opens on an empty page telling them so.
+  const openGroups = (Object.keys(GROUPS) as GroupKey[]).filter(
+    (key) => visibleTabs(GROUPS[key].tabs, roles, systemAdmin).length > 0,
+  );
+  const activeGroup = openGroups.includes(group as GroupKey)
+    ? group
+    : (openGroups[0] ?? group);
 
   return (
     <div>
@@ -256,30 +295,31 @@ export default function AdminPage() {
         * install configured, who can use it, what has it been taught, what has
         * it recorded. */}
       <Tabs
-        defaultValue="setup"
-        value={group}
+        defaultValue={activeGroup}
+        value={activeGroup}
         onValueChange={(g) => {
           setGroup(g);
           // The first tab this caller can OPEN, not the first one declared:
           // a Consent-only admin selecting "Records" must not land on Audit,
           // which their session cannot reach.
-          const open = visibleTabs(GROUPS[g as GroupKey].tabs, roles);
+          const open = visibleTabs(GROUPS[g as GroupKey].tabs, roles, systemAdmin);
           if (open.length > 0) setTab(open[0].value);
         }}
       >
         <TabsList>
-          {Object.entries(GROUPS).map(([key, g]) => (
+          {openGroups.map((key) => (
             <TabsTrigger key={key} value={key}>
-              {g.label}
+              {GROUPS[key].label}
             </TabsTrigger>
           ))}
         </TabsList>
 
-        {Object.entries(GROUPS).map(([key, g]) => {
+        {openGroups.map((key) => {
+          const g = GROUPS[key];
           // Filtered once per group: the sub-nav and the rendered panel must
           // agree, and a tab hidden from one but reachable through the other
           // is exactly the bug this is here to prevent.
-          const open = visibleTabs(g.tabs, roles);
+          const open = visibleTabs(g.tabs, roles, systemAdmin);
           return (
             <TabsContent key={key} value={key} className="space-y-4">
               <p className="text-sm text-muted-foreground">{g.hint}</p>

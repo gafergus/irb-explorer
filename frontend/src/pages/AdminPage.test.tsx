@@ -11,6 +11,7 @@
 import { describe, it, expect } from "vitest";
 
 import { GROUPS, visibleTabs } from "./AdminPage";
+import type { Module, ModuleRole } from "@/api/roles";
 
 /** Every tab value the flat row carried before the regrouping. */
 const BEFORE = [
@@ -62,63 +63,119 @@ describe("admin grouping", () => {
   });
 });
 
-/** The four sections whose server routers moved to (or always were)
- *  `require_module_admin(Module.IRB_REVIEW)` — `src/api/admin/__init__.py`'s
- *  `irb_router`. Audit joined them on 2026-09-04; the other three were
- *  already there and had the same dead-tab problem unnoticed.
+/** The four sections behind `require_module_admin(Module.IRB_REVIEW)` —
+ *  `src/api/admin/__init__.py`'s `irb_router`. Audit joined them on
+ *  2026-09-04; the other three were already there.
  *
  *  This list is the frontend's copy of a server fact, so it is written out
  *  literally rather than derived from `GROUPS` — a test that read the answer
  *  off the thing it is checking would pass no matter what `GROUPS` said. */
 const IRB_ONLY_TABS = ["kb", "calibration", "documents", "audit"];
 
+/** The sections behind `require_system_admin` — `api/admin/__init__.py`'s
+ *  install-wide `router`. Every one of these was reachable by an admin of ANY
+ *  module until 2026-09-04, which is how a Consent-only admin could set this
+ *  install's LLM provider and repoint its IdP. Written out literally, same
+ *  reason as above. */
+const SYSTEM_ONLY_TABS = [
+  "auth",
+  "llm",
+  "feedback",
+  "storage",
+  "environment",
+  "vendor",
+  "components",
+  "retention",
+  "signal",
+];
+
+/** The one section a module admin must still reach: staffing their own
+ *  module, behind `require_any_module_admin` with `_must_administer` deciding
+ *  per module inside. */
+const STAFFING_TABS = ["users"];
+
+function shownTo(
+  moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
+  systemAdmin = false,
+): string[] {
+  return Object.values(GROUPS).flatMap((g) =>
+    visibleTabs(g.tabs, moduleRoles, systemAdmin).map((t) => t.value),
+  );
+}
+
+describe("every tab is classified", () => {
+  it("puts each tab in exactly one of the three buckets", () => {
+    // The lists above are hand-written copies of a server fact, so the thing
+    // that can rot is a tab appearing in GROUPS and in none of them — it
+    // would then be offered to everyone by `visibleTabs`'s default branch
+    // and nobody would notice until a 403 in the browser.
+    const classified = [
+      ...IRB_ONLY_TABS,
+      ...SYSTEM_ONLY_TABS,
+      ...STAFFING_TABS,
+    ];
+    expect(new Set(classified).size).toBe(classified.length);
+    expect([...allTabs].sort()).toEqual([...classified].sort());
+  });
+});
+
 describe("tabs a caller cannot reach are not offered", () => {
   it("hides every IRB-Review-owned tab from an admin of another module", () => {
     // Mutation: drop `moduleAdmin: "irb_review"` from any of the four tabs in
     // GROUPS, or make `visibleTabs` return `tabs` unfiltered — either shows
     // the tab to a Consent-only admin and fails here.
-    const consentOnly = { consent: "admin" } as const;
-    const shown = Object.values(GROUPS).flatMap((g) =>
-      visibleTabs(g.tabs, consentOnly).map((t) => t.value),
-    );
+    const shown = shownTo({ consent: "admin" });
     for (const value of IRB_ONLY_TABS) {
       expect(shown).not.toContain(value);
     }
-    // The other half: everything install-wide is still offered. Without this,
-    // a `visibleTabs` that returned `[]` unconditionally would pass above.
-    expect(shown).toContain("llm");
+    // The other half: what a module admin CAN still reach. Without this, a
+    // `visibleTabs` that returned `[]` unconditionally would pass above.
     expect(shown).toContain("users");
-    expect(shown).toContain("vendor");
   });
 
-  it("shows them all to an IRB Review admin", () => {
-    const irbAdmin = { irb_review: "admin" } as const;
-    const shown = Object.values(GROUPS).flatMap((g) =>
-      visibleTabs(g.tabs, irbAdmin).map((t) => t.value),
-    );
+  it("hides every install-wide tab from an admin of BOTH modules", () => {
+    // The property the whole tier exists for, at the tab layer: two module
+    // admin roles do not add up to running the install, so the settings,
+    // vendor, retention, signal and components tabs stay hidden.
+    //
+    // Mutation: drop `systemAdmin: true` from any tab in GROUPS, or make
+    // `visibleTabs` ignore the flag. That tab appears here.
+    const shown = shownTo({ irb_review: "admin", consent: "admin" });
+    for (const value of SYSTEM_ONLY_TABS) {
+      expect(shown).not.toContain(value);
+    }
+    // And what they DO get: their own modules' content, plus staffing.
+    for (const value of [...IRB_ONLY_TABS, ...STAFFING_TABS]) {
+      expect(shown).toContain(value);
+    }
+  });
+
+  it("shows every tab to a system admin holding no module role at all", () => {
+    // The waterfall. A system admin's `module_roles` is empty and they reach
+    // every router, IRB Review's included.
+    //
+    // Mutation: remove the `if (systemAdmin) return [...tabs]` early return
+    // from `visibleTabs`. Every tab in both other buckets disappears.
+    const shown = shownTo({}, true);
     for (const value of allTabs) {
       expect(shown).toContain(value);
     }
   });
 
-  it("hides them from an IRB Review analyst, not just from another module", () => {
+  it("hides IRB-Review tabs from an IRB Review analyst, not just from another module", () => {
     // `require_module_admin` 403s an analyst who IS in the module. A filter
-    // written as "has any role in irb_review" would pass the two tests above
-    // and fail this one.
-    const analyst = { irb_review: "analyst" } as const;
-    const shown = Object.values(GROUPS).flatMap((g) =>
-      visibleTabs(g.tabs, analyst).map((t) => t.value),
-    );
+    // written as "has any role in irb_review" would pass the tests above and
+    // fail this one.
+    const shown = shownTo({ irb_review: "analyst" });
     for (const value of IRB_ONLY_TABS) {
       expect(shown).not.toContain(value);
     }
   });
 
-  it("hides them while /auth/me is still unresolved", () => {
-    const shown = Object.values(GROUPS).flatMap((g) =>
-      visibleTabs(g.tabs, undefined).map((t) => t.value),
-    );
-    for (const value of IRB_ONLY_TABS) {
+  it("hides everything gated while /auth/me is still unresolved", () => {
+    // Fail-closed: no roles known, no system tier claimed.
+    const shown = shownTo(undefined);
+    for (const value of [...IRB_ONLY_TABS, ...SYSTEM_ONLY_TABS]) {
       expect(shown).not.toContain(value);
     }
   });

@@ -6,6 +6,13 @@
  * `PUT`/`DELETE /api/admin/users/{id}/modules/{module}` — alongside the
  * retired "Legacy role" column.
  *
+ * The **System administrator** column is the install tier (`system_admins`),
+ * not a third module. It is shown only to a system admin: a module admin
+ * reaches this screen (`require_any_module_admin`) but not
+ * `/api/admin/system-admins`, and a control that 403s is worse than no
+ * control. The tier does not waterfall into this checkbox either — it IS the
+ * checkbox.
+ *
  * `users.role` no longer controls anything: `PATCH /api/admin/users/{id}/role`
  * refuses with 501 (see `src/api/admin/users.py::patch_role`) because
  * writing that column used to make a demotion look like it worked while
@@ -31,9 +38,13 @@ import { Select } from "@/components/ui/select";
 import {
   useCurrentUser,
   useGrantModuleRole,
+  useGrantSystemAdmin,
   useRevokeModuleRole,
+  useRevokeSystemAdmin,
+  useSystemAdmins,
   useUsers,
 } from "@/hooks/useAdmin";
+import { useIsSystemAdmin } from "@/api/roles";
 
 /** Loading/error placeholder — the same shape `AdminPage.tsx`'s panels use,
  *  kept local rather than imported from there to avoid a circular import
@@ -78,10 +89,35 @@ export function UsersPanel() {
   const me = useCurrentUser();
   const grantMut = useGrantModuleRole();
   const revokeMut = useRevokeModuleRole();
+  const systemAdmin = useIsSystemAdmin();
+  const systemAdmins = useSystemAdmins();
+  const grantSystem = useGrantSystemAdmin();
+  const revokeSystem = useRevokeSystemAdmin();
   const [error, setError] = useState<RoleChangeError | null>(null);
+  const [systemError, setSystemError] = useState<string | null>(null);
 
   if (q.isLoading) return <PanelLoading error={q.error} />;
   const users = q.data ?? [];
+  const systemAdminIds = new Set(
+    (systemAdmins.data ?? []).map((row) => row.user_id),
+  );
+
+  async function handleSystemAdmin(u: AdminUser, next: boolean) {
+    setSystemError(null);
+    try {
+      if (next) await grantSystem.mutateAsync(u.id);
+      else await revokeSystem.mutateAsync(u.id);
+    } catch (err) {
+      // The 409 carries the server's own sentence — "The install would be
+      // left with no system administrator." — which is what somebody who
+      // just tried to remove the last one (very possibly themselves) needs
+      // to read.
+      setSystemError(
+        `Couldn't change system administrator for ${u.email}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
 
   async function handleChange(u: AdminUser, module: Module, value: string) {
     setError(null);
@@ -122,12 +158,21 @@ export function UsersPanel() {
         <CardTitle>Users</CardTitle>
         <CardDescription>
           Users are created on first OIDC sign-in. Access is granted per
-          module below. "Legacy role" is read-only — the server refuses to
-          write that column (it no longer controls anything), so no control
-          on this screen writes it either.
+          module below; system administrators run the whole install and are
+          the only people who can appoint another. "Legacy role" is read-only
+          — the server refuses to write that column (it no longer controls
+          anything), so no control on this screen writes it either.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-0 p-0">
+        {systemError && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 rounded border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            {systemError}
+          </div>
+        )}
         {error && (
           <div
             role="alert"
@@ -148,6 +193,9 @@ export function UsersPanel() {
                   {MODULE_LABELS[module]}
                 </th>
               ))}
+              {systemAdmin && (
+                <th className="px-4 py-2 font-medium">System administrator</th>
+              )}
               <th className="px-4 py-2 font-medium">Last sign-in</th>
             </tr>
           </thead>
@@ -199,6 +247,22 @@ export function UsersPanel() {
                       </td>
                     );
                   })}
+                  {systemAdmin && (
+                    <td className="px-4 py-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`${u.email} is a system administrator`}
+                        title={`${u.email} is a system administrator`}
+                        checked={systemAdminIds.has(u.id)}
+                        disabled={
+                          grantSystem.isPending || revokeSystem.isPending
+                        }
+                        onChange={(e) =>
+                          handleSystemAdmin(u, e.target.checked)
+                        }
+                      />
+                    </td>
+                  )}
                   <td className="px-4 py-2 text-muted-foreground">
                     {u.last_login_at
                       ? new Date(u.last_login_at).toLocaleString()
@@ -210,7 +274,7 @@ export function UsersPanel() {
             {users.length === 0 && (
               <tr>
                 <td
-                  colSpan={4 + MODULES.length}
+                  colSpan={4 + MODULES.length + (systemAdmin ? 1 : 0)}
                   className="px-4 py-6 text-center text-muted-foreground"
                 >
                   No users yet. They'll appear here after first sign-in.
