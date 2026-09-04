@@ -8,18 +8,45 @@ edit non-secret fields without re-entering the password.
 All writes flow through src/settings/store.set_group, which emits
 `settings.changed` audit events with field-name deltas only.
 
-Governance note (auth): PUT /settings/auth is install-wide EXCEPT for
-``group_map``.  That one field is not configuration, it is a standing grant:
+Governance note (auth): PUT /settings/auth has TWO gates on top of the
+router's install-wide one, because the group holds two different kinds of
+power and neither gate implies the other.
+
+**``group_map`` is a standing grant**, not configuration:
 `auth.mapping.apply_group_map` turns it into `user_module_roles` rows on every
 federated login and — since 2026-09-04 — on every bearer request.  Writing it
 therefore hands out module roles wholesale, and an install-wide gate would let
 an admin of ANY module map a group they hold to ``irb_review:admin`` and hold
-IRB Review admin on their next request.  That is the same escalation the audit
-trail's re-gating closed, arriving by a different door.  So the *field* is
-gated per module: see :func:`_authorize_group_map_change`.  Everything else in
-the group (issuer, client id, mode, provider) stays install-wide, because an
-institution that bought only Consent still has to point this install at its
-IdP.
+IRB Review admin on their next request.  So the field is gated per module:
+:func:`_authorize_group_map_change` asks for admin of each module whose access
+the change touches, and of no others.
+
+**Everything else in the group decides who someone IS.**  Identity is keyed on
+the OIDC ``sub`` alone (`api/auth.py::_provision_from_identity`,
+`auth/dependency.py::_get_or_create_user`), so an admin who can repoint
+``oidc_issuer`` / ``oidc_client_id`` / ``provider`` at a directory they control
+can mint a token carrying any ``sub`` they like and BE that person, with every
+role that person holds.  Until 2026-09-04 that was install-wide, which made it
+the third escalation riding on "admin of ANY module" — after the audit trail
+and the group map — and the largest: configuring the IdP is equivalent to
+granting every role in the install at once.
+
+So the principle, stated once and implemented in
+:func:`_authorize_identity_change`: **anything that can change who someone is,
+or how identity is established, needs authority over the whole install** —
+admin of every module `auth.roles.installed_modules` says is here.  Not admin
+of one, and deliberately not the vendor tier: an institution must be able to
+point its own install at its own IdP without calling us.  An institution
+running one module is unaffected (its admin is admin of every installed
+module, trivially); one running two needs somebody trusted with both.
+
+The two gates COMPOSE — both run, neither substitutes for the other.  A
+one-module install's admin may still edit the issuer *and* may still map a
+group to their own module.  A Consent-only admin on a two-module install may
+still map a group to ``consent:*`` (the group-map rule is per module, and
+Consent is theirs) and may NOT touch the issuer (the identity rule is
+install-wide).  Collapsing them either way re-opens one of the two holes, so
+`tests/auth/test_install_admin_scope.py` pins each direction separately.
 
 Governance note (audit trail): changes made here are recorded as
 ``settings.changed`` in the audit trail, and since 2026-09-04 that trail is
@@ -42,13 +69,13 @@ include any of these protected fields are rejected with 422 (Pydantic
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
 from auth.dependency import AuthUser, get_current_user, require_install_admin
-from auth.roles import Module, ModuleRole
+from auth.roles import Module, ModuleRole, installed_modules
 from settings.models import (
     AuthSettings,
     FeedbackSettings,
@@ -72,9 +99,17 @@ router = APIRouter(
 )
 
 
-def _merge_secrets(
-    incoming: BaseModel, existing: BaseModel
-) -> BaseModel:
+#: Generic so the merge preserves the model type it was handed. It used to
+#: return a bare ``BaseModel``, which is why every caller followed it with an
+#: ``assert isinstance(...)`` to narrow back — and an `assert` is not a check:
+#: `python -O` strips it, and in `put_auth_settings` what it guarded was the
+#: object two authorization gates read their fields off. Typing the function
+#: honestly removes the need for the narrowing rather than making the
+#: narrowing louder.
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
+
+
+def _merge_secrets(incoming: _ModelT, existing: BaseModel) -> _ModelT:
     """Replace "********" or empty secret fields on `incoming` with the
     stored value from `existing`. Returns a new model instance."""
     patch: dict[str, object] = {}
@@ -166,6 +201,107 @@ def _authorize_group_map_change(
             )
 
 
+#: Every field on `AuthSettings` except the one with its own rule. Derived
+#: from the model rather than listed by hand, so a field added to
+#: `AuthSettings` tomorrow is gated by default and someone has to argue it out
+#: of the set — the opposite of the failure that produced this gate, where
+#: three identity-bearing fields sat install-wide because nobody enumerated
+#: them. ``group_map`` is excluded because it is not identity: it is a grant,
+#: gated per module by :func:`_authorize_group_map_change` just below.
+IDENTITY_FIELDS: frozenset[str] = frozenset(AuthSettings.model_fields) - {"group_map"}
+
+
+def _auth_group() -> AuthSettings:
+    """`get_group`'s union, narrowed by a real check.
+
+    This replaced ``assert isinstance(existing, AuthSettings)``. Under
+    ``python -O`` an `assert` is not compiled at all, and what this one
+    guarded is the object both authorization gates below read their fields
+    off: a wrong type would surface as an `AttributeError` somewhere inside a
+    permission check rather than as a refusal before it. `RuntimeError`
+    because it is a broken store, not a bad request — there is no input that
+    should produce it and nothing the caller could send differently.
+    """
+    cfg = get_group(SettingsGroup.AUTH)
+    if not isinstance(cfg, AuthSettings):
+        raise RuntimeError(
+            f"settings group AUTH returned {type(cfg).__name__}, not AuthSettings"
+        )
+    return cfg
+
+
+def _identity_fields_changed(
+    existing: AuthSettings, incoming: AuthSettings
+) -> list[str]:
+    """Which identity-bearing fields this write actually moves.
+
+    Compared field by field, for `_modules_touched_by`'s reason: the admin
+    screen GETs the whole group and PUTs it back, so a write that changes only
+    the group map arrives carrying every other field unchanged. Refusing on
+    presence rather than on change would make the group map uneditable by
+    anyone who is not admin of the whole install, which is the gate below
+    swallowing the narrower gate beside it.
+
+    Secrets are compared AFTER `_merge_secrets` has resolved "********" back
+    to the stored value, so re-submitting the mask is not a change. Comparing
+    before it would refuse every unrelated edit the form makes.
+    """
+    return sorted(
+        field
+        for field in IDENTITY_FIELDS
+        if getattr(existing, field) != getattr(incoming, field)
+    )
+
+
+def _authorize_identity_change(
+    existing: AuthSettings, incoming: AuthSettings, current_user: AuthUser
+) -> None:
+    """Changing how identity is established takes authority over the whole
+    install, not over one part of it.
+
+    `require_install_admin` on the router asks whether the caller administers
+    *something*. That is the right question for configuration and the wrong
+    one for this: identity is keyed on the OIDC ``sub`` alone, so an admin who
+    repoints `oidc_issuer` at a directory they control can issue themselves a
+    token bearing any ``sub`` in the install — including the IRB Review
+    admin's — and arrive as that person holding every role that person holds.
+    An admin of one module would thereby grant themselves every role in every
+    module, which is strictly more than the group-map escalation
+    `_authorize_group_map_change` already refuses them.
+
+    So: admin of every module `installed_modules()` reports. On the
+    single-module install every institution runs today that is exactly the
+    admin who configures it now, and nothing changes. On a two-module install
+    it means somebody trusted with both — which is the honest price of a
+    setting that is equivalent to granting every role at once.
+
+    403, not 404, and the refusal NAMES the modules. `require_module_admin`
+    hides a module's existence behind 404 from someone with no role in it;
+    that is not a secret worth keeping from this caller, who is an install
+    admin and can already read every user's `module_roles` from
+    `GET /api/admin/users`. An unexplained refusal here would just mean an
+    administrator cannot tell whose help they need.
+    """
+    changed = _identity_fields_changed(existing, incoming)
+    if not changed:
+        return
+    unheld = sorted(
+        module.value
+        for module in installed_modules()
+        if not current_user.is_module_admin(module)
+    )
+    if unheld:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Changing how identity is established ("
+                + ", ".join(changed)
+                + ") requires admin of every installed module; you are not an "
+                "admin of: " + ", ".join(unheld)
+            ),
+        )
+
+
 @router.get("/auth", response_model=dict)
 def get_auth_settings() -> dict:
     """Read is install-wide; only *changing* `group_map` is module-gated.
@@ -182,16 +318,21 @@ def put_auth_settings(
     body: AuthSettings,
     current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> dict:
-    """Write the auth group. `group_map` entries are gated per module.
+    """Write the auth group, behind two gates that both have to pass.
 
-    Nothing is written if any part of the map change is refused: the check
-    runs before `set_group`, so a request that touches one module the caller
-    administers and one they do not is refused whole rather than half-applied.
+    `_authorize_identity_change` asks for admin of every installed module for
+    the fields that decide who someone is; `_authorize_group_map_change` asks
+    for admin of each module whose roles the map hands out. Neither implies
+    the other — see this module's docstring — and both run, in that order,
+    so the broader refusal is the one an install admin sees first.
+
+    Nothing is written if either refuses: both checks run before `set_group`,
+    so a request mixing something the caller may change with something they
+    may not is refused whole rather than half-applied.
     """
-    existing = get_group(SettingsGroup.AUTH)
-    assert isinstance(existing, AuthSettings)
+    existing = _auth_group()
     merged = _merge_secrets(body, existing)
-    assert isinstance(merged, AuthSettings)
+    _authorize_identity_change(existing, merged, current_user)
     _authorize_group_map_change(existing, merged, current_user)
     set_group(SettingsGroup.AUTH, merged, user_id=current_user.id)
     return get_group_for_api(SettingsGroup.AUTH)
@@ -209,7 +350,6 @@ def put_storage_settings(
 ) -> dict:
     existing = get_group(SettingsGroup.STORAGE)
     merged = _merge_secrets(body, existing)
-    assert isinstance(merged, StorageSettings)
     set_group(SettingsGroup.STORAGE, merged, user_id=current_user.id)
     return get_group_for_api(SettingsGroup.STORAGE)
 

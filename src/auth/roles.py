@@ -444,6 +444,40 @@ def revoke_module_role(
     )
 
 
+def installed_modules() -> set[Module]:
+    """Which modules this install actually has — not which ones exist.
+
+    :class:`Module` is the vocabulary of every module the code knows how to
+    name; this is the subset an institution is running. Derived from
+    `user_module_roles`, because that is the only table today that says a
+    module is present: `module_entitlements` (see :class:`Module`'s docstring)
+    does not exist yet, and inventing a second source of truth ahead of it
+    would just be one more thing to reconcile when it lands. When it does,
+    this function is the one place to re-point.
+
+    **Why grants, and why ANY role rather than admin.** A module nobody holds
+    a role in is a module nobody is using, and requiring authority over it
+    would lock an IRB-only institution out of its own IdP for a Consent
+    product it never bought. Conversely, counting only modules with an *admin*
+    would let a module staffed entirely by analysts drop out of the set — and
+    their records are exactly as reachable by a forged identity as an admin's.
+
+    **This set is not writable by the person it constrains.** Shrinking it
+    means removing every grant in a module, and `api/admin/users.py`'s
+    `_must_administer` refuses a Consent-only admin any change to an
+    IRB Review grant, while `LastAdminError` refuses the removal of the last
+    admin to anyone. So a caller cannot narrow the set of modules they must
+    administer in order to satisfy the gate this feeds.
+    """
+    with SessionLocal() as s:
+        raw = s.execute(select(UserModuleRole.module).distinct()).scalars().all()
+    # `Module(value)` on an unrecognised string raises, which is the intended
+    # direction of failure: a module this code cannot name is one nobody can
+    # be an admin of, and a caller must not pass an "admin of every installed
+    # module" check by way of a row we quietly dropped.
+    return {Module(value) for value in raw}
+
+
 def roles_for(user_id: str) -> dict[Module, ModuleRole]:
     """Every module role this person holds, keyed by module."""
     with SessionLocal() as s:
@@ -497,6 +531,7 @@ __all__ = [
     "LOCKOUT_REFUSED_EVENT",
     "grant_module_role",
     "revoke_module_role",
+    "installed_modules",
     "roles_for",
     "active_grant",
     "is_super_admin",
