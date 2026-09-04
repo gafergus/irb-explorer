@@ -20,10 +20,13 @@ import type {
   Facets,
   LLMSettings,
   MlPackState,
+  ProviderInfo,
   RetentionSettings,
   StorageSettings,
   Summary,
   TelemetrySettings,
+  VendorGrant,
+  VendorGrantRequest,
 } from "@/api/admin";
 
 const ADMIN = "/api/admin";
@@ -41,6 +44,45 @@ export function useCurrentUser() {
   return useQuery({
     queryKey: ["auth", "me"],
     queryFn: async () => jsonOrThrow<CurrentUser>(await fetch(`${AUTH}/me`)),
+  });
+}
+
+/** What the sign-in screen asks before it renders: which door this is, and
+ * whether the first-run "create the first admin" door is still open. */
+export function useProviderInfo() {
+  return useQuery({
+    queryKey: ["auth", "provider"],
+    queryFn: async () =>
+      jsonOrThrow<ProviderInfo>(await fetch(`${AUTH}/provider`)),
+  });
+}
+
+export interface SetupRequest {
+  email: string;
+  password: string;
+  display_name?: string | null;
+}
+
+/** `POST /api/auth/setup` — mock provider, first run only; 404s permanently
+ * once any user exists. Creates the account in both the app's `users` table
+ * and the mock IdP's directory, sharing one subject id, so even the first
+ * admin walks the real sign-in flow rather than a shortcut around it. */
+export function useSetupFirstAdmin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: SetupRequest) => {
+      const res = await fetch(`${AUTH}/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(`${res.status}: ${text || res.statusText}`);
+      }
+      return res.json() as Promise<{ ok: boolean }>;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["auth", "provider"] }),
   });
 }
 
@@ -158,6 +200,86 @@ export function useUsers() {
     queryFn: async () =>
       jsonOrThrow<AdminUser[]>(await fetch(`${ADMIN}/users`)),
   });
+}
+
+// --- Vendor access (super-admin elevation) ----------------------------------
+
+const VENDOR = `${ADMIN}/vendor`;
+
+export function useVendorGrants() {
+  return useQuery({
+    queryKey: ["admin", "vendor", "grants"],
+    queryFn: async () =>
+      jsonOrThrow<VendorGrant[]>(await fetch(`${VENDOR}/grants`)),
+  });
+}
+
+export function useGrantVendorAccess() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: VendorGrantRequest) =>
+      jsonOrThrow<VendorGrant>(
+        await fetch(`${VENDOR}/grant`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "vendor", "grants"] }),
+  });
+}
+
+export function useRevokeVendorAccess() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (grantId: string) =>
+      jsonOrThrow<VendorGrant>(
+        await fetch(`${VENDOR}/revoke/${grantId}`, { method: "POST" }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "vendor", "grants"] }),
+  });
+}
+
+/**
+ * `{ grantedBy, expiresAt }` for this session's own live grant, shaped for
+ * `<ElevatedBanner>` directly — or `undefined` when there is nothing to show.
+ *
+ * `GET /api/admin/vendor/grants` sits behind `require_install_admin()` (it
+ * lists every grant ever made, which is an institution-admin question), so
+ * this only asks when the caller already is one — the case that matters in
+ * this branch, where nothing yet exists for a super-admin-only account (no
+ * module role at all) to reach in the first place; the module system that
+ * would change that lands separately. A caller who is elevated but not an
+ * install admin gets no banner detail today, which `<ElevatedBanner>`
+ * already degrades to rendering nothing rather than a fabricated one.
+ *
+ * `granted_by` on the grant is a `users.id`; resolved to the email people
+ * actually recognise against the same user list the Users tab already shows,
+ * rather than adding a second lookup endpoint for one string.
+ */
+export function useActiveGrant(): { grantedBy: string; expiresAt: string } | undefined {
+  const me = useCurrentUser();
+  const installAdmin =
+    !!me.data && Object.values(me.data.module_roles ?? {}).includes("admin");
+  const grants = useQuery({
+    queryKey: ["admin", "vendor", "grants"],
+    queryFn: async () =>
+      jsonOrThrow<VendorGrant[]>(await fetch(`${VENDOR}/grants`)),
+    enabled: !!me.data?.is_super_admin && installAdmin,
+  });
+  const users = useQuery({
+    queryKey: ["admin", "users"],
+    queryFn: async () => jsonOrThrow<AdminUser[]>(await fetch(`${ADMIN}/users`)),
+    enabled: !!me.data?.is_super_admin && installAdmin,
+  });
+
+  if (!me.data?.is_super_admin) return undefined;
+  const mine = grants.data?.find((g) => g.user_id === me.data!.id && g.active);
+  if (!mine) return undefined;
+  const granter = users.data?.find((u) => u.id === mine.granted_by);
+  return { grantedBy: granter?.email ?? mine.granted_by, expiresAt: mine.expires_at };
 }
 
 export function useRunRetentionSweep() {

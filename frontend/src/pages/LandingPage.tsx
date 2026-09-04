@@ -19,9 +19,23 @@ import { useQuery } from "@tanstack/react-query";
 
 import { AuroraField, Guilloche, RuledPaper } from "@/components/Ornament";
 import { Button } from "@/components/ui/button";
+import { ElevatedBanner } from "@/components/ElevatedBanner";
+import { isInstallAdmin, type Module } from "@/api/admin";
+import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
+import { MODULE_LABELS } from "@/api/roles";
 import type { components } from "@/api/types.gen";
 
 type AppInfo = components["schemas"]["AppInfo"];
+
+/** Where each module's console lives. Not a second "which modules exist"
+ * list — that list is the caller's `module_roles`, read from the server on
+ * every render; this only supplies the route for a module the server says
+ * the caller has, and a module with no entry here (Consent, in this branch —
+ * no frontend surface yet) is simply not linked rather than linked to a page
+ * that doesn't exist. */
+const MODULE_ROUTES: Partial<Record<Module, string>> = {
+  irb_review: "/studies",
+};
 
 const STAGES = [
   { n: 1, name: "Intake", note: "Parse, de-identify, verify" },
@@ -59,8 +73,57 @@ function useAppInfo() {
   });
 }
 
+/**
+ * "Sign in" for a visitor with no session; for a signed-in one, a link per
+ * module they actually hold a role in — never a fixed "IRB Review /
+ * Consent" pair the frontend decided on its own. Hiding a tab is not a
+ * security control (the server enforces access on every route regardless),
+ * but a nav item for a module nobody granted this caller reads as an offer
+ * the system cannot make good on.
+ */
+function ConsoleNav() {
+  const me = useCurrentUser();
+
+  if (!me.data) {
+    return (
+      <>
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/signin">Sign in</Link>
+        </Button>
+        <Button asChild size="sm">
+          <Link to="/studies">Open console</Link>
+        </Button>
+      </>
+    );
+  }
+
+  const modules = Object.keys(me.data.module_roles ?? {}) as Module[];
+  const consoles = modules
+    .map((m) => ({ module: m, to: MODULE_ROUTES[m] }))
+    .filter((c): c is { module: Module; to: string } => !!c.to);
+
+  return (
+    <>
+      {consoles.map((c) => (
+        <Button key={c.module} asChild variant="ghost" size="sm">
+          <Link to={c.to}>{MODULE_LABELS[c.module]}</Link>
+        </Button>
+      ))}
+      {isInstallAdmin(me.data) && (
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/admin">Administration</Link>
+        </Button>
+      )}
+      <Button asChild size="sm">
+        <Link to={consoles[0]?.to ?? "/studies"}>Open console</Link>
+      </Button>
+    </>
+  );
+}
+
 export default function LandingPage() {
   const info = useAppInfo();
+  const activeGrant = useActiveGrant();
   const [mounted, setMounted] = useState(false);
 
   // A single orchestrated entrance rather than scattered scroll effects.
@@ -79,6 +142,10 @@ export default function LandingPage() {
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-background">
+      {/* Vendor access must never be ambient, on this page either — a
+          signed-in vendor can land here (it's still "/"). */}
+      <ElevatedBanner grantedBy={activeGrant?.grantedBy} expiresAt={activeGrant?.expiresAt} />
+
       {/* --- imagery ------------------------------------------------------ */}
       <AuroraField className="pointer-events-none absolute inset-0" />
       <RuledPaper className="pointer-events-none absolute inset-0" />
@@ -106,12 +173,7 @@ export default function LandingPage() {
             <li><Link className="transition-colors hover:text-foreground" to="/docs">Documentation</Link></li>
           </ul>
           <div className="ml-auto flex items-center gap-3">
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/signin">Sign in</Link>
-            </Button>
-            <Button asChild size="sm">
-              <Link to="/studies">Open console</Link>
-            </Button>
+            <ConsoleNav />
           </div>
         </nav>
       </header>
