@@ -35,6 +35,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 
+from attribution import actor_display_name
 from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user, require_system_admin
 from db.models import SuperAdminGrant, User
@@ -88,6 +89,11 @@ class GrantResponse(BaseModel):
     #: to an email against the users list it already fetches
     #: (`GET /api/admin/users`) rather than this endpoint joining one in.
     granted_by: str
+    #: The granter's name as it was at the moment of the grant (the
+    #: attribution snapshot on the row). The banner should prefer this: the
+    #: users-list join answers nothing once that account is deleted, and a
+    #: grant's whole purpose is to be answerable for afterwards.
+    granted_by_name: str | None = None
     reason: str
     granted_at: datetime
     expires_at: datetime
@@ -100,6 +106,7 @@ def _to_response(row: SuperAdminGrant, *, now: datetime) -> GrantResponse:
         id=row.id,
         user_id=row.user_id,
         granted_by=row.granted_by,
+        granted_by_name=row.granted_by_name,
         reason=row.reason,
         granted_at=row.granted_at,
         expires_at=row.expires_at,
@@ -125,6 +132,7 @@ def grant_vendor_access(
         row = SuperAdminGrant(
             user_id=body.user_id,
             granted_by=current_user.id,
+            granted_by_name=actor_display_name(session, current_user.id),
             reason=body.reason,
             granted_at=now,
             expires_at=now + _DURATIONS[body.duration],

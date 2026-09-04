@@ -27,6 +27,7 @@ CSV_COLUMNS = [
     "submission_id",
     "user_id",
     "user_id_fk",
+    "user_name",
     "seq",
     "row_hash",
     "payload",
@@ -41,6 +42,10 @@ def event_to_dict(event: AuditEvent) -> dict:
         "submission_id": event.submission_id,
         "user_id": event.user_id,
         "user_id_fk": event.user_id_fk,
+        # The attribution snapshot (migration 0031). An export read years
+        # later must still name the actor, and a `users` table it can be
+        # joined against is not part of the export.
+        "user_name": event.user_name,
         "seq": event.seq,
         "prev_hash": event.prev_hash,
         "row_hash": event.row_hash,
