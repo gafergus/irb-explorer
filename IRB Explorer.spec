@@ -50,6 +50,12 @@ datas = [
     ("alembic.ini", "."),
     ("src/web/static", "src/web/static"),
     ("src/letters/templates", "src/letters/templates"),
+    # The one alembic env every module's migrations run under. alembic reads
+    # env.py off the FILESYSTEM, so this cannot ride in the PYZ archive with
+    # the rest of `modules/` — `modules/migrate.py` resolves it through
+    # `resource_root()` and expects it here. Without this line a module pack
+    # installs fine in dev and fails to migrate only inside the signed .app.
+    ("src/modules/_alembic", "src/modules/_alembic"),
     # Usage docs served by the in-app /docs viewer. Keep in step with
     # `_DOCS` in src/api/docs.py — a file listed there but not bundled here
     # silently vanishes from the viewer in the packaged app, and one bundled
@@ -102,7 +108,7 @@ for pkg in [
 for pkg in ["uvicorn", "api", "db", "llm", "auth", "settings", "telemetry",
             "corpus", "deidentify", "parsing", "branding", "review",
             "triage", "jurisdictional", "retention", "ingest", "audit", "web",
-            "determination", "letters", "mlpacks", "desktop"]:
+            "determination", "letters", "mlpacks", "desktop", "modules"]:
     _found = collect_submodules(pkg)
     if not _found:
         raise SystemExit(
