@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from api.admin import router as admin_router
+from auth.roles import Module, ModuleRole, grant_module_role
 from db.models import AuditEvent, User, UserRole
 from db.session import SessionLocal
 
@@ -54,6 +55,40 @@ def test_list_users_returns_seeded_records(client: TestClient):
     rows = resp.json()
     emails = {r["email"] for r in rows}
     assert {"alice@e.com", "bob@e.com"} <= emails
+
+
+def test_list_users_carries_real_module_roles(client: TestClient):
+    """`AdminUser` used to describe only the retired `users.role` column.
+
+    The Users panel cannot show who holds real access, or offer a revoke
+    control, if the list endpoint never says what `user_module_roles` holds
+    for each person. A wrong implementation that keeps returning `{}` (or
+    omits the field) would pass a test that only checks the field is
+    *present* — it has to check the field matches what was actually
+    granted, for more than one module, so a "the field exists but is always
+    empty" stub fails it too.
+    """
+    uid = _add_user("alice@e.com")
+    with SessionLocal() as s:
+        grant_module_role(uid, Module.IRB_REVIEW, ModuleRole.ANALYST, session=s)
+        grant_module_role(uid, Module.CONSENT, ModuleRole.ADMIN, session=s)
+        s.commit()
+
+    resp = client.get("/api/admin/users")
+    assert resp.status_code == 200
+    row = next(r for r in resp.json() if r["email"] == "alice@e.com")
+    assert row["module_roles"] == {"irb_review": "analyst", "consent": "admin"}
+
+
+def test_list_users_reports_no_module_roles_as_empty(client: TestClient):
+    """A user with no grants at all must not be confused with one whose
+    roles simply weren't fetched — both would otherwise render as `{}`, but
+    only one of them is actually a "no access anywhere" user worth telling
+    apart from a fetch bug that silently drops every row's roles."""
+    _add_user("noaccess@e.com")
+    resp = client.get("/api/admin/users")
+    row = next(r for r in resp.json() if r["email"] == "noaccess@e.com")
+    assert row["module_roles"] == {}
 
 
 def test_patch_role_refuses_instead_of_pretending(client: TestClient):

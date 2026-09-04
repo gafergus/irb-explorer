@@ -22,7 +22,7 @@ from sqlalchemy import select
 
 from auth.dependency import AuthUser, get_current_user, require_install_admin
 from auth.roles import LastAdminError, Module, ModuleRole, grant_module_role, revoke_module_role
-from db.models import User, UserRole
+from db.models import User, UserModuleRole, UserRole
 from db.session import SessionLocal
 
 router = APIRouter(
@@ -40,12 +40,29 @@ class UserOut(BaseModel):
     role: UserRole
     created_at: datetime
     last_login_at: datetime | None
+    # Real access, alongside the legacy column above. `users.role` no longer
+    # controls anything (see `patch_role` below); a Users screen that cannot
+    # see `user_module_roles` cannot show who actually holds access, and
+    # cannot offer a revoke control for it either — which is exactly the gap
+    # this field closes. A person with no grants anywhere gets `{}`, not an
+    # absent key, so "no access" and "roles weren't fetched" cannot be
+    # confused by a client reading this response.
+    module_roles: dict[Module, ModuleRole]
 
 
 @router.get("", response_model=list[UserOut])
 def list_users() -> list[UserOut]:
     with SessionLocal() as session:
         rows = session.scalars(select(User).order_by(User.created_at)).all()
+        # One query for every grant, not one per user: `roles_for` (the
+        # single-user helper in `auth/roles.py`) would turn this listing
+        # into an N+1 as the user table grows.
+        role_rows = session.scalars(select(UserModuleRole)).all()
+        roles_by_user: dict[str, dict[Module, ModuleRole]] = {}
+        for rr in role_rows:
+            roles_by_user.setdefault(rr.user_id, {})[Module(rr.module)] = ModuleRole(
+                rr.role
+            )
         return [
             UserOut(
                 id=r.id,
@@ -56,6 +73,7 @@ def list_users() -> list[UserOut]:
                 role=UserRole(r.role),
                 created_at=r.created_at,
                 last_login_at=r.last_login_at,
+                module_roles=roles_by_user.get(r.id, {}),
             )
             for r in rows
         ]

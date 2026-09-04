@@ -16,7 +16,6 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import type {
-  AdminUser,
   AuthSettings,
   LLMProvider,
   LLMSettings,
@@ -27,6 +26,7 @@ import { useIsInstallAdmin } from "@/api/roles";
 import { AuditPanel } from "@/components/audit/AuditPanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
+import { UsersPanel } from "@/pages/admin/UsersPanel";
 import { VendorAccessTab } from "@/pages/admin/VendorAccessTab";
 import { reopenGettingStarted } from "@/components/GettingStarted";
 import LearningTab from "@/pages/admin/LearningTab";
@@ -69,7 +69,6 @@ import {
   useRunRetentionSweep,
   useStorageSettings,
   useTelemetrySettings,
-  useUsers,
   useFeedbackSettings,
   usePutFeedbackSettings,
 } from "@/hooks/useAdmin";
@@ -865,88 +864,6 @@ function RetentionPanel() {
             {sweep.isPending ? "Sweeping…" : "Run sweep now"}
           </Button>
         </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-// --- Users panel -----------------------------------------------------------
-
-function UsersPanel() {
-  const q = useUsers();
-  const me = useCurrentUser();
-
-  if (q.isLoading) return <PanelLoading error={q.error} />;
-  const users = q.data ?? [];
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Users</CardTitle>
-        <CardDescription>
-          Users are created on first OIDC sign-in. Changing a role is
-          temporarily unavailable: access is now granted per module, and the
-          role shown below no longer controls it. The server refuses the old
-          role change rather than appearing to apply one.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="p-0">
-        <table className="w-full text-sm">
-          <thead className="border-b border-border text-left text-muted-foreground">
-            <tr>
-              <th className="px-4 py-2 font-medium">Email</th>
-              <th className="px-4 py-2 font-medium">Institution</th>
-              <th className="px-4 py-2 font-medium">Legacy role</th>
-              <th className="px-4 py-2 font-medium">Last sign-in</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {users.map((u: AdminUser) => {
-              const isSelf = u.id === me.data?.id;
-              return (
-                <tr key={u.id}>
-                  <td className="px-4 py-2">
-                    {u.email}
-                    {isSelf ? (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        (you)
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="px-4 py-2 text-muted-foreground">
-                    {u.institution ?? "—"}
-                  </td>
-                  <td className="px-4 py-2">
-                    <span
-                      className={
-                        u.role === "admin"
-                          ? "rounded bg-success/10 px-2 py-0.5 text-xs text-success"
-                          : "rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-                      }
-                    >
-                      {u.role}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2 text-muted-foreground">
-                    {u.last_login_at
-                      ? new Date(u.last_login_at).toLocaleString()
-                      : "—"}
-                  </td>
-                </tr>
-              );
-            })}
-            {users.length === 0 && (
-              <tr>
-                <td
-                  colSpan={4}
-                  className="px-4 py-6 text-center text-muted-foreground"
-                >
-                  No users yet. They'll appear here after first sign-in.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
       </CardContent>
     </Card>
   );
