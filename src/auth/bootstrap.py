@@ -87,11 +87,24 @@ from .roles import Module, ModuleRole, grant_module_role, grant_system_admin
 
 
 def _an_admin_already_exists(session: Session) -> bool:
-    """Whether anyone can already administer this install.
+    """Whether anyone can already administer any part of this install.
 
-    One table, because only one table confers administration.
+    **Deliberately not "can anyone administer the WHOLE install".** Since
+    migration 0029 two tables confer administration — `user_module_roles` for
+    a module and `system_admins` for the install — and this asks only the
+    first. So an install with a module admin and no system admin answers True
+    here and keeps the bootstrap door shut, even though nobody on it can
+    reach settings, identity configuration or vendor access.
+
+    That is the intended reading, argued in the module docstring: widening
+    this to the system tier would make control of `BOOTSTRAP_ADMIN_EMAIL`
+    control of any install that has a module admin, which is a larger hole
+    than the lockout it would close. Recovery from a lost system tier is the
+    vendor grant or direct database access.
+
+    Within the module tier, one table is the whole answer.
     `user_module_roles` is what the request-layer gates consult, and it is
-    where every admin is recorded: migration 0028 backfilled it from
+    where every module admin is recorded: migration 0028 backfilled it from
     `users.role`, and each of the three paths that still sets that column
     (`maybe_grant_bootstrap_admin` below, `auth.local.create_local_admin`,
     `api.auth._claim_first_admin`) writes the module row in the same

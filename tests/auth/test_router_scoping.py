@@ -193,6 +193,121 @@ def _routers_in(path: pathlib.Path) -> list[tuple[str, bool]]:
     return out
 
 
+#: The gate each router must declare — not merely *a* gate, but WHICH one.
+#: Keys are `<file>:<router name>`, values the factory it must name.
+#:
+#: This closes the hole `_UNGATED_BY_DESIGN` alone left open. The check below
+#: it accepts any member of `ADMIN_GATES`, so downgrading a router from
+#: `require_system_admin` to `require_any_module_admin` — restoring, in
+#: effect, the "admin of ANY module" meaning that produced three privilege
+#: escalations — left every structural test green. The two routers that were
+#: not pinned behaviourally at all (`retention`, and `brand`, the tenth wrong
+#: call site) could have been silently reopened that way with nothing
+#: failing. They are now pinned in
+#: `tests/auth/test_system_admin_scope.py` AND here, because the behavioural
+#: witness proves what one caller can reach and this proves what the rule
+#: says — a router that is right for the witness's caller and wrong for
+#: everyone else fails here first.
+#:
+#: A change to any value is a change to who may use that surface, so it
+#: should be as hard to make by accident as adding a route without a gate.
+_ROUTER_SCOPES = {
+    # The three parents in `api/admin/__init__.py`. They matter most: a
+    # FastAPI child cannot loosen a dependency its parent declares, so these
+    # are what actually decide the files mounted under them, and every one of
+    # those files declares its own gate a second time on top.
+    "api/admin/__init__.py:router": "require_system_admin",
+    "api/admin/__init__.py:staffing_router": "require_any_module_admin",
+    "api/admin/__init__.py:irb_router": "require_module_admin",
+    # Install-wide: configuration, and each of these is authority over every
+    # module's records in disguise.
+    "api/admin/settings.py:router": "require_system_admin",
+    "api/admin/retention.py:router": "require_system_admin",
+    "api/admin/signal.py:router": "require_system_admin",
+    "api/admin/mlpacks.py:router": "require_system_admin",
+    "api/admin/environment.py:router": "require_system_admin",
+    "api/admin/vendor.py:router": "require_system_admin",
+    "api/admin/system_admins.py:router": "require_system_admin",
+    "web/brand_routes.py:admin_router": "require_system_admin",
+    # Staffing: the one surface a module admin must reach without
+    # administering the install. `users.py::_must_administer` decides per
+    # module which rows they may actually touch.
+    "api/admin/users.py:router": "require_any_module_admin",
+    # IRB Review's own content.
+    "api/admin/audit.py:router": "require_module_admin",
+    "api/admin/documents.py:router": "require_module_admin",
+    "api/admin/kb.py:router": "require_module_admin",
+    "api/admin/kb.py:_context_router": "require_module_admin",
+    "api/admin/learning.py:router": "require_module_admin",
+}
+
+
+def _declared_gates(path: pathlib.Path) -> dict[str, str | None]:
+    """`{router name: the ADMIN_GATES member it declares}` for one file.
+
+    `None` for a router that declares none. A router naming two of them would
+    be ambiguous about its own rule, so that is an error rather than a pick.
+    """
+    out: dict[str, str | None] = {}
+    for node in ast.walk(ast.parse(path.read_text())):
+        if not isinstance(node, ast.Assign):
+            continue
+        call = node.value
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "APIRouter"
+        ):
+            continue
+        rendered = "".join(
+            ast.unparse(kw.value) for kw in call.keywords if kw.arg == "dependencies"
+        )
+        named = [gate for gate in ADMIN_GATES if gate in rendered]
+        assert len(named) <= 1, (
+            f"{path.name}: a router naming more than one of {ADMIN_GATES} "
+            f"does not state one rule: {rendered}"
+        )
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                out[target.id] = named[0] if named else None
+    return out
+
+
+def test_every_admin_router_declares_the_scope_it_is_supposed_to():
+    """Which gate, not merely that there is one.
+
+    The check below this one is satisfied by any of the three factories, and
+    they are not interchangeable: `require_any_module_admin` is the weakest
+    claim in the system (it is the old `require_install_admin`, renamed), and
+    a router moved onto it is a router reopened to an admin of one module.
+    That is the exact regression the rename was mandated to prevent, and
+    until this test existed the suite would have stayed green through it for
+    `api/admin/retention.py` and `web/brand_routes.py`.
+
+    One equality rather than a loop of `in` checks, so the mapping is
+    asserted in BOTH directions: a router that disappears, or one that
+    appears without an entry here, fails just as a downgraded one does.
+
+    Mutations, all of which must fail this:
+      - change any value to another member of `ADMIN_GATES`;
+      - swap any router's declared gate in `src/`;
+      - delete an entry while its router still exists.
+    """
+    actual = {
+        f"{path.relative_to(SRC)}:{name}": gate
+        for path in _admin_scope_files()
+        for name, gate in _declared_gates(path).items()
+        if gate is not None
+    }
+    assert actual == _ROUTER_SCOPES, (
+        "A router's declared gate must match its recorded scope. "
+        f"Wrong or unexpected: "
+        f"{ {k: v for k, v in actual.items() if _ROUTER_SCOPES.get(k) != v} }; "
+        f"recorded but gone or now ungated: "
+        f"{ {k: v for k, v in _ROUTER_SCOPES.items() if actual.get(k) != v} }"
+    )
+
+
 def test_every_router_in_an_admin_file_is_gated_or_named_as_an_exception():
     """What the old docstring claimed, now actually checked.
 

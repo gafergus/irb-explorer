@@ -42,19 +42,50 @@ BOTH_MODULES = {
     Module.CONSENT: ModuleRole.ADMIN,
 }
 
-#: One witness route per install-wide router in `api/admin/__init__.py`'s
-#: system-admin `router`. Every one of these answered 200 to an admin of any
-#: single module until 2026-09-04.
-INSTALL_WIDE_PATHS = [
-    "/api/admin/settings/llm",
-    "/api/admin/settings/storage",
-    "/api/admin/settings/auth",
-    "/api/admin/signal/consent/clause",
-    "/api/admin/mlpacks",
-    "/api/admin/environment",
-    "/api/admin/vendor/grants",
-    "/api/admin/system-admins",
+#: One witness route per install-wide router — `api/admin/__init__.py`'s
+#: system-admin `router` AND `web/brand_routes.py`'s `admin_router`, which
+#: made the same move separately and is mounted straight onto the app. Every
+#: one of these answered 200 to an admin of any single module until
+#: 2026-09-04.
+#:
+#: `(method, path)` rather than bare paths because two of the ten routers have
+#: no GET to witness them with, and leaving them out is exactly how they went
+#: unpinned: `retention` is a single `POST /sweep`, and `brand` is the tenth
+#: wrong call site — under the old gate a Consent-only admin could re-skin the
+#: institution and confirm brand kits. The structural check in
+#: `tests/auth/test_router_scoping.py` accepts ANY of the three admin gates,
+#: so a silent downgrade of either file to `require_any_module_admin` would
+#: leave the whole suite green. This list is what makes that a failure.
+INSTALL_WIDE_WITNESSES = [
+    ("GET", "/api/admin/settings/llm"),
+    ("GET", "/api/admin/settings/storage"),
+    ("GET", "/api/admin/settings/auth"),
+    ("GET", "/api/admin/signal/consent/clause"),
+    ("GET", "/api/admin/mlpacks"),
+    ("GET", "/api/admin/environment"),
+    ("GET", "/api/admin/vendor/grants"),
+    ("GET", "/api/admin/system-admins"),
+    ("POST", "/api/admin/retention/sweep"),
+    ("GET", "/api/admin/brand/versions"),
 ]
+
+
+@pytest.fixture(autouse=True)
+def brand_wizard_enabled(monkeypatch):
+    """`BRAND_ADMIN_ENABLED=true` for every test in this file.
+
+    `web/brand_routes.py::_require_wizard_enabled` is declared BEFORE the role
+    check and 404s when the flag is off — for everyone, admin included, so
+    that a 403 cannot be used to confirm the route exists while the wizard is
+    disabled. With the flag off the brand witness would answer 404 to both the
+    module admin and the system admin, and the pair would pass while saying
+    nothing about who may use the wizard.
+
+    Autouse rather than requested by name: the flag has no bearing on any
+    other test here, and a witness that silently stops witnessing because
+    somebody forgot a fixture is the failure this whole file is about.
+    """
+    monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
 
 
 @pytest.fixture
@@ -97,15 +128,34 @@ def system_admin(client_factory, seeded_users):
 
 # --- the sentence this file exists for ---------------------------------------
 #
-# Mutation that must break this block: define `AuthUser.is_system_admin` as
-# `ADMIN in module_roles.values()` (the old `is_install_admin`), or have
-# `require_system_admin` fall back to `is_any_module_admin()`. Every path
-# answers 200 instead of 403.
+# Mutation that must break this block wholesale: define
+# `AuthUser.is_system_admin` as `ADMIN in module_roles.values()` (the old
+# `is_install_admin`), or have `require_system_admin` fall back to
+# `is_any_module_admin()`. Every witness answers 200 instead of 403.
+#
+# Per-router mutations, and what running them taught:
+#
+#   * **brand** — change `web/brand_routes.py`'s `admin_router` gate to
+#     `require_any_module_admin`. One edit, and the wizard is open: that
+#     router is mounted straight onto the app in `app.py`, so its own
+#     dependency is the ONLY thing holding it. Verified 2026-09-04: this
+#     single edit fails `[GET-/api/admin/brand/versions]` and nothing else in
+#     the suite. It is why brand is the more exposed of the two routers that
+#     were unpinned.
+#   * **retention** — the same one edit to `api/admin/retention.py` changes
+#     nothing, because the router is ALSO mounted under
+#     `api/admin/__init__.py`'s system-admin parent, and a FastAPI child
+#     cannot loosen a parent's dependency. It takes both edits — downgrade
+#     the file's own gate AND move `retention_router` onto
+#     `staffing_router` — and then this block catches it. Verified the same
+#     way. Recorded because "one edit is not enough" is a real property of
+#     the double declaration, not an accident, and a reader who tries the
+#     obvious mutation and sees green should know why.
 
 
-@pytest.mark.parametrize("path", INSTALL_WIDE_PATHS)
+@pytest.mark.parametrize("method,path", INSTALL_WIDE_WITNESSES)
 def test_an_admin_of_every_module_is_still_not_a_system_admin(
-    both_modules_admin, path
+    both_modules_admin, method, path
 ):
     """Two module administrations do not add up to one install.
 
@@ -113,16 +163,24 @@ def test_an_admin_of_every_module_is_still_not_a_system_admin(
     surface, not a fact about which products were bought, and the caller
     already has an account here. See `require_system_admin`'s docstring.
     """
-    resp = both_modules_admin.get(path)
-    assert resp.status_code == 403, f"{path} was reachable"
+    resp = both_modules_admin.request(method, path)
+    assert resp.status_code == 403, f"{method} {path} was reachable"
     assert "System administrator" in resp.json()["detail"]
 
 
-@pytest.mark.parametrize("path", INSTALL_WIDE_PATHS)
-def test_a_system_admin_reaches_every_install_wide_surface(system_admin, path):
+@pytest.mark.parametrize("method,path", INSTALL_WIDE_WITNESSES)
+def test_a_system_admin_reaches_every_install_wide_surface(
+    system_admin, method, path
+):
     """The other direction, and without it "refuse everyone" would pass the
-    block above — leaving an install nobody can configure."""
-    assert system_admin.get(path).status_code == 200, path
+    block above — leaving an install nobody can configure.
+
+    `POST /retention/sweep` really runs a sweep here. That is the point: a
+    witness that stopped short of doing the thing would not prove the caller
+    may do it.
+    """
+    resp = system_admin.request(method, path)
+    assert resp.status_code == 200, f"{method} {path}: {resp.text}"
 
 
 def test_a_single_module_admin_is_refused_the_same_way(irb_admin, consent_admin):

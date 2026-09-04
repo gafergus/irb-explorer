@@ -106,6 +106,25 @@ def _an_analyst(app):
     return _signed_in_as(app, **{Module.IRB_REVIEW: ModuleRole.ANALYST})
 
 
+def _a_system_admin(app):
+    """The install's administrator, holding NO module role at all.
+
+    Empty `module_roles` deliberately: everything this caller reaches below,
+    they reach through the tier, so an implementation that quietly still
+    wanted a module role would fail rather than pass by accident.
+    """
+    from auth.dependency import AuthUser, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(
+        id="u-system",
+        subject_id="local:system",
+        email="system@example.edu",
+        module_roles={},
+        is_system_admin=True,
+    )
+    return TestClient(app)
+
+
 def test_an_analyst_cannot_reach_the_brand_wizard(monkeypatch):
     """Being in a module is not being an admin of the install."""
     monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
@@ -114,12 +133,67 @@ def test_an_analyst_cannot_reach_the_brand_wizard(monkeypatch):
     assert client.post("/api/admin/brand/deactivate").status_code == 403
 
 
+def test_a_module_admin_cannot_reach_the_brand_wizard(monkeypatch):
+    """The tenth call site that was wrong under "admin of ANY module".
+
+    Re-skinning the institution and confirming a brand kit are install-wide
+    acts — the theme renders on every page of every module, for everyone,
+    signed in or not — and until 2026-09-04 a Consent-only admin could do
+    both. This file only ever exercised an analyst and a caller with no roles
+    at all, so the gate moved to `require_system_admin` with nothing asserting
+    that the caller it was moved AWAY from is now refused.
+
+    Admin of BOTH modules, not just one: that is the strongest thing anyone
+    can be without the tier, and the property the tier exists for.
+
+    Mutation: change `admin_router`'s gate in `web/brand_routes.py` back to
+    `require_any_module_admin`. One edit is enough here, unlike the routers
+    under `api/admin/__init__.py` — this router is mounted straight onto the
+    app, so its own dependency is the only thing holding it. Both assertions
+    then answer 200.
+    """
+    from auth.roles import Module, ModuleRole
+
+    monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    client = _signed_in_as(
+        create_app(),
+        **{
+            Module.IRB_REVIEW: ModuleRole.ADMIN,
+            Module.CONSENT: ModuleRole.ADMIN,
+        },
+    )
+    assert client.get("/api/admin/brand/versions").status_code == 403
+    assert client.post("/api/admin/brand/deactivate").status_code == 403
+
+
+def test_a_system_admin_reaches_the_brand_wizard(monkeypatch):
+    """The other direction, and the one without which "refuse everybody"
+    would pass every test above — leaving an install whose branding nobody
+    can ever set up.
+
+    `deactivate` as well as the read: the wizard's writes are the part worth
+    protecting, and a gate that admitted the listing while refusing the write
+    would pass a read-only check.
+
+    Mutation: make `require_system_admin` refuse unconditionally, or require
+    a module role alongside the tier. Both assertions fail.
+    """
+    monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    client = _a_system_admin(create_app())
+    assert client.get("/api/admin/brand/versions").status_code == 200
+    assert client.post("/api/admin/brand/deactivate").status_code == 200
+
+
 def test_the_flag_is_checked_before_the_role(monkeypatch):
     """Disabled wizard is 404 for everyone, admin included.
 
     A non-admin must not be able to use a 403 to confirm the route exists
     while the flag is off. Router dependencies run in declaration order, which
     is what preserves this — see web/brand_routes.admin_router.
+
+    Asserted for a system admin too, since the tier landed: the flag decides
+    whether the wizard EXISTS, and the strongest role in the install must not
+    be able to reach a feature this deployment switched off.
     """
     monkeypatch.setenv("BRAND_ADMIN_ENABLED", "false")
     monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@dev.local")
@@ -129,6 +203,10 @@ def test_the_flag_is_checked_before_the_role(monkeypatch):
 
     client = _an_analyst(create_app())
     assert client.get("/api/admin/brand/versions").status_code == 404
+
+    assert _a_system_admin(create_app()).get(
+        "/api/admin/brand/versions"
+    ).status_code == 404
 
 
 def test_the_theme_renders_for_someone_who_is_not_an_admin(monkeypatch):
