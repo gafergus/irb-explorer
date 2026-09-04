@@ -8,7 +8,7 @@
  * submitted unchanged.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PageHeader } from "@/components/AppShell";
 
 import { cn } from "@/lib/utils";
@@ -155,6 +155,25 @@ export const GROUPS = {
 
 type GroupKey = keyof typeof GROUPS;
 
+/*
+ * Concrete parameter type rather than `<T extends { moduleAdmin?: Module }>`,
+ * which did not typecheck — `tsc -b` failed at every call site, in this file
+ * and in `AdminPage.test.tsx`, for two reasons at once. A constraint whose
+ * properties are all optional is a "weak type", so a tab object sharing none
+ * of them (any tab without `moduleAdmin`) was rejected outright; and with
+ * that fixed, `g.tabs` at the call sites is a UNION of the four `as const`
+ * tuples, from which TypeScript infers `T` as the first member and then
+ * rejects the rest. Naming the element type sidesteps both, and the function
+ * never needed the caller's literal types — it returns tabs to render, not
+ * tabs to switch on.
+ */
+export type AdminTab = {
+  readonly value: string;
+  readonly label: string;
+  readonly moduleAdmin?: Module;
+  readonly render: () => ReactNode;
+};
+
 /**
  * The tabs this caller can actually open, in order.
  *
@@ -168,10 +187,10 @@ type GroupKey = keyof typeof GROUPS;
  * as a whole does not render until `me` resolves, so this costs nothing at
  * runtime and is the right default if that ever changes.
  */
-export function visibleTabs<T extends { moduleAdmin?: Module }>(
-  tabs: readonly T[],
+export function visibleTabs(
+  tabs: readonly AdminTab[],
   moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
-): T[] {
+): AdminTab[] {
   return tabs.filter(
     (t) => !t.moduleAdmin || moduleRoles?.[t.moduleAdmin] === "admin",
   );
