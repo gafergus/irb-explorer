@@ -210,3 +210,21 @@ def test_the_grant_list_says_which_grants_are_live(client_factory, seeded_users)
     rows = {r["id"]: r for r in c.get("/api/admin/vendor/grants").json()}
     assert rows[live]["active"] is True
     assert rows[dead]["active"] is False
+
+
+def test_the_response_names_who_granted_it(client_factory, seeded_users):
+    """`granted_by` is on the ORM row (NOT NULL) and was already computed at
+    grant time; this pins that it also reaches the API response, not just the
+    database. Deleting the `granted_by=row.granted_by` line in
+    `_to_response` — or the field from `GrantResponse` — would leave the
+    suite green everywhere else while the frontend's elevation banner
+    silently lost the one thing design.md §6 requires it to say."""
+    c = client_factory(module_roles=ADMIN, user_id=seeded_users["admin"])
+    body = c.post(
+        "/api/admin/vendor/grant",
+        json={"user_id": seeded_users["vendor"], "reason": "audit", "duration": "1h"},
+    ).json()
+    assert body["granted_by"] == seeded_users["admin"]
+
+    listed = c.get("/api/admin/vendor/grants").json()
+    assert listed[0]["granted_by"] == seeded_users["admin"]

@@ -25,8 +25,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert } from "@/components/ui/alert";
 import { useProviderInfo, useSetupFirstAdmin } from "@/hooks/useAdmin";
+import type { AuthProvider } from "@/api/admin";
 
-const PROVIDER_NAMES: Record<string, string> = {
+const PROVIDER_NAMES: Record<AuthProvider, string> = {
   mock: "the demo identity provider",
   oidc: "your institution's identity provider",
   local: "a local account",

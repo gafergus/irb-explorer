@@ -20,22 +20,12 @@ import { useQuery } from "@tanstack/react-query";
 import { AuroraField, Guilloche, RuledPaper } from "@/components/Ornament";
 import { Button } from "@/components/ui/button";
 import { ElevatedBanner } from "@/components/ElevatedBanner";
-import { isInstallAdmin, type Module } from "@/api/admin";
+import { isInstallAdmin } from "@/api/admin";
 import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
-import { MODULE_LABELS } from "@/api/roles";
+import { navItemsForModules } from "@/api/roles";
 import type { components } from "@/api/types.gen";
 
 type AppInfo = components["schemas"]["AppInfo"];
-
-/** Where each module's console lives. Not a second "which modules exist"
- * list — that list is the caller's `module_roles`, read from the server on
- * every render; this only supplies the route for a module the server says
- * the caller has, and a module with no entry here (Consent, in this branch —
- * no frontend surface yet) is simply not linked rather than linked to a page
- * that doesn't exist. */
-const MODULE_ROUTES: Partial<Record<Module, string>> = {
-  irb_review: "/studies",
-};
 
 const STAGES = [
   { n: 1, name: "Intake", note: "Parse, de-identify, verify" },
@@ -80,6 +70,16 @@ function useAppInfo() {
  * security control (the server enforces access on every route regardless),
  * but a nav item for a module nobody granted this caller reads as an offer
  * the system cannot make good on.
+ *
+ * Built on the same `navItemsForModules` `AppShell`'s in-app nav uses, so
+ * this isn't a third hand-rolled copy of "module_roles -> route".
+ *
+ * "Open console" only appears when there is a module to send them to — a
+ * signed-in caller with no module role (or one whose only module has no
+ * frontend route yet) gets no button rather than one pointed at
+ * `/studies` regardless of whether they hold `irb_review` at all. The
+ * server would still refuse them there, but the frontend has no business
+ * offering a destination it was never told the caller may reach.
  */
 function ConsoleNav() {
   const me = useCurrentUser();
@@ -97,16 +97,13 @@ function ConsoleNav() {
     );
   }
 
-  const modules = Object.keys(me.data.module_roles ?? {}) as Module[];
-  const consoles = modules
-    .map((m) => ({ module: m, to: MODULE_ROUTES[m] }))
-    .filter((c): c is { module: Module; to: string } => !!c.to);
+  const consoles = navItemsForModules(me.data.module_roles);
 
   return (
     <>
       {consoles.map((c) => (
         <Button key={c.module} asChild variant="ghost" size="sm">
-          <Link to={c.to}>{MODULE_LABELS[c.module]}</Link>
+          <Link to={c.to}>{c.label}</Link>
         </Button>
       ))}
       {isInstallAdmin(me.data) && (
@@ -114,9 +111,11 @@ function ConsoleNav() {
           <Link to="/admin">Administration</Link>
         </Button>
       )}
-      <Button asChild size="sm">
-        <Link to={consoles[0]?.to ?? "/studies"}>Open console</Link>
-      </Button>
+      {consoles.length > 0 && (
+        <Button asChild size="sm">
+          <Link to={consoles[0].to}>Open console</Link>
+        </Button>
+      )}
     </>
   );
 }

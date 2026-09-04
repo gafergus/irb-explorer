@@ -17,16 +17,52 @@ import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { ElevatedBanner } from "@/components/ElevatedBanner";
-import { useActiveGrant } from "@/hooks/useAdmin";
+import { isInstallAdmin, type Module } from "@/api/admin";
+import { MODULE_ROUTES, navItemsForModules } from "@/api/roles";
+import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
 import type { components } from "@/api/types.gen";
 
 type AppInfo = components["schemas"]["AppInfo"];
 
-const NAV = [
-  { to: "/studies", label: "Studies", end: true },
-  { to: "/docs", label: "Documentation", end: false },
-  { to: "/admin", label: "Administration", end: false },
-];
+export interface NavEntry {
+  to: string;
+  label: string;
+  end: boolean;
+}
+
+/**
+ * Nav, built from the caller's `module_roles` — never a fixed list the
+ * frontend decided on its own. `navItemsForModules` supplies the
+ * module-scoped entries (Studies, for whoever holds a role in
+ * `irb_review`); "Documentation" is install-wide and shown to anyone
+ * signed in; "Administration" is install-wide and gated the same way the
+ * server gates it (`isInstallAdmin`, i.e. admin of *something*).
+ *
+ * `routes` defaults to the real `MODULE_ROUTES` and exists so a test can
+ * inject a synthetic map (one that also covers Consent, which has no
+ * shipped frontend page yet) and prove the item set is genuinely driven by
+ * `module_roles` — present when granted, absent when not — independent of
+ * which modules currently have somewhere to send someone. See
+ * `AppShell.test.tsx`.
+ *
+ * Returns `[]` while `/auth/me` hasn't resolved — an unauthenticated or
+ * still-loading caller sees no destinations rather than a flash of ones
+ * they may not have.
+ */
+export function useNav(routes: Partial<Record<Module, string>> = MODULE_ROUTES): NavEntry[] {
+  const { data } = useCurrentUser();
+  if (!data) return [];
+  const items: NavEntry[] = navItemsForModules(data.module_roles, routes).map((m) => ({
+    to: m.to,
+    label: m.label,
+    end: true,
+  }));
+  items.push({ to: "/docs", label: "Documentation", end: false });
+  if (isInstallAdmin(data)) {
+    items.push({ to: "/admin", label: "Administration", end: false });
+  }
+  return items;
+}
 
 export const THEME_KEY = "irb-explorer-theme";
 
@@ -94,6 +130,7 @@ export function AppShell() {
   const { theme, toggle } = useTheme();
   const location = useLocation();
   const activeGrant = useActiveGrant();
+  const nav = useNav();
 
   return (
     <div className="min-h-screen bg-background">
@@ -123,7 +160,7 @@ export function AppShell() {
           {/* The menu bar. Duplicated in the sidebar at wide widths on
               purpose: the bar is for orientation, the sidebar for reach. */}
           <ul className="hidden items-center gap-1 md:flex">
-            {NAV.map((item) => (
+            {nav.map((item) => (
               <li key={item.to}>
                 <NavLink
                   to={item.to}
@@ -170,7 +207,7 @@ export function AppShell() {
           className="hidden w-52 shrink-0 border-r border-border xl:block"
         >
           <ul className="sticky top-14 space-y-0.5 p-3">
-            {NAV.map((item) => (
+            {nav.map((item) => (
               <li key={item.to}>
                 <NavLink
                   to={item.to}
@@ -197,7 +234,7 @@ export function AppShell() {
           aria-label="Sections"
           className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-surface md:hidden"
         >
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
