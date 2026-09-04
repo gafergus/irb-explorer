@@ -170,6 +170,10 @@ export interface VendorGrant {
   id: string;
   user_id: string;
   granted_by: string;
+  /** The granter's name as it was when the grant was made (the attribution
+   * snapshot on the row). Prefer it over resolving `granted_by` against the
+   * users list: that join answers nothing once the account is deleted. */
+  granted_by_name: string | null;
   reason: string;
   granted_at: string;
   expires_at: string;
@@ -186,6 +190,8 @@ export interface SystemAdminRow {
   email: string;
   display_name: string | null;
   granted_by: string | null;
+  /** Attribution snapshot: who granted the tier, named. */
+  granted_by_name: string | null;
   granted_at: string;
 }
 

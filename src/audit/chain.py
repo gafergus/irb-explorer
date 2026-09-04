@@ -47,26 +47,38 @@ def compute_row_hash(
     submission_id: str | None,
     event_type: str,
     payload: dict | None,
+    user_name: str | None = None,
 ) -> str:
     """SHA-256 over the row's canonical serialization, chained to ``prev_hash``.
 
     The timestamp is normalised to naive microsecond ISO-8601: SQLite stores
     naive datetimes, callers sometimes pass aware ones, and the two must agree
     or the chain breaks on a round-trip.
+
+    ``user_name`` (migration 0031's attribution snapshot) is appended ONLY
+    when it has a value. That is not squeamishness about a trailing empty
+    field: appending ``""`` for the rows written before 0031 existed would
+    change their material and break every hash in the table, retroactively
+    invalidating a trail whose whole job is to be verifiable. Skipping it
+    leaves those rows hashing exactly as they always did, while every row that
+    carries a name has that name covered — so blanking or rewriting one is
+    detected like any other edit. It is the last field, so "absent" cannot be
+    confused with any other value.
     """
     stamp = timestamp.replace(tzinfo=None).isoformat(timespec="microseconds")
-    material = "\n".join(
-        [
-            prev_hash,
-            event_id,
-            stamp,
-            user_id or "",
-            user_id_fk or "",
-            submission_id or "",
-            event_type,
-            canonical_payload(payload),
-        ]
-    )
+    parts = [
+        prev_hash,
+        event_id,
+        stamp,
+        user_id or "",
+        user_id_fk or "",
+        submission_id or "",
+        event_type,
+        canonical_payload(payload),
+    ]
+    if user_name:
+        parts.append(user_name)
+    material = "\n".join(parts)
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
@@ -158,6 +170,7 @@ def append_to_chain(session: Session, event: AuditEvent) -> None:
         submission_id=event.submission_id,
         event_type=event.event_type,
         payload=event.payload,
+        user_name=event.user_name,
     )
     head.head_hash = event.row_hash
     head.seq = event.seq
@@ -216,6 +229,7 @@ def verify_chain(session: Session, *, chunk: int = 1000) -> ChainReport:
             submission_id=row.submission_id,
             event_type=row.event_type,
             payload=row.payload,
+            user_name=row.user_name,
         )
         if expected != row.row_hash or row.prev_hash != prev:
             divergent = row

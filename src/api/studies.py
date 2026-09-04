@@ -6,13 +6,12 @@ continuing_review / rni). Each Submission owns one or more Documents.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated, Literal
 from urllib.parse import quote
 
-from datetime import UTC, datetime
-from typing import Annotated, Literal
-
-from fastapi import Response, APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from api.schemas import (
@@ -28,8 +27,8 @@ from api.schemas import (
     SubmissionOut,
 )
 from api.stages import derive_current_stage, get_stages, initialize_stages
+from attribution import actor_display_name
 from audit.log import record_event
-from ingest.storage import read_bytes, read_text
 from auth.dependency import AuthUser, get_current_user
 from db.models import (
     Document,
@@ -43,6 +42,7 @@ from db.models import (
     SubmissionStage,
 )
 from db.session import get_session
+from ingest.storage import read_bytes, read_text
 from ingest.upload import attach_document
 from pipeline import parse_and_deidentify
 
@@ -374,6 +374,7 @@ def remove_document(
 
     document.removed_at = datetime.utcnow()
     document.removed_by_user_id = user.id
+    document.removed_by_name = actor_display_name(session, user.id)
     document.removed_reason = (body.reason or "").strip() or None
     record_event(
         event_type="study.document_removed",

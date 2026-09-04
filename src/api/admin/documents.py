@@ -49,6 +49,10 @@ class RemovedDocumentOut(BaseModel):
     created_at: datetime
     removed_at: datetime
     removed_by_user_id: str | None
+    #: The attribution snapshot taken when the document was removed. The
+    #: screen shows this; the id is kept beside it because it is what the
+    #: audit trail joins on, and because a name is not unique.
+    removed_by_name: str | None
     removed_reason: str | None
     #: Set once the retention sweeper has purged the blobs. Restoring such a
     #: document restores the record, not the file — say so rather than
@@ -82,6 +86,7 @@ def list_removed(
             created_at=doc.created_at,
             removed_at=doc.removed_at,
             removed_by_user_id=doc.removed_by_user_id,
+            removed_by_name=doc.removed_by_name,
             removed_reason=doc.removed_reason,
             retention_purged_at=doc.retention_purged_at,
         )
@@ -112,6 +117,7 @@ def restore(
     was_removed_at = doc.removed_at
     doc.removed_at = None
     doc.removed_by_user_id = None
+    doc.removed_by_name = None
     doc.removed_reason = None
     record_event(
         event_type="admin.document_restored",
@@ -141,6 +147,7 @@ def restore(
         created_at=doc.created_at,
         removed_at=was_removed_at,
         removed_by_user_id=None,
+        removed_by_name=None,
         removed_reason=None,
         retention_purged_at=doc.retention_purged_at,
     )

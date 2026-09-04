@@ -14,6 +14,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.chain import append_to_chain
 from audit.scope import scope_for_event_type
 from db.models import AuditEvent
@@ -26,6 +27,7 @@ def record_event(
     submission_id: str | None = None,
     user_id: str | None = None,
     user_id_fk: str | None = None,
+    user_name: str | None = None,
     payload: dict[str, Any] | None = None,
     session: Session | None = None,
 ) -> AuditEvent:
@@ -33,10 +35,11 @@ def record_event(
 
     ``user_id`` is the free-form actor STRING that rides every audit row (an
     email, or a User.id, depending on the call site) — grep-friendly and
-    continuous with pre-auth history. ``user_id_fk`` is the real
-    ``users.id`` foreign key, and must therefore be a value that exists in
-    the users table; pass it only from call sites that hold an authenticated
-    User. It is what makes the FK column joinable, the
+    continuous with pre-auth history. ``user_id_fk`` is the acting
+    ``users.id``; pass it only from call sites that hold an authenticated
+    User. It stopped being a foreign key in migration 0031 — an audit row has
+    to keep naming its actor after that account is deleted — so an id with no
+    user behind it is stored rather than refused. It is what makes the FK column joinable, the
     ``AuditFilter.user`` OR-clause in audit/query.py meaningful, and the
     ``user_id_fk`` column in the CSV export non-empty — all three of which
     were built against a column no writer populated.
@@ -49,6 +52,14 @@ def record_event(
     at the one sanctioned writer means a new event type is classified in
     `audit/scope.py` or the structural test fails; it cannot be classified
     ad hoc, one caller at a time.
+
+    ``user_name`` is the attribution snapshot that rides beside ``user_id_fk``
+    (migration 0031): the display name that id resolved to at the moment of
+    the event, so the row still names a person after the account is deleted.
+    Callers do not normally pass it — it is resolved here from ``user_id_fk``,
+    once, on the session already open, which is a primary-key lookup that the
+    identity map usually answers without a query. Pass it explicitly only when
+    the acting user is known but their row is not readable from this session.
     """
     own_session = session is None
     s = session or SessionLocal()
@@ -58,6 +69,7 @@ def record_event(
             submission_id=submission_id,
             user_id=user_id,
             user_id_fk=user_id_fk,
+            user_name=user_name or actor_display_name(s, user_id_fk),
             payload=payload or {},
             scope=scope_for_event_type(event_type),
         )

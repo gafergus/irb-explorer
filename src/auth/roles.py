@@ -56,6 +56,7 @@ from datetime import datetime
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
 from db.models import AuditEvent, SuperAdminGrant, SystemAdmin, UserModuleRole
 from db.session import SessionLocal
@@ -222,7 +223,11 @@ def grant_system_admin(
     if existing is not None:
         return existing
 
-    row = SystemAdmin(user_id=user_id, granted_by=granted_by)
+    row = SystemAdmin(
+        user_id=user_id,
+        granted_by=granted_by,
+        granted_by_name=actor_display_name(session, granted_by),
+    )
     session.add(row)
     session.flush()
     record_event(
@@ -589,6 +594,7 @@ def grant_module_role(
     else:
         row.role = role.value
     row.granted_by = granted_by
+    row.granted_by_name = actor_display_name(session, granted_by)
     row.granted_at = datetime.utcnow()
     session.flush()
 

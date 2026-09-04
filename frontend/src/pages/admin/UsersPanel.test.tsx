@@ -327,6 +327,7 @@ function mockSystemAdminApi(opts: { meIsSystemAdmin: boolean }) {
       email: "admin@e.com",
       display_name: null,
       granted_by: null,
+      granted_by_name: null,
       granted_at: "2026-01-01T00:00:00Z",
     },
   ];
@@ -350,6 +351,7 @@ function mockSystemAdminApi(opts: { meIsSystemAdmin: boolean }) {
         email: "alice@e.com",
         display_name: null,
         granted_by: "u-admin",
+        granted_by_name: "Admin One",
         granted_at: "2026-02-01T00:00:00Z",
       });
       return jsonResponse(200, rows[rows.length - 1]);

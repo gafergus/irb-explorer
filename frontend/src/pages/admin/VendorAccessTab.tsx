@@ -187,7 +187,7 @@ export function VendorAccessTab() {
                       {g.reason}
                     </td>
                     <td className="px-4 py-2 text-muted-foreground">
-                      {emailFor(g.granted_by)}
+                      {g.granted_by_name ?? emailFor(g.granted_by)}
                     </td>
                     <td className="px-4 py-2 text-muted-foreground">
                       {new Date(g.expires_at).toLocaleString()}
