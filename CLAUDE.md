@@ -185,8 +185,10 @@ Migrations chain `0001 → 0007 → 0009 (branding) →
 → 0017_local_auth → 0018_audit_chain → … → 0023_example_sets → 0024_study_archive
 → 0025_finding_clarification → 0026_document_removal
 → 0027_clarification_letters → 0028_identity_and_module_roles
-→ 0029_system_admin`
-(the numerically-odd ordering is intentional — `0008_llm_call_provider`
+→ 0029_system_admin → 0031_attribution_snapshots`
+(0030 and 0032 are claimed by parallel work in flight, so the attribution
+work took 0031 and chains it off 0029.)
+(the numerically-odd ordering is also intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
 the file's `down_revision`).
@@ -279,6 +281,38 @@ let a review claim coverage from something the model never saw.
 Removal is not retention. The sweeper still purges a removed document's blobs
 on schedule (`test_removal_does_not_exempt_a_document_from_retention` pins
 this) — retention governs how long data is kept, not who can see it.
+
+## Attribution is a snapshot, not a join
+
+A column that names WHO did something stores two values, written together at
+the moment of the action: the acting `users.id` and the display name that id
+resolved to *then*. Migration 0031 added the `*_name` half beside every actor
+id and **dropped the foreign key from the id** — so a finding still says who
+made it after that account is gone, and deleting a person stops raising.
+
+Resolve names through `src/attribution.py` and nowhere else:
+`actor_display_name(session, user_id)` on write, `attributed_name(snapshot,
+session, user_id)` on read (snapshot first — display must not depend on the
+`users` row existing). `record_event` resolves its own `user_name` from
+`user_id_fk`, so audit call sites pass nothing new.
+
+**Never put a `ForeignKey("users.id")` on an actor column.** An FK is a
+standing claim that the row still exists, and all three things it can do on
+delete are wrong here: RESTRICT is the bug this fixed, CASCADE deletes the
+review record, SET NULL erases who made it.
+`tests/attribution/test_snapshots.py` enforces this structurally — the set of
+FKs to `users.id` must be exactly the four *access* ones
+(`user_sessions.user_id`, `user_module_roles.user_id`,
+`system_admins.user_id`, `super_admin_grants.user_id`), which are not
+attribution: each row IS a live grant, and access must not outlive the
+person. Deleting a user deletes those rows and nothing else.
+
+`audit_events.user_name` is hashed with the row, but appended to the hashed
+material only when it has a value — otherwise every row written before 0031
+would fail verification. It is in `redact.py`'s `_IDENTITY_COLUMNS`: a
+display name identifies a person at least as well as the uuid beside it.
+
+See design.md §16.11.
 
 ## The 6-Stage Architecture
 
@@ -901,31 +935,18 @@ file. Active markers:
   deliberately un-papered-over, because the condition is unreachable on any
   database migration 0018 has touched and a silent upsert would hide a
   broken migration state.
-- **KNOWN DEFECT, recorded not fixed: `--reset-admin` still raises
-  `IntegrityError` on any install that has actually been used.**
-  `src/desktop/main.py::_reset_admin` deletes `user_sessions`,
-  `super_admin_grants`, `user_module_roles` and then `users` — which
-  covers what migration 0028 added, but not what predates it.
-  `Submission.analyst_user_id_fk`, `Finding.analyst_user_id`,
-  `Determination.decided_by`, `KBDocument.uploaded_by`,
-  `JurisdictionalCheck.analyst_user_id`,
-  `TriageClassification.analyst_user_id` and `AuditEvent.user_id_fk` all FK
-  to `users.id`, none cascade, and SQLite runs `PRAGMA foreign_keys=ON`.
-  Reproduced 2026-09-04 against a copy of the dev database: the forgotten-
-  password recovery path fails the moment the admin has dispositioned a
-  finding or signed a determination — i.e. on every install where it
-  matters. **Not fixed here on purpose.** The fix requires deciding what
-  happens to a submission whose analyst is deleted — null the attribution,
-  reassign it, or refuse the reset — and attribution on human-subjects
-  review records is a product decision, not engineering's call. Do not
-  "fix" it by adding `ondelete="CASCADE"`: that would let a routine user
-  delete on a Postgres institutional deploy silently take review
-  attribution with it. **Wider than it looks:** the same fan-out is why
-  there is no per-user delete anywhere in the product, so a person can be
-  demoted (`revoke_module_role` really does remove their access) but never
-  removed — their `users` row, its possibly-stale `role='admin'`, and their
-  attribution on every submission and finding all persist. Offboarding is
-  the same product decision, not a second one.
+- **CLOSED 2026-09-04 (migration 0031): `--reset-admin` and the missing
+  per-user delete.** Kept here so the closure is not re-opened from memory.
+  Seven pre-0028 tables FK'd `users.id` with no cascade, so `delete(User)`
+  raised on any install whose admin had actually used the app. The product
+  owner answered the question that had kept it open — what happens to a
+  submission whose analyst is deleted — with **snapshot the actor, don't join
+  to them**: every actor column now stores the acting `users.id` AND the
+  display name it resolved to at write time, and the FK is gone. See
+  "Attribution is a snapshot, not a join" above and design.md §16.11.
+  **Still open, and it is a product surface rather than a schema problem:**
+  there is no per-user delete *endpoint*. The schema no longer refuses one;
+  nobody has built it. §16.11 says what it would have to delete.
 - `src/parsing/vision_fallback.py` — `NotImplementedError` until LLM
   client exercise.
 
