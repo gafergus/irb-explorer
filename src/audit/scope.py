@@ -197,6 +197,20 @@ EVENT_SCOPES: dict[str, str] = {
     "mlpack.install_started": INSTALL_SCOPE,
     "mlpack.installed": INSTALL_SCOPE,
     "mlpack.removed": INSTALL_SCOPE,
+    # `module.*` (src/modules/activation.py) is install-wide despite naming a
+    # module in its payload, and it is deliberately NOT in MODULE_FROM_PAYLOAD.
+    # Which products an institution has switched on is a fact about the
+    # install, and the act is a system administrator's; scoping these to the
+    # module would show Consent's own admin the record of Consent being enabled
+    # while hiding from the system administrator who enabled it the record of
+    # having done so — the same blind spot OPEN-AUDIT-SCOPE was closed to fix,
+    # pointing the other way. It would not survive its own edge case either: a
+    # `module.migration_failed` scoped to a module nobody can enter yet is a
+    # row nobody but a system admin could read regardless.
+    "module.disabled": INSTALL_SCOPE,
+    "module.enabled": INSTALL_SCOPE,
+    "module.migration_failed": INSTALL_SCOPE,
+    "module.uninstalled": INSTALL_SCOPE,
     "mockidp.user_added": INSTALL_SCOPE,
     "mockidp.user_removed": INSTALL_SCOPE,
     "retention.purged": INSTALL_SCOPE,
