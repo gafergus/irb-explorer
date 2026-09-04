@@ -28,6 +28,7 @@ from jinja2 import Environment, StrictUndefined
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from config import get_settings
 from db.models import (
     ClarificationLetter,
@@ -205,5 +206,6 @@ def confirm_letter(
     letter.blob_ref = f"letters/{sha}.md"
     letter.confirmed_at = datetime.utcnow()
     letter.confirmed_by = user_id
+    letter.confirmed_by_name = actor_display_name(session, user_id)
     session.flush()
     return letter
