@@ -54,8 +54,10 @@ branch):
   migration 0028 replaces the global `users.role` with `user_module_roles`
   (one role per person per module) and adds time-limited
   `super_admin_grants`; access is gated once per router rather than once per
-  route (20 per-route gates deleted; 2 router declarations now cover 63
-  admin routes); identity arrives through an `AuthProvider` seam with a real
+  route (20 per-route gates deleted; 2 router declarations now cover 64
+  admin routes — counting method pinned in design.md §16.4 and enforced by
+  `tests/auth/test_route_count.py`, because this figure has been wrong four
+  times); identity arrives through an `AuthProvider` seam with a real
   in-process mock OIDC IdP behind `MOCK_IDP_ENABLED`. The `reviewer` role is
   retired, reversing SME ask 4.3 Q2 — see the Auth section below for the
   consequence, which is that an institution admin now controls what the
@@ -454,18 +456,31 @@ parentheses:
 
 | Gate | Means | Applied to |
 |---|---|---|
-| `require_module_member(Module)` | any role in that module | module-scoped surfaces |
-| `require_module_admin(Module)` | admin of that module | IRB Review's own content: KB, learning, removed documents |
-| `require_install_admin()` | admin of *any* module | install-wide: settings, users, retention, signal, components, environment, audit, vendor |
-| `require_super_admin()` | a live vendor grant | vendor-only surfaces |
+| `require_module_member(Module)` | any role in that module | **no router yet** |
+| `require_module_admin(Module)` | admin of that module | IRB Review's own content: KB, learning, removed documents, **the audit trail** |
+| `require_install_admin()` | admin of *any* module | install-wide: settings, users, retention, signal, components, environment, vendor |
+| `require_super_admin()` | a live vendor grant | **no router yet** — so `auth.superadmin_used` cannot fire; see design.md §16.4 |
+
+**`require_install_admin()` means admin of *something*, which is the weakest
+admin claim here** — a Consent-only admin satisfies it in full. Use it only
+where the *content* is install-wide too. The audit trail was gated on it and
+moved to `require_module_admin(Module.IRB_REVIEW)` on 2026-09-04: its payloads
+are protocol content, and admin of any module was enough to export IRB
+Review's whole trail. See design.md §16.4 and
+`tests/auth/test_install_admin_scope.py`, which pins what a Consent-only admin
+can and cannot reach.
 
 The per-route `Depends(require_admin)` parameters were deleted for this —
 **20** of them across `src/api/admin/`, replaced by **two** router-level
-declarations now covering **63** route decorators there. (Count them from
+declarations now covering **64** route decorators there. (Count them from
 the diff and you may get 24 or 42; those are the lines that *contain*
 `Depends(require_admin)` and the lines that merely *mention* `require_admin`
 — imports, prose, the alias and the old router-level declaration included.
-20 is the number of actual route parameters.) The rule is stated once on
+20 is the number of actual route parameters. For the 64, the counting method
+is pinned in design.md §16.4 and enforced by
+`tests/auth/test_route_count.py`: the pattern must allow a prefix before
+`router`, because `kb.py` decorates one route `@_context_router.get(...)` and
+every pattern that misses it yields 63.) The rule is stated once on
 the router in
 [`src/api/admin/__init__.py`](src/api/admin/__init__.py), so a route added
 to one of those files inherits its file's rule without anybody remembering
@@ -486,7 +501,22 @@ defines an `AuthProvider` protocol whose whole job is to yield one
 group → role mapping lives **outside every provider**, in
 [`src/auth/mapping.py`](src/auth/mapping.py), because what an institution's
 group names mean is the institution's decision, edited by an admin — not a
-provider's business. Three implementations ship: `mock`, `oidc`, `local`.
+provider's business. `auth.mapping.apply_group_map` is what WRITES that
+decision, and **both** provisioning paths call it — the `/api/auth/callback`
+round trip and the `Authorization: Bearer` path in
+`auth.dependency._get_or_create_user`. Only the first did until 2026-09-04,
+which made "a federated login is a second door" true for `mock` and false for
+`oidc`. Three implementations ship: `mock`, `oidc`, `local`.
+
+**`/api/auth/callback` answers differently per provider**, and it is
+unauthenticated, so what it does is entirely the provider's answer to "who is
+this request from": `mock` spends a one-time code; `oidc` exchanges a valid
+bearer token for a browser session; `local` returns **501**, because there is
+no round trip to finish. `local` used to accept the caller's own `irb_session`
+cookie and mint a fresh one from it — unlimited session renewal without
+re-authentication, on the provider an unconfigured install actually runs.
+`mock` is covered by `tests/mockidp/test_oidc_roundtrip.py`; the other two,
+which had no coverage at all, by `tests/auth/test_callback_providers.py`.
 **SAML is a reserved slot, deliberately unwritten** — building it blind
 produces code that looks finished and fails on first contact with a real
 IdP; what makes SAML cheap later is this seam, not a speculative
@@ -509,8 +539,18 @@ than leave a module with no administrator. That refusal is enforced inside
 `grant_module_role` / `revoke_module_role`, not only at the route, because
 a federated login is a second door: a group reassignment in the
 institution's IdP would otherwise demote the last admin with nobody at a
-keyboard to refuse it. On the `idp` path the refusal is caught and logged —
-a directory edit must not fail someone's login, only fail to demote them.
+keyboard to refuse it. On the `idp` path the refusal is caught and logged
+inside `apply_group_map` — a directory edit must not fail someone's login,
+only fail to demote them.
+
+**`users.role` is written, shown, and read by nothing.** Migration 0028
+replaced it with `user_module_roles` but did not drop it, and
+`grant_module_role` / `revoke_module_role` never mirror into it — so demote
+an administrator and the column says `admin` forever. `auth/bootstrap.py`
+stopped consulting it on 2026-09-04 (a column conferring nothing must not
+answer "does this install have an administrator"), and
+`tests/auth/test_legacy_role_column.py` asserts structurally that no module
+in `src/` decides access from it.
 
 `OPEN-B1` markers in `src/web/brand_routes.py` and `src/config.py` are
 the temporary `BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard
@@ -746,6 +786,15 @@ guessing. With the SME cycle closed, most such dependencies are now
 engineering decisions to make and document rather than questions to
 file. Active markers:
 
+- `OPEN-AUDIT-SCOPE` in `src/api/admin/audit.py` — `audit_events` has no
+  module column, so "IRB Review's audit trail" is today a statement about the
+  only module with a surface rather than a filter. Two things a Consent launch
+  must answer: a Consent-only install would have a trail nobody can read, and
+  install-wide events (`settings.updated`, `auth.superadmin_granted`) are now
+  visible only to an IRB Review admin. Both need one migration — tag each
+  event with its producing module, null for install-wide, and filter
+  per-module. Until then the fail-closed reading ships, pinned both ways by
+  `tests/auth/test_install_admin_scope.py`.
 - `OPEN-B1` in `src/web/brand_routes.py` and `src/config.py` — replace
   the `BRAND_ADMIN_ENABLED` env-flag with a real gate. The gate to reach
   for is now `require_module_admin(Module.IRB_REVIEW)` on the router, not
@@ -792,7 +841,12 @@ file. Active markers:
   review records is a product decision, not engineering's call. Do not
   "fix" it by adding `ondelete="CASCADE"`: that would let a routine user
   delete on a Postgres institutional deploy silently take review
-  attribution with it.
+  attribution with it. **Wider than it looks:** the same fan-out is why
+  there is no per-user delete anywhere in the product, so a person can be
+  demoted (`revoke_module_role` really does remove their access) but never
+  removed — their `users` row, its possibly-stale `role='admin'`, and their
+  attribution on every submission and finding all persist. Offboarding is
+  the same product decision, not a second one.
 - `src/parsing/vision_fallback.py` — `NotImplementedError` until LLM
   client exercise.
 

@@ -100,9 +100,14 @@ export interface CurrentUser {
   is_super_admin: boolean;
 }
 
-/** Admin of *something*. The admin panel is install-wide — settings, audit,
- * retention belong to no one module — so it asks the same question the
- * server's `require_install_admin` asks. */
+/** Admin of *something*. The admin panel is install-wide — settings, users,
+ * retention and components belong to no one module — so entering it asks the
+ * same question the server's `require_install_admin` asks.
+ *
+ * It is the gate for the PANEL, not for every tab in it. Knowledge Base,
+ * Calibration, Documents and Audit are IRB Review's own content and sit
+ * behind `require_module_admin(Module.IRB_REVIEW)` on the server; `AdminPage`
+ * filters those with `visibleTabs` rather than asking this. */
 export function isInstallAdmin(user: CurrentUser): boolean {
   return Object.values(user.module_roles ?? {}).includes("admin");
 }

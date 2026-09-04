@@ -318,7 +318,7 @@ REVIEWED_SAFE_KEYS = frozenset(
         "was_removed_at",
         # `mockidp.user_added` / `mockidp.user_removed` (src/api/admin/
         # mockidp.py). `groups` is the directory-group list an admin assigns
-        # in the mock's `/mock-idp/users` screen -- the claim `group_map`
+        # at the mock's `/mock-idp/users` endpoint -- the claim `group_map`
         # later turns into a module role. Like `role`/`module` above, it
         # describes what access was granted, never who: the email and any
         # display name on the same event are already PII above.

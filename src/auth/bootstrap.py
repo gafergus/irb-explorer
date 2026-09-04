@@ -1,16 +1,36 @@
 """First-admin bootstrap.
 
 On every sign-in, check whether the signed-in user matches the configured
-`BOOTSTRAP_ADMIN_EMAIL` *and* no admin user exists yet. If both hold,
-grant the admin role and emit an `auth.bootstrap_admin_granted` audit
-event. Once any admin exists — in `users.role` OR in `user_module_roles`,
-see `_an_admin_already_exists` — the bootstrap email is ignored forever.
+`BOOTSTRAP_ADMIN_EMAIL` *and* no admin exists yet. If both hold, grant the
+admin role and emit an `auth.bootstrap_admin_granted` audit event. Once any
+admin exists the bootstrap email is ignored forever.
 
 The grant is written to `user_module_roles` as `irb_review:admin`, the same
 mapping migration 0028 used to carry existing admins across. Admin of a module
 is what makes someone an install admin (`AuthUser.is_install_admin`), so this
 one row is what lets the first person through the door — without it a fresh
 install has a user table with nobody who can configure anything.
+
+**"An admin" means `user_module_roles`, and only that (changed 2026-09-04).**
+This module used to ask `users.role` as well. That column is written on three
+paths and read for no access decision anywhere, and nothing keeps it in step
+with the table that does decide: `grant_module_role` and `revoke_module_role`
+never touch it, so demoting an administrator to analyst leaves `role='admin'`
+on their row permanently. Asking a drifting column whether an install has an
+administrator gave the wrong answer in the direction that matters — a row
+saying `admin` while conferring nothing would block the bootstrap promotion
+on an install that had no working administrator at all, which is precisely
+the lockout this module exists to prevent.
+
+The column is still written (here, `auth.local.create_local_admin`, and
+`api.auth._claim_first_admin`) and still shown in the Users list, so it stays
+in sync on the paths that set it and drifts on the paths that do not. That is
+tolerable only because nothing reads it to decide anything, which
+`tests/auth/test_legacy_role_column.py` now asserts structurally rather than
+leaving as a claim. There is no per-user delete anywhere in the product
+either (see `desktop.main._reset_admin`), so a person can be demoted but
+never removed, and their stale `role='admin'` outlives the access it once
+described.
 """
 
 from __future__ import annotations
@@ -28,19 +48,21 @@ from .roles import Module, ModuleRole, grant_module_role
 def _an_admin_already_exists(session: Session) -> bool:
     """Whether anyone can already administer this install.
 
-    Asks both tables, because two different things have been "admin" here.
-    `users.role` is the retiring global column, still set by the desktop
-    first-run path and still what migration 0028 read. `user_module_roles` is
-    what the request-layer gates actually consult, and it is the only place a
-    federated admin or a `POST /api/auth/setup` admin is recorded — a mock
-    install's first admin has an `irb_review:admin` row and nothing else.
+    One table, because only one table confers administration.
+    `user_module_roles` is what the request-layer gates consult, and it is
+    where every admin is recorded: migration 0028 backfilled it from
+    `users.role`, and each of the three paths that still sets that column
+    (`maybe_grant_bootstrap_admin` below, `auth.local.create_local_admin`,
+    `api.auth._claim_first_admin`) writes the module row in the same
+    transaction. So there is no reachable state where `users.role` knows
+    about an administrator this query does not.
 
-    Missing the second table would reopen the bootstrap promotion on an
-    install that already has an administrator, which is the one thing this
-    function exists to prevent.
+    Asking `users.role` too — which this did until 2026-09-04 — could only
+    ever add a false positive: a row that says `admin` and grants nothing,
+    left behind by a demotion `grant_module_role` does not mirror into the
+    column. Treating that as "this install has an administrator" would keep
+    the bootstrap promotion shut on an install that has none.
     """
-    if session.scalar(select(User.id).where(User.role == UserRole.ADMIN).limit(1)):
-        return True
     return (
         session.scalar(
             select(UserModuleRole.user_id)
@@ -53,17 +75,24 @@ def _an_admin_already_exists(session: Session) -> bool:
 
 def maybe_grant_bootstrap_admin(user: User, session: Session) -> bool:
     """Promote `user` to admin if they're the configured bootstrap email
-    and no admin exists yet. Returns True if a promotion happened."""
+    and no admin exists yet. Returns True if a promotion happened.
+
+    The "are they already an admin" short-circuit is subsumed by
+    `_an_admin_already_exists`: if this person holds a module admin role then
+    an admin exists, so the check below covers it without consulting
+    `users.role`. It used to read that column, which meant a stale
+    `role='admin'` on someone whose module role had been revoked kept them
+    permanently ineligible for the promotion that would give it back.
+    """
     email = (get_settings().bootstrap_admin_email or "").strip().lower()
     if not email or user.email.strip().lower() != email:
-        return False
-
-    if user.role == UserRole.ADMIN:
         return False
 
     if _an_admin_already_exists(session):
         return False
 
+    # Written for continuity of the legacy column (the Users list still shows
+    # it), never read for a decision — see this module's docstring.
     user.role = UserRole.ADMIN
     grant_module_role(
         user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session, source="bootstrap"

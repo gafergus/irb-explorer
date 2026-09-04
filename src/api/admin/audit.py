@@ -1,8 +1,47 @@
 """Admin API for the audit trail — browse, aggregate, verify, export.
 
-Install-wide admin: the audit trail belongs to no one module, so this router
-asks for admin of *something* (`require_install_admin`), declared once on the
-router below rather than on each route.
+**Module-owned, not install-wide (decided 2026-09-04).** This router asks for
+admin of IRB Review, and it is mounted on `api/admin/__init__.py`'s
+`irb_router` for that reason rather than on the install-wide `router`.
+
+It used to ask for `require_install_admin()` — admin of *any* module — on the
+reasoning that the audit trail belongs to no one module. That reasoning is
+sound for *settings*: an institution that bought only Consent still has to
+configure the install's LLM provider and storage. It was never re-examined for
+this surface, and it does not hold here, because what the audit trail contains
+is not configuration. It is protocol content: event payloads carry submission
+ids, document filenames, PI names, finding text and letter ids, and a
+full-mode export hands all of it over in one file. Under the old gate a
+Consent-only admin could take a complete, un-redacted export of IRB Review's
+entire trail — every study the institution has ever reviewed — without
+holding a single role in IRB Review. `_must_administer` in
+`api/admin/users.py` already refuses the same person the much smaller
+privilege of naming an IRB Review analyst; the export was the larger
+privilege behind the weaker gate.
+
+Reading is the privilege here, not just downloading. Browse returns the same
+payloads the export does, one page at a time, so gating only `/export` would
+have moved the hole rather than closed it. The whole router moves.
+
+**OPEN-AUDIT-SCOPE — what this deliberately does NOT solve, and who owns it.**
+`audit_events` rows carry no module tag, so "IRB Review's trail" is today a
+statement about the only module with a surface, not a filter the database can
+apply. Two consequences a Consent launch has to answer, and neither is
+engineering's call alone:
+
+1. A Consent-only install would have an audit trail full of Consent's own
+   events and nobody able to read it — this gate would lock out the only
+   admin it has.
+2. Install-wide events (`settings.updated`, `auth.superadmin_granted`,
+   `retention.swept`) belong to no module and are now visible only to an IRB
+   Review admin. An install admin can change the LLM provider and cannot read
+   the log of having done so.
+
+The fix for both is the same and needs a migration: tag each event with the
+module that produced it (null for install-wide), and filter per-module —
+install-wide rows to any install admin, module rows to that module's admins.
+Until that exists, the fail-closed reading is the one that ships; pinning it
+in both directions is `tests/auth/test_install_admin_scope.py`.
 """
 
 from __future__ import annotations
@@ -29,14 +68,15 @@ from audit.export import (
 from audit.log import record_event
 from audit.query import AuditFilter, build_query, count_events, fetch_page
 from audit.redact import get_or_create_salt
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import AuthUser, get_current_user, require_module_admin
+from auth.roles import Module
 from db.models import AuditEvent
 from db.session import SessionLocal
 from settings.store import encryption_key_available
 
 router = APIRouter(
     prefix="/audit",
-    dependencies=[Depends(require_install_admin())],
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
 )
 
 # One copy of the operator-facing explanation, quoted by both the pre-flight

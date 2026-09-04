@@ -1,11 +1,27 @@
 """Manage the mock IdP's directory: `idp_users`, not `users`.
 
-Without this screen, preparing a demo means editing SQLite by hand -- which
-makes the mock a liability rather than an asset. This is that screen, and
-nothing more: it adds and removes rows in the mock's own directory database
-(`src/mockidp/db.py`), the same table the login flow reads. Adding someone
-here does NOT create an app `User` -- the app learns about them only when
-they sign in and present claims, exactly how the real integration behaves
+**This is an operator API, not a screen (corrected 2026-09-04).** It said it
+was a screen; there is none. Nothing in `frontend/src` calls `/mock-idp`, and
+the only consumer is an operator with curl (or `tests/mockidp/
+test_idp_admin.py`). The claim was written when a directory tab was the plan;
+the tab was not built, and a docstring that describes an intention as a fact
+is worse than no docstring, because the next person greps for the screen and
+concludes the grep is broken.
+
+**It stays an API rather than growing the tab**, deliberately. A screen has to
+earn its place in an admin panel that has already been trimmed once for having
+too many tabs (see `AdminPage.tsx`), and this one would appear only under
+`MOCK_IDP_ENABLED` — a demo-only flag — while costing a permanent conditional
+in the panel's nav. Preparing a demo directory is a scripted, one-off act, and
+curl is the right shape for it. If a demo operator ever asks for the tab,
+build it then; until then this file is 149 lines nobody has to maintain a UI
+for.
+
+What it does, and nothing more: it adds and removes rows in the mock's own
+directory database (`src/mockidp/db.py`), the same table the login flow
+reads. Adding someone here does NOT create an app `User` -- the app learns
+about them only when they sign in and present claims, exactly how the real
+integration behaves
 (`tests/mockidp/test_idp_admin.py::test_adding_a_directory_user_creates_no_app_user`).
 Symmetrically, deleting someone here does not touch any `User` row the app
 already provisioned from an earlier sign-in: the two tables share nothing

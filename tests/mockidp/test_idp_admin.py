@@ -183,3 +183,33 @@ def test_removing_a_directory_user_leaves_their_live_session_working_but_refuses
         follow_redirects=False,
     )
     assert resp.status_code == 401
+
+
+def test_the_directory_api_has_no_frontend_consumer():
+    """`mockidp.py`'s docstring claims it is an operator API and not a screen.
+
+    It claimed the opposite until 2026-09-04 — "Without this screen... This is
+    that screen" — while nothing in `frontend/src` had ever called it. A false
+    docstring is only findable by someone who goes looking; this makes it
+    findable by CI instead.
+
+    Mutation: build the directory tab (any `fetch("/api/admin/mock-idp/...")`
+    in `frontend/src`) and this fails, which is correct — the docstring is
+    then wrong again and has to be rewritten in the other direction.
+    """
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "src"
+    if not root.is_dir():  # pragma: no cover - frontend absent in some images
+        pytest.skip("frontend/src is not present")
+
+    callers = [
+        str(path.relative_to(root))
+        for path in root.rglob("*.ts*")
+        if "mock-idp" in path.read_text()
+    ]
+    assert callers == [], (
+        "src/api/admin/mockidp.py says it is an operator/curl API with no "
+        f"screen. These frontend files now call it: {callers}. Either the "
+        "docstring or this test is out of date."
+    )

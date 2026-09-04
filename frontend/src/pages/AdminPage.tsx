@@ -22,7 +22,7 @@ import type {
   RetentionSettings,
   StorageSettings,
 } from "@/api/admin";
-import { useIsInstallAdmin } from "@/api/roles";
+import { useIsInstallAdmin, type Module, type ModuleRole } from "@/api/roles";
 import { AuditPanel } from "@/components/audit/AuditPanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
@@ -77,7 +77,17 @@ import type { FeedbackSettings } from "@/hooks/useAdmin";
 /** Admin sections, grouped.
  *
  * The order inside each group is the order you meet them: Authentication
- * before Storage, Audit before Signal. */
+ * before Storage, Audit before Signal.
+ *
+ * `moduleAdmin` on a tab mirrors the server's router split
+ * (`src/api/admin/__init__.py`): most of this panel is install-wide and asks
+ * only `isInstallAdmin`, but the Knowledge Base, Calibration, Documents and
+ * — since 2026-09-04 — Audit sections sit behind
+ * `require_module_admin(Module.IRB_REVIEW)`. Without this field an admin of
+ * Consent alone would see four tabs that answer 404, which is worse than not
+ * offering them: it reads as a broken panel rather than as access they do
+ * not have. See `visibleTabs` for the filter and `AdminPage.test.tsx` for
+ * the property that keeps this list honest against the server's. */
 export const GROUPS = {
   setup: {
     label: "Setup",
@@ -107,16 +117,36 @@ export const GROUPS = {
     hint: "What the system has been given to work with — models, institution documents, examples.",
     tabs: [
       { value: "components", label: "Components", render: () => <ComponentsPanel /> },
-      { value: "kb", label: "Knowledge Base", render: () => <KnowledgeBaseTab /> },
-      { value: "calibration", label: "Calibration", render: () => <LearningTab /> },
+      {
+        value: "kb",
+        label: "Knowledge Base",
+        moduleAdmin: "irb_review",
+        render: () => <KnowledgeBaseTab />,
+      },
+      {
+        value: "calibration",
+        label: "Calibration",
+        moduleAdmin: "irb_review",
+        render: () => <LearningTab />,
+      },
     ],
   },
   records: {
     label: "Records",
     hint: "What has happened, and what is kept.",
     tabs: [
-      { value: "audit", label: "Audit", render: () => <AuditPanel /> },
-      { value: "documents", label: "Documents", render: () => <RemovedDocumentsPanel /> },
+      {
+        value: "audit",
+        label: "Audit",
+        moduleAdmin: "irb_review",
+        render: () => <AuditPanel />,
+      },
+      {
+        value: "documents",
+        label: "Documents",
+        moduleAdmin: "irb_review",
+        render: () => <RemovedDocumentsPanel />,
+      },
       { value: "retention", label: "Retention", render: () => <RetentionPanel /> },
       { value: "signal", label: "Signal", render: () => <SignalPanel /> },
     ],
@@ -125,11 +155,34 @@ export const GROUPS = {
 
 type GroupKey = keyof typeof GROUPS;
 
+/**
+ * The tabs this caller can actually open, in order.
+ *
+ * A pure function of the tab list and `module_roles` — no hooks, no fetch —
+ * because the property worth testing is "a tab whose server router the
+ * caller cannot reach is not offered", and that is a statement about data.
+ * Exported for `AdminPage.test.tsx`.
+ *
+ * Fail-closed on an absent `moduleRoles`: while `/auth/me` is unresolved the
+ * module-scoped tabs are hidden rather than shown-then-withdrawn. The panel
+ * as a whole does not render until `me` resolves, so this costs nothing at
+ * runtime and is the right default if that ever changes.
+ */
+export function visibleTabs<T extends { moduleAdmin?: Module }>(
+  tabs: readonly T[],
+  moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
+): T[] {
+  return tabs.filter(
+    (t) => !t.moduleAdmin || moduleRoles?.[t.moduleAdmin] === "admin",
+  );
+}
+
 export default function AdminPage() {
   const [group, setGroup] = useState<string>("setup");
   const [tab, setTab] = useState<string>(GROUPS.setup.tabs[0].value);
   const me = useCurrentUser();
   const installAdmin = useIsInstallAdmin();
+  const roles = me.data?.module_roles;
 
   if (me.isLoading) {
     return (
@@ -188,7 +241,11 @@ export default function AdminPage() {
         value={group}
         onValueChange={(g) => {
           setGroup(g);
-          setTab(GROUPS[g as GroupKey].tabs[0].value);
+          // The first tab this caller can OPEN, not the first one declared:
+          // a Consent-only admin selecting "Records" must not land on Audit,
+          // which their session cannot reach.
+          const open = visibleTabs(GROUPS[g as GroupKey].tabs, roles);
+          if (open.length > 0) setTab(open[0].value);
         }}
       >
         <TabsList>
@@ -199,24 +256,36 @@ export default function AdminPage() {
           ))}
         </TabsList>
 
-        {Object.entries(GROUPS).map(([key, g]) => (
-          <TabsContent key={key} value={key} className="space-y-4">
-            <p className="text-sm text-muted-foreground">{g.hint}</p>
-            {/* Second level. A group with one member needs no sub-nav. */}
-            {g.tabs.length > 1 && (
-              <Tabs defaultValue={g.tabs[0].value} value={tab} onValueChange={setTab}>
-                <TabsList>
-                  {g.tabs.map((s) => (
-                    <TabsTrigger key={s.value} value={s.value}>
-                      {s.label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            )}
-            {(g.tabs.find((s) => s.value === tab) ?? g.tabs[0]).render()}
-          </TabsContent>
-        ))}
+        {Object.entries(GROUPS).map(([key, g]) => {
+          // Filtered once per group: the sub-nav and the rendered panel must
+          // agree, and a tab hidden from one but reachable through the other
+          // is exactly the bug this is here to prevent.
+          const open = visibleTabs(g.tabs, roles);
+          return (
+            <TabsContent key={key} value={key} className="space-y-4">
+              <p className="text-sm text-muted-foreground">{g.hint}</p>
+              {/* Second level. A group with one member needs no sub-nav. */}
+              {open.length > 1 && (
+                <Tabs defaultValue={open[0].value} value={tab} onValueChange={setTab}>
+                  <TabsList>
+                    {open.map((s) => (
+                      <TabsTrigger key={s.value} value={s.value}>
+                        {s.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              )}
+              {open.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Nothing here is available to your account.
+                </p>
+              ) : (
+                (open.find((s) => s.value === tab) ?? open[0]).render()
+              )}
+            </TabsContent>
+          );
+        })}
       </Tabs>
     </div>
   );
