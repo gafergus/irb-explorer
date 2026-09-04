@@ -63,14 +63,18 @@ describe("admin grouping", () => {
   });
 });
 
-/** The four sections behind `require_module_admin(Module.IRB_REVIEW)` —
- *  `src/api/admin/__init__.py`'s `irb_router`. Audit joined them on
- *  2026-09-04; the other three were already there.
+/** The three sections behind `require_module_admin(Module.IRB_REVIEW)` —
+ *  `src/api/admin/__init__.py`'s `irb_router`.
+ *
+ *  Audit was briefly a fourth, on 2026-09-04, and left again the same day:
+ *  once migration 0030 gave every audit row a module, the trail stopped
+ *  belonging to one module and the filter — not the door — became what
+ *  decides who sees what.
  *
  *  This list is the frontend's copy of a server fact, so it is written out
  *  literally rather than derived from `GROUPS` — a test that read the answer
  *  off the thing it is checking would pass no matter what `GROUPS` said. */
-const IRB_ONLY_TABS = ["kb", "calibration", "documents", "audit"];
+const IRB_ONLY_TABS = ["kb", "calibration", "documents"];
 
 /** The sections behind `require_system_admin` — `api/admin/__init__.py`'s
  *  install-wide `router`. Every one of these was reachable by an admin of ANY
@@ -89,10 +93,20 @@ const SYSTEM_ONLY_TABS = [
   "signal",
 ];
 
-/** The one section a module admin must still reach: staffing their own
- *  module, behind `require_any_module_admin` with `_must_administer` deciding
- *  per module inside. */
-const STAFFING_TABS = ["users"];
+/** The sections behind `require_any_module_admin` — any admin may open them,
+ *  and something else decides what they see once inside: `_must_administer`
+ *  per module for Users, and the caller's audit scopes for Audit.
+ *
+ *  `visibleTabs` does not filter these at all, because it runs only after
+ *  `AdminPage`'s own `!anyAdmin` early return — an analyst never reaches the
+ *  panel, so a per-tab check here would be a second copy of that one. The
+ *  server says the same thing twice for the same reason: the gate refuses,
+ *  and `visible_scopes` would return `[]` if it did not.
+ *
+ *  Exactly two, and the "classified" test below asserts the whole partition,
+ *  so a third tab drifting into this bucket — offered to every module admin
+ *  with nothing narrowing its content — fails rather than ships. */
+const ANY_ADMIN_TABS = ["users", "audit"];
 
 function shownTo(
   moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
@@ -112,7 +126,7 @@ describe("every tab is classified", () => {
     const classified = [
       ...IRB_ONLY_TABS,
       ...SYSTEM_ONLY_TABS,
-      ...STAFFING_TABS,
+      ...ANY_ADMIN_TABS,
     ];
     expect(new Set(classified).size).toBe(classified.length);
     expect([...allTabs].sort()).toEqual([...classified].sort());
@@ -121,7 +135,7 @@ describe("every tab is classified", () => {
 
 describe("tabs a caller cannot reach are not offered", () => {
   it("hides every IRB-Review-owned tab from an admin of another module", () => {
-    // Mutation: drop `moduleAdmin: "irb_review"` from any of the four tabs in
+    // Mutation: drop `moduleAdmin: "irb_review"` from any of the three tabs in
     // GROUPS, or make `visibleTabs` return `tabs` unfiltered — either shows
     // the tab to a Consent-only admin and fails here.
     const shown = shownTo({ consent: "admin" });
@@ -130,7 +144,23 @@ describe("tabs a caller cannot reach are not offered", () => {
     }
     // The other half: what a module admin CAN still reach. Without this, a
     // `visibleTabs` that returned `[]` unconditionally would pass above.
-    expect(shown).toContain("users");
+    for (const value of ANY_ADMIN_TABS) {
+      expect(shown).toContain(value);
+    }
+  });
+
+  it("offers the audit trail to an admin of any module, including Consent", () => {
+    // The UI half of what migration 0030 fixed. A Consent-only install has
+    // exactly one admin, and hiding the Audit tab from them hid their own
+    // module's trail — the `OPEN-AUDIT-SCOPE` complaint, re-created in the
+    // frontend after the server had stopped making it. What they see through
+    // it is scoped server-side; that is `tests/auth/
+    // test_audit_scope_visibility.py`, not this file's business.
+    //
+    // Mutation: put `moduleAdmin: "irb_review"` back on the Audit tab in
+    // GROUPS. This fails, and so does the classification test above.
+    expect(shownTo({ consent: "admin" })).toContain("audit");
+    expect(shownTo({ irb_review: "admin" })).toContain("audit");
   });
 
   it("hides every install-wide tab from an admin of BOTH modules", () => {
@@ -145,7 +175,7 @@ describe("tabs a caller cannot reach are not offered", () => {
       expect(shown).not.toContain(value);
     }
     // And what they DO get: their own modules' content, plus staffing.
-    for (const value of [...IRB_ONLY_TABS, ...STAFFING_TABS]) {
+    for (const value of [...IRB_ONLY_TABS, ...ANY_ADMIN_TABS]) {
       expect(shown).toContain(value);
     }
   });
@@ -178,5 +208,19 @@ describe("tabs a caller cannot reach are not offered", () => {
     for (const value of [...IRB_ONLY_TABS, ...SYSTEM_ONLY_TABS]) {
       expect(shown).not.toContain(value);
     }
+  });
+
+  it("keeps the any-admin bucket to exactly the two tabs that filter content", () => {
+    // `visibleTabs`'s default branch offers an unflagged tab to everyone who
+    // reaches the panel, so a tab landing here by omission is offered to every
+    // module admin with nothing narrowing what it shows. That is a decision,
+    // and it should be made on purpose rather than by forgetting a flag.
+    //
+    // Mutation: drop `systemAdmin: true` from any install-wide tab. It falls
+    // into this bucket and this fails, naming it.
+    const ungated = Object.values(GROUPS).flatMap((g) =>
+      g.tabs.filter((t) => !("systemAdmin" in t) && !("moduleAdmin" in t)),
+    );
+    expect(ungated.map((t) => t.value).sort()).toEqual([...ANY_ADMIN_TABS].sort());
   });
 });

@@ -185,7 +185,7 @@ Migrations chain `0001 → 0007 → 0009 (branding) →
 → 0017_local_auth → 0018_audit_chain → … → 0023_example_sets → 0024_study_archive
 → 0025_finding_clarification → 0026_document_removal
 → 0027_clarification_letters → 0028_identity_and_module_roles
-→ 0029_system_admin`
+→ 0029_system_admin → 0030_audit_event_scope`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -458,8 +458,8 @@ parentheses:
 | Gate | Means | Applied to |
 |---|---|---|
 | `require_module_member(Module)` | any role in that module, or the system tier | **no router yet** |
-| `require_module_admin(Module)` | admin of that module, or the system tier | IRB Review's own content: KB, learning, removed documents, **the audit trail** |
-| `require_any_module_admin()` | admin of *any* module | the Users screen, and nothing else |
+| `require_module_admin(Module)` | admin of that module, or the system tier | IRB Review's own content: KB, learning, removed documents |
+| `require_any_module_admin()` | admin of *any* module | the Users screen and **the audit trail** — the two surfaces whose content is filtered per caller once inside |
 | `require_system_admin()` | a `system_admins` row | install-wide: settings, retention, signal, components, environment, vendor, the mock-IdP directory, `system-admins`, the brand wizard |
 | `require_super_admin()` | a live vendor grant | **no router yet** — so `auth.superadmin_used` cannot fire; see design.md §16.4 |
 
@@ -484,12 +484,8 @@ from someone with no role in it, which is right: that rule hides what an
 institution bought from people who should not learn it, and the install's own
 administrator is not one of them.
 
-The audit trail was gated on the old install-wide gate and
-moved to `require_module_admin(Module.IRB_REVIEW)` on 2026-09-04: its payloads
-are protocol content, and admin of any module was enough to export IRB
-Review's whole trail. See design.md §16.4 and
-`tests/auth/test_system_admin_scope.py`, which pins what an admin of every
-module can and cannot reach.
+The audit trail moved twice on 2026-09-04 — see "The audit trail is scoped
+by module" below for where it ended up and why.
 
 The per-route `Depends(require_admin)` parameters were deleted for this —
 **20** of them across `src/api/admin/`, replaced by **three** router-level
@@ -630,6 +626,53 @@ made again whenever the list would change. It said "no module decides access
 from it" before 2026-09-04 while matching literally nothing: the old matcher
 required the string `User.role`, which appears nowhere in `src/`, and could
 not see `user.role` even in principle.
+
+## The audit trail is scoped by module
+
+`audit_events.scope` (migration 0030) is either a `Module` value or the
+literal `install`. It is what makes one table serve three readers without
+serving each of them everything.
+
+**Derived at the write, never passed in.** `record_event` stamps
+`scope_for_event_type(event_type)` and has no `scope=` parameter — the same
+single-writer discipline the chain has, for the same reason: a hundred call
+sites are a hundred chances to be wrong, and a row visible to the wrong
+people is not a bug anyone reports. The prefix table is
+[`src/audit/scope.py`](src/audit/scope.py); `tests/audit/test_scope.py` scans
+`src/` by AST and fails on an event type with no entry, on an entry no event
+type uses, and on a `record_event(event_type=<not a literal>)` the scan cannot
+resolve. **Adding a `consent.*` event and its `EVENT_SCOPES` entry belongs in
+one commit** — the structural test will stop you otherwise, and that is the
+guard working.
+
+**An unknown prefix falls to `install`**, which is fail-closed: install rows
+are the system administrator's alone, so a forgotten classification hides a
+row rather than showing one.
+
+**Reads filter, and there is one read path.** `AuditFilter.scopes` rides
+`audit/query.py`'s single builder, so browse, summary, facets and all three
+export formats inherit the rule by construction. `api/admin/audit.py::_filter`
+sets it from `visible_scopes(current_user)` and never from the query string.
+`None` means unrestricted and `[]` means nothing — `build_query` tests
+`is not None`, because a truthiness test would hand the whole table to exactly
+the caller entitled to none of it.
+
+**Who sees what:** a system admin, everything. A module admin, their own
+module(s) and *never* `install` — no combination of module admin roles adds up
+to the install, which is the property the system tier exists to make true. An
+analyst, nothing (and they are refused at the door as well).
+
+**The chain is not involved.** `scope` is not hashed, which is what let 0030
+add it — and let its backfill rewrite the column on every existing row —
+without invalidating history. `build_manifest` still verifies the whole table
+for every caller, so a scoped export shows only permitted rows while
+witnessing that the entire log is intact.
+
+**The accepted cost** (product owner, 2026-09-04): a module admin cannot see
+install-wide events, `llm.*` included — so not even the record of the calls
+their own module's reviews made, since the same gateway serves branding vision
+calls. If it becomes a real complaint the fix is a third scope, not a widening
+of this one.
 
 `OPEN-B1` markers in `src/web/brand_routes.py` and `src/config.py` are
 the temporary `BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard
@@ -865,15 +908,11 @@ guessing. With the SME cycle closed, most such dependencies are now
 engineering decisions to make and document rather than questions to
 file. Active markers:
 
-- `OPEN-AUDIT-SCOPE` in `src/api/admin/audit.py` — `audit_events` has no
-  module column, so "IRB Review's audit trail" is today a statement about the
-  only module with a surface rather than a filter. Two things a Consent launch
-  must answer: a Consent-only install would have a trail nobody can read, and
-  install-wide events (`settings.updated`, `auth.superadmin_granted`) are now
-  visible only to an IRB Review admin. Both need one migration — tag each
-  event with its producing module, null for install-wide, and filter
-  per-module. Until then the fail-closed reading ships, pinned both ways by
-  `tests/auth/test_system_admin_scope.py`.
+- `OPEN-AUDIT-SCOPE` — **closed 2026-09-04 by migration 0030.** Kept here
+  only so the closure is not re-opened from memory: `audit_events.scope`
+  exists, `record_event` derives it, the reads filter on it, and the surface
+  is back on `require_any_module_admin()`. See "The audit trail is scoped by
+  module" above. No marker remains in `src/`.
 - `OPEN-B1` in `src/web/brand_routes.py` and `src/config.py` — replace
   the `BRAND_ADMIN_ENABLED` env-flag with a real gate. The gate to reach
   for is now `require_module_admin(Module.IRB_REVIEW)` on the router, not

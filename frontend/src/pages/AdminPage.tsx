@@ -93,10 +93,15 @@ import type { FeedbackSettings } from "@/hooks/useAdmin";
  *   These used to ask only "admin of something", which is how a Consent-only
  *   admin came to be able to repoint this install's IdP.
  * - `moduleAdmin` — behind `require_module_admin(Module.IRB_REVIEW)`:
- *   Knowledge Base, Calibration, Documents and Audit are IRB Review's own
- *   content.
- * - neither — Users, behind `require_any_module_admin`, because a module
- *   admin has to be able to staff their own module.
+ *   Knowledge Base, Calibration and Documents are IRB Review's own content.
+ * - neither — Users and Audit, behind `require_any_module_admin`, because in
+ *   both cases reaching the screen is not the same as seeing what is on it:
+ *   `users.py::_must_administer` decides per module which rows may be edited,
+ *   and `audit.py::_filter` narrows the trail to the caller's own scopes
+ *   (migration 0030). Audit carried `moduleAdmin: "irb_review"` until
+ *   2026-09-04, which would have hidden a Consent-only admin's OWN audit
+ *   trail from them — the `OPEN-AUDIT-SCOPE` complaint, re-created in the UI
+ *   after the server had stopped making it.
  *
  * Without these fields a caller would be offered tabs that answer 403 or 404,
  * which is worse than not offering them: it reads as a broken panel rather
@@ -151,12 +156,7 @@ export const GROUPS = {
     label: "Records",
     hint: "What has happened, and what is kept.",
     tabs: [
-      {
-        value: "audit",
-        label: "Audit",
-        moduleAdmin: "irb_review",
-        render: () => <AuditPanel />,
-      },
+      { value: "audit", label: "Audit", render: () => <AuditPanel /> },
       {
         value: "documents",
         label: "Documents",
