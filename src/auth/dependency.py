@@ -30,10 +30,13 @@ them: every provider's login ends at the same `user_sessions` row.
 When `Settings.auth_enabled` is False, both deps short-circuit to a stub
 dev user — useful for `make dev` so the API stays accessible without an
 IdP. The stub user is also persisted (or reused) in the `users` table so
-that the routes which DO pass `record_event(user_id_fk=...)` have a real
-`users.id` to reference (audit_events.user_id_fk is a FK). Persisting the
-stub is the precondition, not the population: only call sites that pass
-`user_id_fk=` populate the column — see src/api/admin/audit.py.
+that the routes which DO pass `record_event(user_id_fk=...)` name a real
+person. That stopped being a foreign-key requirement in migration 0031
+(`audit_events.user_id_fk` is a plain column carrying an attribution
+snapshot), but it is still what makes the audit row resolve to a name at
+all. Persisting the stub is the precondition, not the population: only call
+sites that pass `user_id_fk=` populate the column — see
+src/api/admin/audit.py.
 """
 
 from __future__ import annotations

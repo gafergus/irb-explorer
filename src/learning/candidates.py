@@ -23,6 +23,7 @@ from typing import cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
 from db.models import (
     CandidateKind,
@@ -89,6 +90,7 @@ def create_candidate(
         correct_behavior=correct_behavior,
         status=CandidateStatus.PENDING.value,
         created_by=user_id_fk,
+        created_by_name=actor_display_name(session, user_id_fk),
     )
     session.add(candidate)
     session.flush()
@@ -214,6 +216,7 @@ def approve_candidate(
     candidate.phi_gate_note = cleared.note
     candidate.status = CandidateStatus.APPROVED.value
     candidate.reviewed_by = user_id_fk
+    candidate.reviewed_by_name = actor_display_name(session, user_id_fk)
     candidate.reviewed_at = datetime.utcnow()
     session.flush()
 
@@ -255,6 +258,7 @@ def reject_candidate(
     candidate.status = CandidateStatus.REJECTED.value
     candidate.review_reason_code = reason_code
     candidate.reviewed_by = user_id_fk
+    candidate.reviewed_by_name = actor_display_name(session, user_id_fk)
     candidate.reviewed_at = datetime.utcnow()
     session.flush()
 

@@ -304,7 +304,7 @@ def disposition_finding(
     """Record the analyst's HITL disposition on one Stage 4 finding.
 
     `user_id` on the audit events is the analyst's email; `user_id_fk` is the
-    `users.id` FK stored on the finding row. The decisions module only flushes
+    `users.id` stored (with the analyst's name) on the finding row. The decisions module only flushes
     — this endpoint commits (which also persists any review-stage completion
     triggered by dispositioning the last finding).
     """

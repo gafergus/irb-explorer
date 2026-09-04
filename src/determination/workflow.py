@@ -21,6 +21,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
 from db.models import (
     Determination,
@@ -180,6 +181,7 @@ def record_decision(
     det.outcome = outcome
     det.rationale = rationale
     det.decided_by = user_id_fk
+    det.decided_by_name = actor_display_name(session, user_id_fk)
     det.decided_at = now
     record_event(
         event_type="determination.outcome_chosen",
@@ -260,6 +262,7 @@ def record_revision(
         stip.adequacy = None
         stip.adequacy_decided_at = None
         stip.adequacy_by = None
+        stip.adequacy_by_name = None
     record_event(
         event_type="determination.revision_received",
         submission_id=submission_id,
@@ -291,6 +294,7 @@ def mark_stipulation_adequacy(
     stip.adequacy = adequacy
     stip.adequacy_decided_at = datetime.utcnow()
     stip.adequacy_by = user_id_fk
+    stip.adequacy_by_name = actor_display_name(session, user_id_fk)
     record_event(
         event_type="determination.stipulation_adequacy",
         submission_id=submission_id,
@@ -342,6 +346,7 @@ def finalize_after_revision(
     now = datetime.utcnow()
     det.outcome = outcome
     det.decided_by = user_id_fk
+    det.decided_by_name = actor_display_name(session, user_id_fk)
     det.decided_at = now
     record_event(
         event_type="determination.finalized",

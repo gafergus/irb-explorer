@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user, require_module_admin
 from auth.roles import Module
@@ -212,6 +213,7 @@ def upload_document(
         filename=file.filename or "document",
         original_path="",
         uploaded_by=user.id,
+        uploaded_by_name=actor_display_name(session, user.id),
         effective_date=(
             datetime.fromisoformat(effective_date) if effective_date else None
         ),
@@ -851,6 +853,7 @@ def import_bundle(
         filename=meta.get("filename") or "document",
         original_path="",
         uploaded_by=user.id,
+        uploaded_by_name=actor_display_name(session, user.id),
         effective_date=(
             datetime.fromisoformat(meta["effective_date"])
             if meta.get("effective_date")

@@ -24,6 +24,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
 from db.models import CandidateStatus, ExampleCandidate, ExampleSet, ExampleSetMember
 from learning.policy import assert_learning_enabled
@@ -135,6 +136,7 @@ def publish_example_set(
         example_count=len(candidates),
         active=True,
         published_by=user_id_fk,
+        published_by_name=actor_display_name(session, user_id_fk),
         published_at=datetime.utcnow(),
     )
     session.add(example_set)
