@@ -329,3 +329,195 @@ def test_a_group_map_demotion_of_the_last_admin_is_refused_not_applied(
     )
     assert resp.status_code == 200
     assert roles_for(user_id) == {Module.IRB_REVIEW: ModuleRole.ADMIN}
+
+
+# --- the refusal is recorded when it is news, not once per request -----------
+#
+# Applying the group map on the bearer path made `_refuse_if_last_admin` a
+# PER-REQUEST code path. Before that it ran once per callback login. One wrong
+# `group_map` entry — a directory that calls a module's last administrator an
+# analyst — therefore wrote an `auth.module_role_lockout_refused` row on every
+# request that person made, forever: unbounded audit growth, and every row
+# contending on the single `audit_chain_head` row that gives the hash chain
+# its total order.
+
+
+def _refusals(user_id: str) -> list:
+    import sqlalchemy as sa
+
+    from db.models import AuditEvent
+
+    with SessionLocal() as session:
+        return list(
+            session.scalars(
+                sa.select(AuditEvent)
+                .where(
+                    AuditEvent.event_type == "auth.module_role_lockout_refused"
+                )
+                .where(AuditEvent.user_id == user_id)
+                .order_by(AuditEvent.seq)
+            ).all()
+        )
+
+
+def _as_last_admin(client, signing_key, *, sub: str, email: str) -> str:
+    """Sign someone in as `irb-admins`, then make them the ONLY admin."""
+    from auth.roles import grant_module_role
+
+    token = make_token(signing_key, sub=sub, email=email, groups=["irb-admins"])
+    client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    user_id = _user_id_for(sub)
+    with SessionLocal() as session:
+        grant_module_role(
+            user_id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session
+        )
+        session.commit()
+    return user_id
+
+
+def test_a_standing_group_map_misconfiguration_does_not_audit_once_per_request(
+    oidc_bearer_client, patch_jwks, signing_key
+):
+    """N requests, one event.
+
+    The directory keeps saying "analyst" about the only administrator, and the
+    answer keeps being no. That is one fact about the install's configuration,
+    not one fact per HTTP request, and the audit trail records it once.
+
+    Mutation: make `auth.roles._refusal_is_news` return True unconditionally
+    (or empty `_AUTOMATIC_SOURCES`). This sees 6 events instead of 1.
+    """
+    user_id = _as_last_admin(
+        oidc_bearer_client, signing_key, sub="oidc:flo", email="flo@uni.test"
+    )
+    demoted = make_token(
+        signing_key, sub="oidc:flo", email="flo@uni.test", groups=["irb-analysts"]
+    )
+    for _ in range(6):
+        resp = oidc_bearer_client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {demoted}"}
+        )
+        assert resp.status_code == 200
+
+    assert len(_refusals(user_id)) == 1, (
+        "one standing misconfiguration, one audit row"
+    )
+    # And the guard still guards: suppressing the EVENT must not suppress the
+    # REFUSAL. Without this, "record nothing" would pass the count above while
+    # letting the directory demote the last admin.
+    assert roles_for(user_id) == {Module.IRB_REVIEW: ModuleRole.ADMIN}
+
+
+def test_the_first_refusal_is_still_recorded(
+    oidc_bearer_client, patch_jwks, signing_key
+):
+    """The half a deduplication test can silently lose.
+
+    Mutation: drop the `record_event` call from `_refuse_if_last_admin`
+    entirely, or add `"idp"`-shaped blanket suppression. The test above still
+    passes at 0 events; this one fails.
+    """
+    user_id = _as_last_admin(
+        oidc_bearer_client, signing_key, sub="oidc:gus", email="gus@uni.test"
+    )
+    demoted = make_token(
+        signing_key, sub="oidc:gus", email="gus@uni.test", groups=["irb-analysts"]
+    )
+    oidc_bearer_client.get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {demoted}"}
+    )
+    events = _refusals(user_id)
+    assert len(events) == 1
+    assert events[0].payload == {
+        "module": "irb_review",
+        "role": "admin",
+        "source": "idp",
+        "attempted": "grant",
+    }
+
+
+def test_a_deliberate_admin_attempt_is_recorded_every_single_time(
+    oidc_bearer_client, patch_jwks, signing_key
+):
+    """Deduplication is for the source with nobody behind it, and ONLY that.
+
+    An administrator who tries to demote the last admin twice was refused
+    twice, and "how many times did somebody try" is the question a security
+    reviewer asks of this event. A suppression widened to cover `admin` would
+    erase exactly that.
+
+    Mutation: add `"admin"` to `auth.roles._AUTOMATIC_SOURCES`. This sees 1
+    event instead of 3.
+    """
+    from auth.roles import LastAdminError, grant_module_role
+
+    user_id = _as_last_admin(
+        oidc_bearer_client, signing_key, sub="oidc:hal", email="hal@uni.test"
+    )
+    for _ in range(3):
+        with SessionLocal() as session:
+            with pytest.raises(LastAdminError):
+                grant_module_role(
+                    user_id,
+                    Module.IRB_REVIEW,
+                    ModuleRole.ANALYST,
+                    session=session,
+                    source="admin",
+                )
+            session.commit()  # the refusal's own event, as the API does
+
+    assert len(_refusals(user_id)) == 3
+
+
+def test_a_real_role_change_makes_the_next_refusal_news_again(
+    oidc_bearer_client, patch_jwks, signing_key
+):
+    """Suppression is "nothing has changed since", not "ever recorded".
+
+    A second administrator arrives (so the demotion goes through), then leaves
+    again (so the person is once more the last admin) — and the refusal that
+    follows is a NEW fact about a new state, recorded rather than swallowed by
+    a row from before any of it happened.
+
+    Mutation: make `_refusal_is_news` look only at prior
+    `auth.module_role_lockout_refused` events instead of at the latest
+    `auth.module_role_*` event. This sees 1 event instead of 2.
+    """
+    from auth.roles import grant_module_role, revoke_module_role
+
+    user_id = _as_last_admin(
+        oidc_bearer_client, signing_key, sub="oidc:ivy", email="ivy@uni.test"
+    )
+    demoted = make_token(
+        signing_key, sub="oidc:ivy", email="ivy@uni.test", groups=["irb-analysts"]
+    )
+    oidc_bearer_client.get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {demoted}"}
+    )
+    assert len(_refusals(user_id)) == 1
+
+    # A colleague becomes an admin, so the map's demotion is now allowed and
+    # actually lands...
+    admin_token = make_token(
+        signing_key, sub="oidc:jax", email="jax@uni.test", groups=["irb-admins"]
+    )
+    oidc_bearer_client.get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {admin_token}"}
+    )
+    oidc_bearer_client.get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {demoted}"}
+    )
+    assert roles_for(user_id) == {Module.IRB_REVIEW: ModuleRole.ANALYST}
+
+    # ...then ivy is made the last admin all over again.
+    with SessionLocal() as session:
+        grant_module_role(
+            user_id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session
+        )
+        revoke_module_role(_user_id_for("oidc:jax"), Module.IRB_REVIEW, session=session)
+        session.commit()
+
+    oidc_bearer_client.get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {demoted}"}
+    )
+    assert len(_refusals(user_id)) == 2

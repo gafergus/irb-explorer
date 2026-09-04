@@ -42,7 +42,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from db.models import SuperAdminGrant, UserModuleRole
+from db.models import AuditEvent, SuperAdminGrant, UserModuleRole
 from db.session import SessionLocal
 
 
@@ -73,7 +73,9 @@ class LastAdminError(Exception):
 
     The safer default, both here and at every call site: refuse the change,
     leave the row as it was, and audit the refusal
-    (`auth.module_role_lockout_refused`) so the refusal itself is visible.
+    (`auth.module_role_lockout_refused`) so the refusal itself is visible —
+    once per standing misconfiguration for the `idp` source, every time for a
+    source with a person behind it. See `_refusal_is_news`.
     An interactive caller (the admin API) turns this into a 409; the `idp`
     login path catches it, logs a warning, and carries on with the rest of
     sign-in — a directory edit must not fail someone's login, only fail to
@@ -119,8 +121,12 @@ def _lock_module_admin_rows(session: Session, module: Module) -> None:
 def _other_admins(session: Session, *, module: Module, exclude_user_id: str) -> int:
     """How many admins `module` has, not counting `exclude_user_id`.
 
-    Call only after `_lock_module_admin_rows` — this count is only as good
-    as the lock taken ahead of it.
+    This count is only as good as the lock taken ahead of it, so any caller
+    about to WRITE on the strength of it must call `_lock_module_admin_rows`
+    first and re-read. Reading it unlocked is sound in exactly one direction —
+    deciding to REFUSE, which writes nothing and cannot lock anyone out — and
+    `_refuse_if_last_admin` uses it that way to keep the write lock off a
+    per-request path.
     """
     return session.scalar(
         select(func.count())
@@ -128,6 +134,99 @@ def _other_admins(session: Session, *, module: Module, exclude_user_id: str) -> 
         .where(UserModuleRole.module == module.value)
         .where(UserModuleRole.role == ModuleRole.ADMIN.value)
         .where(UserModuleRole.user_id != exclude_user_id)
+    )
+
+
+#: The refusal event's type. Named because three things now agree on it: the
+#: writer below, the "is this news" reader above it, and `audit/redact.py`'s
+#: note on `revoked_by`.
+LOCKOUT_REFUSED_EVENT = "auth.module_role_lockout_refused"
+
+#: Sources with nobody at a keyboard behind them, whose refusals therefore
+#: repeat by themselves. Only `idp`: `apply_group_map` is re-evaluated on
+#: every bearer request (not once per callback login, as it was before
+#: 2026-09-04), so a directory that says "analyst" about a module's last
+#: administrator produces a refusal on every single request that person
+#: makes. `admin`, `setup` and `bootstrap` all have a person behind them and
+#: are never deduplicated — an admin who tries twice was refused twice, and a
+#: security reviewer wants to see both attempts.
+_AUTOMATIC_SOURCES = frozenset({"idp"})
+
+#: How many of a person's recent `auth.module_role_*` events to look back
+#: through for the latest one concerning ONE module. A single call to
+#: `apply_group_map` can emit one event per module in the map, so a
+#: fixed-module scan has to see past the other modules' events in the same
+#: request; `Module` has two members, so 8 is several requests' worth of
+#: headroom rather than a guess.
+_ROLE_EVENT_LOOKBACK = 8
+
+
+def _latest_role_event(
+    session: Session, *, user_id: str, module: Module
+) -> tuple[str, dict] | None:
+    """`(event_type, payload)` of the most recent `auth.module_role_*` event
+    about `user_id` in `module`, or None.
+
+    Ordered by `seq` — the hash chain's total order — rather than by
+    `timestamp`, which can tie between two events written in the same
+    request.
+    """
+    rows = session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.event_type.like("auth.module_role_%"))
+        .where(AuditEvent.user_id == user_id)
+        .order_by(AuditEvent.seq.desc())
+        .limit(_ROLE_EVENT_LOOKBACK)
+    ).all()
+    for row in rows:
+        payload = row.payload or {}
+        if payload.get("module") == module.value:
+            return row.event_type, payload
+    return None
+
+
+def _refusal_is_news(
+    session: Session,
+    *,
+    user_id: str,
+    module: Module,
+    current_role: str,
+    attempted: str,
+    source: str,
+) -> bool:
+    """Whether this refusal is worth an `audit_events` row.
+
+    Always, for a source with a person behind it — see `_AUTOMATIC_SOURCES`.
+
+    For `idp`, only when the identical refusal is not already the standing
+    state: if the most recent role event about this person and module IS this
+    same refusal, nothing has changed since it was recorded and a second row
+    says nothing a reader did not already know. Without this, one wrong
+    `group_map` entry writes a row on every request that user makes, forever
+    — unbounded audit growth, and every one of those rows contends on the
+    single `audit_chain_head` row that gives the chain its total order.
+
+    Deliberately *not* perfect: a map that is fixed and later broken the same
+    way again is suppressed, because repairing it produces no event of its own
+    (`grant_module_role` is silent when the role already matches). The trade
+    is a knowingly-lost duplicate against a per-request write, and the
+    condition that matters is discoverable anyway — the role row and the group
+    map disagree, and both are readable. Any real change in between (a grant,
+    a change, a revoke, or a refusal of a different shape) makes the next
+    refusal news again, which is why this scans all `auth.module_role_*`
+    events and not only prior refusals.
+    """
+    if source not in _AUTOMATIC_SOURCES:
+        return True
+    latest = _latest_role_event(session, user_id=user_id, module=module)
+    if latest is None:
+        return True
+    event_type, payload = latest
+    return not (
+        event_type == LOCKOUT_REFUSED_EVENT
+        and payload.get("source") == source
+        and payload.get("attempted") == attempted
+        and payload.get("role") == current_role
     )
 
 
@@ -141,26 +240,51 @@ def _refuse_if_last_admin(
     actor_id: str | None,
     source: str,
 ) -> None:
-    """Lock, count, and raise `LastAdminError` (having audited the refusal)
-    if taking `current_role` away from `user_id` would leave `module` with
-    no administrator. A no-op unless `current_role` is ADMIN."""
+    """Raise `LastAdminError` (having audited the refusal, if it is news) if
+    taking `current_role` away from `user_id` would leave `module` with no
+    administrator. A no-op unless `current_role` is ADMIN.
+
+    **The lock is taken only on the path that WRITES.** An unlocked count runs
+    first, and the lock is acquired only if that count says a demotion would
+    be legal — the branch that then proceeds to change a row. Refusing on a
+    possibly-stale count is fail-closed: the worst it can do is refuse a
+    demotion that a moment later would have been allowed, which changes
+    nothing and locks nobody out. *Allowing* on a stale count is the unsafe
+    direction, and allowing still happens only after `_lock_module_admin_rows`
+    and a re-count behind it — so `tests/auth/test_lockout_concurrency.py`'s
+    two races are decided exactly as before.
+
+    That ordering matters because this function is now on a per-request path:
+    on SQLite `_lock_module_admin_rows` takes the single whole-database write
+    lock, and taking it on every request a misconfigured user makes would
+    serialize the whole install behind one bad `group_map` entry.
+    """
     if current_role != ModuleRole.ADMIN.value:
         return
-    _lock_module_admin_rows(session, module)
     if _other_admins(session, module=module, exclude_user_id=user_id) > 0:
-        return
-    record_event(
-        event_type="auth.module_role_lockout_refused",
+        _lock_module_admin_rows(session, module)
+        if _other_admins(session, module=module, exclude_user_id=user_id) > 0:
+            return
+    if _refusal_is_news(
+        session,
         user_id=user_id,
-        user_id_fk=actor_id,
-        payload={
-            "module": module.value,
-            "role": current_role,
-            "source": source,
-            "attempted": attempted,
-        },
-        session=session,
-    )
+        module=module,
+        current_role=current_role,
+        attempted=attempted,
+        source=source,
+    ):
+        record_event(
+            event_type=LOCKOUT_REFUSED_EVENT,
+            user_id=user_id,
+            user_id_fk=actor_id,
+            payload={
+                "module": module.value,
+                "role": current_role,
+                "source": source,
+                "attempted": attempted,
+            },
+            session=session,
+        )
     raise LastAdminError(LAST_ADMIN_DETAIL.format(module=module.value))
 
 
@@ -370,6 +494,7 @@ __all__ = [
     "ModuleRole",
     "LastAdminError",
     "LAST_ADMIN_DETAIL",
+    "LOCKOUT_REFUSED_EVENT",
     "grant_module_role",
     "revoke_module_role",
     "roles_for",
