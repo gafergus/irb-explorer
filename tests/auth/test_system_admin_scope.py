@@ -147,7 +147,7 @@ def system_admin(client_factory, seeded_users):
 #     `api/admin/__init__.py`'s system-admin parent, and a FastAPI child
 #     cannot loosen a parent's dependency. It takes both edits — downgrade
 #     the file's own gate AND move `retention_router` onto
-#     `staffing_router` — and then this block catches it. Verified the same
+#     `any_admin_router` — and then this block catches it. Verified the same
 #     way. Recorded because "one edit is not enough" is a real property of
 #     the double declaration, not an accident, and a reader who tries the
 #     obvious mutation and sees green should know why.
@@ -194,7 +194,7 @@ def test_a_single_module_admin_is_refused_the_same_way(irb_admin, consent_admin)
 # --- what a module admin CAN still reach, on purpose -------------------------
 #
 # Mutation that must break this block: mount `users_router` on `router`
-# instead of `staffing_router` in `api/admin/__init__.py`. The staffing test
+# instead of `any_admin_router` in `api/admin/__init__.py`. The staffing test
 # then answers 403 — a module admin who cannot name their own module's
 # analysts is not an administrator of it.
 
@@ -210,9 +210,15 @@ def test_a_module_admin_still_reaches_the_users_screen(consent_admin):
 
 
 def test_an_irb_review_admin_still_reaches_irb_reviews_own_content(irb_admin):
-    """The module-owned router is untouched by the split."""
-    assert irb_admin.get("/api/admin/audit/events").status_code == 200
+    """The module-owned router is untouched by the split.
+
+    The audit trail used to be witnessed here and moved to
+    `any_admin_router` when migration 0030 gave the rows a scope — WHO may
+    open it stopped being the question. What a caller sees through it is
+    `tests/auth/test_audit_scope_visibility.py`.
+    """
     assert irb_admin.get("/api/admin/kb/documents").status_code == 200
+    assert irb_admin.get("/api/admin/documents/removed").status_code == 200
 
 
 def test_a_consent_only_admin_still_cannot_staff_irb_review(
@@ -233,9 +239,9 @@ def test_a_consent_only_admin_still_cannot_staff_irb_review(
 @pytest.mark.parametrize(
     "path",
     [
-        "/api/admin/audit/events",
         "/api/admin/kb/documents",
         "/api/admin/documents/removed",
+        "/api/admin/learning/candidates",
     ],
 )
 def test_a_system_admin_reaches_a_module_they_hold_no_role_in(system_admin, path):
@@ -256,8 +262,14 @@ def test_a_system_admin_reaches_a_module_they_hold_no_role_in(system_admin, path
 
 def test_a_consent_only_admin_still_gets_the_404(consent_admin):
     """The rule itself, still in force for everyone below the tier — so the
-    three 200s above are the waterfall and not a deleted gate."""
-    assert consent_admin.get("/api/admin/audit/events").status_code == 404
+    three 200s above are the waterfall and not a deleted gate.
+
+    Not the audit trail any more: that surface admits any admin and filters
+    the rows, so a Consent-only admin gets a 200 there and sees Consent's
+    events. The 404 rule is about modules, and it still applies to the
+    routers that genuinely serve one module's content.
+    """
+    assert consent_admin.get("/api/admin/kb/documents").status_code == 404
     assert consent_admin.get("/api/admin/kb/documents").status_code == 404
     assert consent_admin.get("/api/admin/documents/removed").status_code == 404
 

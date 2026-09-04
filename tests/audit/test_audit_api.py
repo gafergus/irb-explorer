@@ -506,32 +506,41 @@ def test_export_capability_serves_the_pdf_cap_the_renderer_enforces(client):
 
 
 @pytest.mark.parametrize("path", ["events", "export-capability"])
-def test_someone_with_no_irb_review_role_gets_a_404(path):
-    """The audit trail moved behind `require_module_admin(Module.IRB_REVIEW)`
-    on 2026-09-04 — it is protocol content, so it is IRB Review's, not any
-    admin's (see `src/api/admin/audit.py` and
-    `tests/auth/test_install_admin_scope.py`).
+def test_someone_who_administers_nothing_is_refused_at_the_door(path):
+    """The gate is weak on purpose, and this is where "weak" stops.
 
-    404 rather than 403 is that gate's rule for someone holding no role in
-    the module at all: an error code should not confirm the surface exists.
-    This used to accept 401-or-403; asserting one exact code is the point,
-    since "some 4xx" would have been satisfied by the old install-wide gate
-    too and so would not have noticed the move either way.
+    The router asks `require_any_module_admin()`, because since migration
+    0030 the ROWS carry the module and `_filter` narrows them per caller —
+    "which rows are yours" is the real question, not "may you open the
+    screen". But a caller who administers nothing is still refused before any
+    of that runs, rather than being handed an empty page: a 200 with no rows
+    says "there is nothing here", which is a different and false statement.
+
+    403, not the 404 this answered while the router sat on
+    `require_module_admin(IRB_REVIEW)`. The 404 hid a module from someone
+    with no role in it; this surface belongs to no single module any more, so
+    there is no such secret to keep.
+
+    Mutation: drop `dependencies=` from `api/admin/audit.py`'s router. This
+    fails with 200 — and `visible_scopes` would have returned `[]`, so the
+    caller would see a plausible, empty audit trail.
     """
     client = TestClient(create_app())
-    assert client.get(f"/api/admin/audit/{path}").status_code == 404
+    assert client.get(f"/api/admin/audit/{path}").status_code == 403
 
 
 @pytest.mark.parametrize("path", ["events", "export-capability"])
 def test_an_irb_review_analyst_gets_a_403(path):
-    """The other side of the 404/403 split, which the old test could not
-    express at all: an analyst already knows IRB Review exists, so hiding it
-    from them buys nothing. They are refused, and told so.
+    """Membership is not administration, and reading the trail is the larger
+    privilege: an analyst works on studies, an admin reads the record of
+    every study in the module.
 
-    Mutation: swap the router's gate for `require_any_module_admin()` (the
-    old `require_install_admin`) — an analyst holds no admin role anywhere,
-    so that answers 403 as well and this passes, which is why the 404 test
-    above is the one that pins the move. Both are needed.
+    This is the half `visible_scopes` alone would not hold — it filters on
+    `role is ModuleRole.ADMIN`, so an analyst would get `[]` and an empty
+    page rather than a refusal, which reads as "nothing happened".
+
+    Mutation: change the router's gate to `require_module_member(
+    Module.IRB_REVIEW)`. This fails with 200.
     """
     from auth.dependency import AuthUser, get_current_user
     from auth.roles import Module, ModuleRole

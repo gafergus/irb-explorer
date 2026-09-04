@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from audit.chain import append_to_chain
+from audit.scope import scope_for_event_type
 from db.models import AuditEvent
 from db.session import SessionLocal
 
@@ -39,6 +40,15 @@ def record_event(
     ``AuditFilter.user`` OR-clause in audit/query.py meaningful, and the
     ``user_id_fk`` column in the CSV export non-empty — all three of which
     were built against a column no writer populated.
+
+    **`scope` is derived here and is deliberately not a parameter.** Which
+    module an event belongs to is a property of the event type, not of the
+    call site, and there are over a hundred call sites — a hundred chances to
+    pass the wrong one, with a failure mode (a row visible to people who
+    should not see it) that nobody reports because nobody sees it. Deriving it
+    at the one sanctioned writer means a new event type is classified in
+    `audit/scope.py` or the structural test fails; it cannot be classified
+    ad hoc, one caller at a time.
     """
     own_session = session is None
     s = session or SessionLocal()
@@ -49,6 +59,7 @@ def record_event(
             user_id=user_id,
             user_id_fk=user_id_fk,
             payload=payload or {},
+            scope=scope_for_event_type(event_type),
         )
         # The hash covers id and timestamp, so both must be settled BEFORE
         # chaining — SQLAlchemy would otherwise assign them at flush time and

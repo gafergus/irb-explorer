@@ -55,13 +55,17 @@ back onto this endpoint, so `tests/auth/test_system_admin_scope.py` pins each
 direction separately.
 
 Governance note (audit trail): changes made here are recorded as
-``settings.changed`` in the audit trail, and since 2026-09-04 that trail is
-readable only by an **IRB Review** admin (`api/admin/audit.py`, gated on
-:func:`require_module_admin`).  So a Consent-only admin can change this
-install's LLM provider or storage backend and cannot then read the log of
-having done so.  That asymmetry is known and deliberate-for-now — it is the
-``OPEN-AUDIT-SCOPE`` marker in `api/admin/audit.py`, whose fix (tagging each
-event with the module that produced it) needs a migration.
+``settings.changed``, which `audit/scope.py` scopes to ``install`` — readable
+by the system administrator who made the change, and by nobody below that
+tier.  Nothing here is reachable without that tier anyway, so the two now
+agree; before migration 0030 the whole trail belonged to IRB Review and they
+did not, which is what ``OPEN-AUDIT-SCOPE`` recorded.
+
+The residue, stated so it is not rediscovered as a bug (product owner,
+2026-09-04): a module admin cannot see that somebody changed the LLM model
+their reviews run on.  ``llm.*`` is install-scoped because the same gateway
+serves branding vision calls.  If that becomes a real complaint the fix is a
+third scope (install-config vs install-identity), not a widening of this one.
 
 Governance note (telemetry): PUT /settings/telemetry accepts ONLY
 ``export_enabled``.  Consent fields (``data_rights_consent``,

@@ -371,7 +371,7 @@ def test_a_module_admin_cannot_grant_themselves_the_tier(
     """The escalation the whole tier exists to close, stated as an endpoint.
 
     An admin of BOTH modules is refused by the router before the route runs.
-    Mutation: mount `system_admins_router` on `staffing_router`. This answers
+    Mutation: mount `system_admins_router` on `any_admin_router`. This answers
     200 and module admin becomes a self-service path to running the install.
     """
     caller = client_factory(
