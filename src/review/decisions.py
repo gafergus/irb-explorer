@@ -43,6 +43,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
 from db.models import (
     Finding,
@@ -172,7 +173,8 @@ def decide_finding(
     `signal.suggestion_dispositioned` event, and evaluates review completion.
 
     `user_id` rides the audit events (free-form actor string); `user_id_fk`
-    is the `users.id` FK stored on the finding row.
+    is the `users.id` stored on the finding row, beside the display-name
+    snapshot taken here (see attribution.py).
 
     The caller owns the commit — this function only flushes, so the returned
     `Finding` carries fresh state but nothing is durable until commit.
@@ -201,6 +203,7 @@ def decide_finding(
     finding.status = _ACTION_TO_STATUS[action].value
     finding.analyst_reason_code = reason_code
     finding.analyst_user_id = user_id_fk
+    finding.analyst_user_name = actor_display_name(session, user_id_fk)
     finding.analyst_decided_at = now
     if action is FindingAction.MODIFY:
         finding.modified_text = modified_text
@@ -294,6 +297,7 @@ def reopen_finding(
     finding.status = FindingStatus.PENDING.value
     finding.analyst_reason_code = None
     finding.analyst_user_id = None
+    finding.analyst_user_name = None
     finding.analyst_decided_at = None
     # `modified_text` and `clarification_request` are deliberately KEPT. An
     # analyst reopening a finding to adjust their wording should not have to

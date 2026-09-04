@@ -38,6 +38,35 @@ their own module's reviews made, since the same gateway serves branding vision
 calls and the prefix cannot be split without abandoning "scope is the prefix".
 If that becomes a real complaint the fix is a third scope (install-config vs
 install-identity), not a widening of this one.
+**v0.8.2 — Attribution is a snapshot, not a join (2026-09-04, branch
+`feat/identity-and-module-roles`).** §16.11 is new; the `--reset-admin` entry
+in §16.10 is closed.
+
+Fourteen tables named an actor with a foreign key to `users.id` and nothing
+else, which made a user undeletable: `--reset-admin`, the documented
+forgotten-password recovery, raised `IntegrityError` on any install where the
+admin had used the app, and there was no per-user delete anywhere in the
+product for the same reason. **A person could be demoted but never removed.**
+
+The product owner's decision: snapshot the acting identity onto the record at
+write time — **id AND display name** — rather than relying on a live foreign
+key. Migration 0031 adds a `*_name` column beside every actor id, backfills it
+from the `users` rows that exist, and **drops the foreign key from the id**.
+Dropped rather than `ON DELETE SET NULL` or `CASCADE`, because all three
+things an FK can do on delete are wrong for attribution: RESTRICT is the bug,
+CASCADE destroys the review record, SET NULL erases who made it. The id has to
+survive the account, and an FK is precisely the claim that it cannot.
+
+Four FKs to `users.id` stay, and the distinction is the design: `user_sessions`,
+`user_module_roles.user_id`, `system_admins.user_id` and
+`super_admin_grants.user_id` are not attribution — each row IS a live access
+grant, and access must not outlive the person. Deleting a user deletes them.
+
+`audit_events.user_name` is covered by the hash chain, appended to the hashed
+material only when it has a value so that every row written before the column
+existed still verifies. The redacted export pseudonymises it alongside
+`user_id` and `user_id_fk`: a display name identifies a person more directly
+than the uuid beside it.
 
 **v0.8.1 — A system administrator tier, distinct from module admin
 (2026-09-04, branch `feat/identity-and-module-roles`).** §16.2a is new; §16.4
@@ -178,7 +207,8 @@ rather than fixed — `--reset-admin` still raises `IntegrityError` on any
 install whose admin has actually used the app, because seven pre-0028 tables
 FK to `users.id` and none cascade. Its scope is wider than that one command:
 there is no per-user delete anywhere in the product, so **a person can be
-demoted but never removed** (§16.10).
+demoted but never removed** (§16.10). *(Closed the same day by v0.8.2 —
+migration 0031 replaced those FKs with attribution snapshots; §16.11.)*
 
 **v0.7.0 — Final SME answer packet applied; review cycle closed
 (2026-08-15).** The subject-matter reviewers returned the last answer
@@ -1711,9 +1741,12 @@ the install. `_an_admin_already_exists` asking it could therefore only add a
 false positive — a row that reads "administrator" and confers nothing — and
 that false positive keeps the bootstrap promotion shut on an install with **no
 working administrator**, the exact lockout bootstrap exists to prevent.
-Combined with there being no per-user delete anywhere in the product (§16.10),
-the standing consequence is that **a person can be demoted but never removed**,
-and their stale `role='admin'` outlives the access it once described.
+Until 2026-09-04 that combined with there being no per-user delete anywhere in
+the product to mean **a person could be demoted but never removed**, their
+stale `role='admin'` outliving the access it once described. Migration 0031
+(§16.11) removed the schema-level half of that: a user row can now be deleted
+without destroying the record of what they did. The stale column is unchanged
+and still confers nothing.
 
 `users` otherwise keeps `subject_id` (the IdP's stable `sub`), `email`,
 `display_name`, `institution`, `created_at`, `last_login_at`.
@@ -2236,23 +2269,69 @@ module-scoped roles; it now reads as "both hold `irb_review:admin`".)*
 - **Whether the reviewer/admin distinction returns.** Reversed by the
   product owner 2026-09-03 (§16.3); it is the SMEs' question, and it goes
   back to them as a decision, not a defect.
-- **`--reset-admin` is broken on any install that has been used.**
-  `src/desktop/main.py::_reset_admin` deletes `user_sessions`,
-  `super_admin_grants`, `user_module_roles`, then `users` — which covers
-  what migration 0028 added but not what predates it.
-  `Submission.analyst_user_id_fk`, `Finding.analyst_user_id`,
-  `Determination.decided_by`, `KBDocument.uploaded_by`,
-  `JurisdictionalCheck.analyst_user_id`,
-  `TriageClassification.analyst_user_id` and `AuditEvent.user_id_fk` all FK
-  to `users.id`, none cascade, and SQLite runs `PRAGMA foreign_keys=ON`, so
-  the delete raises `IntegrityError`. Reproduced 2026-09-04 against a copy
-  of a real populated database. **Deliberately not fixed on this branch:**
-  the fix requires deciding what happens to a submission whose analyst is
-  deleted — null the attribution, reassign it, or refuse the reset — and
-  attribution on human-subjects review records is a product decision, not
-  engineering's. It is specifically *not* fixable by adding
-  `ondelete="CASCADE"`, which would let a routine user delete on a
-  Postgres institutional deploy silently take review attribution with it.
+- **`--reset-admin` — CLOSED 2026-09-04 by migration 0031 (§16.11).** It
+  raised `IntegrityError` on any install that had been used, because seven
+  pre-0028 tables FK'd `users.id` and none cascaded. The question that kept it
+  open — what happens to a submission whose analyst is deleted — was answered
+  by the product owner: neither null it nor cascade it, *snapshot* it. The
+  record keeps the analyst's id and the display name it resolved to, the FK is
+  gone, and `tests/desktop/test_reset_admin.py` proves the reset on a database
+  seeded with real work first. What remains open is the *product surface*:
+  there is still no per-user delete endpoint. The schema no longer refuses one
+  — see §16.11 for what such an endpoint has to delete.
+
+### 16.11 Attribution is a snapshot, not a join
+
+**The rule.** A column that names WHO did something stores two values, written
+together at the moment of the action: the acting `users.id` and the display
+name that id resolved to *then*. `attribution.py` is the only place that
+resolves one (`actor_display_name` on write, `attributed_name` on read, with
+`display_name_of`'s fallback order — display name, username, email, id — used
+identically by the migration's backfill SQL so a backfilled row and a
+freshly-written one never disagree). It lives at the top of `src/` rather than
+under `auth/` because `audit/log.py` needs it and `auth/__init__` imports
+`auth.roles`, which imports `audit/log.py`.
+
+**Why the foreign key had to go.** An FK is a standing claim that the
+referenced row still exists. Every way of honouring that claim when a person
+is deleted is wrong for a review record: RESTRICT refuses the delete (the
+defect), CASCADE deletes the finding, SET NULL keeps the finding and erases
+who made it. The snapshot is the record; a join to `users` is a convenience
+that may return nothing. `tests/attribution/test_snapshots.py` holds the rule
+structurally — the set of FKs to `users.id` in the ORM must be exactly the four
+access ones — so a new actor column declared the old way fails rather than
+reintroducing the defect quietly.
+
+**The four that stay.** `user_sessions.user_id`,
+`user_module_roles.user_id`, `system_admins.user_id`,
+`super_admin_grants.user_id`. Each row IS a live access grant. Access must not
+outlive the account, so those FKs are doing exactly the job an FK is for: a
+delete that forgets to take somebody's access away is refused.
+
+**What a per-user delete has to do**, whenever that endpoint is built: delete
+those four sets of rows for the user, then the `users` row. Nothing else. Not
+`ON DELETE CASCADE` on the schema — a cascade written for a desktop reset
+would silently apply to an institutional Postgres deploy where a routine
+offboarding must not take a role grant, a vendor elevation, or (worse) a
+review record with it. `desktop/main.py::_reset_admin` is the one caller that
+does this today, unconditionally, for every user.
+
+**The audit trail's copy.** `audit_events.user_name` is resolved inside
+`record_event` from `user_id_fk`, so no call site had to learn a new argument.
+It is hashed with the row, but appended to the hashed material **only when it
+has a value**: appending an empty field unconditionally would have changed the
+material of every row written before migration 0031 and made a tamper-evident
+table report tampering that never happened. A name that is present is
+therefore covered — blank it or rewrite it and verification fails — while
+history stays verifiable. It is in `redact.py`'s `_IDENTITY_COLUMNS`, so a
+redacted export pseudonymises it (correlation preserved) rather than shipping
+every actor's real name in a file that says it was redacted.
+
+**Reads prefer the snapshot.** The determination letter's signature
+(`letters/generator._analyst_name`), the removed-documents screen, the vendor
+grant list and the elevation banner all read the `*_name` column first and
+fall back to the live row only for pre-0031 rows. Display must not depend on
+the `users` row existing — that is the whole point.
 
 ## 17. Admin Panel + Encrypted Settings Store
 

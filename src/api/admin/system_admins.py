@@ -62,6 +62,10 @@ class SystemAdminOut(BaseModel):
     email: str
     display_name: str | None
     granted_by: str | None
+    #: The granter's name as it was when they made the grant (the attribution
+    #: snapshot). Not joined from `users`: the person who granted this may
+    #: have left, and "granted by <uuid>" is not an answer.
+    granted_by_name: str | None
     granted_at: datetime
 
 
@@ -85,6 +89,7 @@ def list_system_admins() -> list[SystemAdminOut]:
                 email=user.email,
                 display_name=user.display_name,
                 granted_by=grant.granted_by,
+                granted_by_name=grant.granted_by_name,
                 granted_at=grant.granted_at,
             )
             for grant, user in rows
@@ -118,6 +123,7 @@ def put_system_admin(
             email=user.email,
             display_name=user.display_name,
             granted_by=row.granted_by,
+            granted_by_name=row.granted_by_name,
             granted_at=row.granted_at,
         )
         session.commit()

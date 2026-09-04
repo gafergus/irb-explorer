@@ -18,6 +18,7 @@ import yaml
 from jinja2 import Environment
 from sqlalchemy.orm import Session
 
+from attribution import attributed_name
 from config import get_settings
 from corpus.loader import SectionNotFound, citation_label, load_section
 from db.models import (
@@ -25,7 +26,6 @@ from db.models import (
     DeterminationLetter,
     Study,
     Submission,
-    User,
 )
 from letters.stipulation_conventions import Stipulation as StipView
 from letters.stipulation_conventions import render_stipulations
@@ -87,11 +87,15 @@ def _validate_citations(det: Determination) -> None:
 
 
 def _analyst_name(session: Session, det: Determination) -> str:
-    if det.decided_by:
-        user = session.get(User, det.decided_by)
-        if user:
-            return user.display_name or user.email
-    return "IRB Analyst"
+    """Who signs the letter.
+
+    The snapshot written when the outcome was chosen comes first, and the
+    live ``users`` row is only the fallback: a determination letter must
+    still name the analyst who made the determination after that person has
+    left the institution and their account is gone. "IRB Analyst" is the last
+    resort, for a determination recorded before there were user accounts.
+    """
+    return attributed_name(det.decided_by_name, session, det.decided_by) or "IRB Analyst"
 
 
 def build_tokens(

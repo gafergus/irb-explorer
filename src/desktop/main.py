@@ -257,56 +257,36 @@ def _reset_admin(data_dir: Path) -> int:
 
     Deletes in FK order: ``user_sessions``, then ``super_admin_grants``,
     ``system_admins`` (migration 0029) and ``user_module_roles``
-    (migration 0028), then ``users``. Those three are
-    load-bearing as of those migrations, not defensive — SQLite runs
-    ``PRAGMA foreign_keys=ON`` (db/session.py) and neither FK to ``users.id``
-    cascades, so ``delete(User)`` alone now raises ``IntegrityError`` the
-    moment either table holds a row. ``user_module_roles`` always does for a
-    desktop admin: ``create_local_admin`` grants ``irb_review:admin`` AND the
-    system tier in the same transaction that creates the account, so this
-    path was broken for every install, not an edge case.
+    (migration 0028), then ``users``. Those four are load-bearing, not
+    defensive — SQLite runs ``PRAGMA foreign_keys=ON`` (db/session.py) and
+    none of the four FKs cascade, so ``delete(User)`` alone raises
+    ``IntegrityError`` the moment any of them holds a row.
+    ``user_module_roles`` always does for a desktop admin:
+    ``create_local_admin`` grants ``irb_review:admin`` AND the system tier in
+    the same transaction that creates the account.
 
     Explicit deletes here rather than ``ondelete="CASCADE"`` on the schema:
     this is the one call site that wipes every user unconditionally (a
     desktop reset, not a per-user delete), so saying so locally is clearer
-    than teaching the two tables to cascade a user delete everywhere else —
-    including a Postgres-backed institutional deploy, which never calls
-    this function and would very much not want a user delete to silently
-    take a role grant or a vendor elevation with it.
+    than teaching those tables to cascade a user delete everywhere else --
+    including a Postgres-backed institutional deploy, which never calls this
+    function and would very much not want a user delete to silently take a
+    role grant or a vendor elevation with it. The four rows are also the
+    right thing to delete: each one IS a live access grant, and access must
+    not outlive the account.
 
-    **KNOWN DEFECT — recorded 2026-09-04, deliberately not fixed here.**
-    This still raises ``IntegrityError`` on any install where the admin has
-    actually used the app. The four deletes above cover what migration 0028
-    added; they do not cover what predates it.
-    ``Submission.analyst_user_id_fk``, ``Finding.analyst_user_id``,
+    **What the analyst's work does, now that migration 0031 has landed.** It
+    stays exactly where it is. Every column that named the admin as an actor
+    -- ``Submission.analyst_user_id_fk``, ``Finding.analyst_user_id``,
     ``Determination.decided_by``, ``KBDocument.uploaded_by``,
     ``JurisdictionalCheck.analyst_user_id``,
-    ``TriageClassification.analyst_user_id`` and ``AuditEvent.user_id_fk``
-    all FK to ``users.id`` and none cascade, so ``delete(User)`` fails the
-    moment the admin has dispositioned a finding or signed a determination.
-    Reproduced against a copy of a real populated database.
-
-    Not fixed because the fix is not an engineering call: it requires
-    deciding what happens to a submission whose analyst is deleted — null
-    the attribution, reassign it, or refuse the reset outright — and
-    attribution on human-subjects review records is a product decision. Do
-    **not** resolve it by adding ``ondelete="CASCADE"`` to those columns: a
-    routine per-user delete on a Postgres institutional deploy would then
-    silently take review attribution with it, which is far worse than a
-    recovery path that refuses. See design.md §16.10.
-
-    **The scope is wider than this function.** That same FK fan-out is why
-    there is no per-user delete anywhere in the product — not in
-    ``api/admin/users.py``, not in the desktop app, nowhere. This is simply
-    the first caller to run into it. So the standing state of the system is:
-    **a person can be demoted but never removed.** ``revoke_module_role``
-    takes their access away for real (the row IS the access), and the
-    ``users`` row survives, carrying their attribution on every submission
-    and finding — and, because ``grant_module_role`` never mirrors into it, a
-    ``users.role`` that may still read ``admin`` while conferring nothing
-    (see ``auth/bootstrap.py``). Defensible for review records; an open
-    question for someone who has left the institution, and the same product
-    decision rather than a second one.
+    ``TriageClassification.analyst_user_id``, ``AuditEvent.user_id_fk`` and
+    the rest -- carries a display-name snapshot beside the id and no foreign
+    key, so this delete neither raises nor blanks anything. A finding still
+    says who made it; the letter still names the analyst who signed the
+    determination. That was the defect this docstring used to record: the
+    reset failed on every install where the admin had actually used the app,
+    which is every install where it matters.
     """
     from sqlalchemy import delete
 

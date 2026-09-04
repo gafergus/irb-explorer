@@ -175,6 +175,9 @@ class AuditEventOut(BaseModel):
     submission_id: str | None
     user_id: str | None
     user_id_fk: str | None
+    #: Attribution snapshot: who acted, named, as of the event. Survives the
+    #: deletion of the account `user_id_fk` points at.
+    user_name: str | None
     seq: int | None
     prev_hash: str | None
     row_hash: str | None
@@ -434,7 +437,9 @@ def export(
         # recompute to their stored digest — populating the column does not
         # invalidate history. Redaction-safe: `user_id_fk` is in
         # audit/redact.py's _IDENTITY_COLUMNS, so a redacted export
-        # pseudonymises it rather than shipping the raw user id.
+        # pseudonymises it rather than shipping the raw user id. The actor's
+        # NAME rides along too, resolved inside record_event and hashed with
+        # the row (see compute_row_hash) — also in _IDENTITY_COLUMNS.
         user_id_fk=current_user.id,
         payload={
             "format": format,

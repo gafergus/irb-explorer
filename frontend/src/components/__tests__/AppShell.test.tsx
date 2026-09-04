@@ -204,6 +204,9 @@ describe("AppShell", () => {
       id: "g1",
       user_id: "u1",
       granted_by: "u2",
+      // Deliberately null on THIS grant: it stands for a row written before
+      // migration 0031, and the users-list fallback is what has to answer.
+      granted_by_name: null,
       reason: "investigating a defect",
       granted_at: "2026-09-01T00:00:00Z",
       expires_at: "2026-09-04T17:00:00Z",
@@ -230,6 +233,37 @@ describe("AppShell", () => {
     const banner = await screen.findByRole("status");
     expect(banner).toHaveTextContent("dr.chen@uni.test");
     expect(banner).toHaveTextContent(/expires/i);
+  });
+
+  it("names the granter from the grant's own snapshot, not the users list", async () => {
+    // Mutation: drop the `mine.granted_by_name` branch from `useActiveGrant`
+    // — the banner falls back to the users list, which here does not contain
+    // u2 at all (that account is gone), and shows nothing.
+    const grant: VendorGrant = {
+      id: "g1",
+      user_id: "u1",
+      granted_by: "u2",
+      granted_by_name: "Dr. Chen",
+      reason: "investigating a defect",
+      granted_at: "2026-09-01T00:00:00Z",
+      expires_at: "2026-09-04T17:00:00Z",
+      revoked_at: null,
+      active: true,
+    };
+    mockFetchRoutes({
+      "/auth/me": baseUser({
+        module_roles: { irb_review: "admin" },
+        is_system_admin: true,
+        is_super_admin: true,
+      }),
+      "/app-info": APP_INFO,
+      "/vendor/grants": [grant],
+      "/admin/users": [],
+    });
+    renderWithProviders(<AppShell />);
+
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("Dr. Chen");
   });
 
   it("shows no elevation banner for an ordinary, non-elevated caller", async () => {

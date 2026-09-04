@@ -1,3 +1,24 @@
+"""ORM models.
+
+**Attribution is a snapshot, not a join.** A column that names WHO did
+something -- ``Finding.analyst_user_id``, ``Determination.decided_by``,
+``KBDocument.uploaded_by``, ``AuditEvent.user_id_fk`` and their siblings --
+stores the acting ``users.id`` AND, beside it in a ``*_name`` column, the
+display name that id resolved to at the moment of the action (migration
+0031; written via ``attribution.py``). Those id columns carry NO
+foreign key: an FK is a standing claim that the referenced row still exists,
+and every way of satisfying one when a user is deleted (block, cascade, set
+null) destroys either the delete or the record of what that person did. The
+snapshot is the record; a join to ``users`` is a convenience that may return
+nothing.
+
+The four FKs to ``users.id`` that remain are not attribution -- they ARE the
+account: ``user_sessions``, ``user_module_roles.user_id``,
+``system_admins.user_id`` and ``super_admin_grants.user_id`` each say "this
+person currently has this access", and access must not outlive the person.
+Deleting a user deletes those rows (see ``desktop/main.py::_reset_admin``).
+"""
+
 from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
@@ -239,9 +260,9 @@ class Submission(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     analyst_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    analyst_user_id_fk: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id_fk: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
     # Denormalized mirror of TriageClassification.analyst_review_type;
     # decide_triage() is the sole writer (set together with triage_confirmed_at,
@@ -291,6 +312,8 @@ class Document(Base):
     removed_by_user_id: Mapped[str | None] = mapped_column(
         String(36), nullable=True
     )
+    #: Attribution snapshot for the id above — see the module docstring.
+    removed_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     removed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     submission: Mapped["Submission"] = relationship(back_populates="documents")
@@ -339,9 +362,9 @@ class AuditEvent(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
     user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    user_id_fk: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    user_id_fk: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     submission_id: Mapped[str | None] = mapped_column(
         ForeignKey("submissions.id"), nullable=True, index=True
     )
@@ -492,9 +515,9 @@ class JurisdictionalCheck(Base):
     analyst_reason_code: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
-    analyst_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     analyst_decided_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
@@ -558,9 +581,9 @@ class TriageClassification(Base):
     analyst_reason_code: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
-    analyst_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     analyst_decided_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
@@ -748,9 +771,9 @@ class Finding(Base):
     analyst_reason_code: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
-    analyst_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     analyst_decided_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
@@ -826,9 +849,9 @@ class UserModuleRole(Base):
     )
     module: Mapped[str] = mapped_column(String(32), nullable=False)
     role: Mapped[str] = mapped_column(String(16), nullable=False)
-    granted_by: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("users.id"), nullable=True
-    )
+    granted_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    granted_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -864,9 +887,9 @@ class SystemAdmin(Base):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id"), unique=True, index=True, nullable=False
     )
-    granted_by: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("users.id"), nullable=True
-    )
+    granted_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    granted_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -885,9 +908,9 @@ class SuperAdminGrant(Base):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id"), index=True, nullable=False
     )
-    granted_by: Mapped[str] = mapped_column(
-        String(36), ForeignKey("users.id"), nullable=False
-    )
+    granted_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    #: Attribution snapshot for the id above — see the module docstring.
+    granted_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
@@ -1009,9 +1032,9 @@ class Determination(Base):
     suggested_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
     rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
-    decided_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    decided_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    decided_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Bumps each time the PI resubmits in response to a Contingent determination.
     revision_cycle: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -1066,6 +1089,8 @@ class Stipulation(Base):
     adequacy_decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Plain column (no DB-level FK: added via SQLite ALTER); holds users.id.
     adequacy_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    adequacy_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     determination: Mapped["Determination"] = relationship(back_populates="stipulations")
@@ -1120,6 +1145,8 @@ class ClarificationLetter(Base):
     finding_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     confirmed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    confirmed_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     blob_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -1206,9 +1233,9 @@ class ElementFeedback(Base):
     rerun_llm_call_id: Mapped[str | None] = mapped_column(
         ForeignKey("llm_calls.id"), nullable=True
     )
-    analyst_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     retention_purged_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
@@ -1352,9 +1379,9 @@ class KBDocument(Base):
         ForeignKey("kb_documents.id"), nullable=True
     )
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    uploaded_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    uploaded_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    uploaded_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     chunks: Mapped[list["KBChunk"]] = relationship(
@@ -1473,16 +1500,16 @@ class ExampleCandidate(Base):
         Boolean, nullable=False, default=False
     )
     phi_gate_note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    reviewed_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    reviewed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    reviewed_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     review_reason_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     promoted_to: Mapped[str | None] = mapped_column(String(16), nullable=True)
     promoted_ref_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    created_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    created_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -1512,9 +1539,9 @@ class ExampleSet(Base):
     rendered_block: Mapped[str] = mapped_column(Text, nullable=False)
     example_count: Mapped[int] = mapped_column(Integer, nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    published_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    published_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    published_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
