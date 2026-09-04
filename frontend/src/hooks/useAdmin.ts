@@ -424,6 +424,12 @@ export function useActiveGrant(): { grantedBy: string; expiresAt: string } | und
   if (!me.data?.is_super_admin) return undefined;
   const mine = grants.data?.find((g) => g.user_id === me.data!.id && g.active);
   if (!mine) return undefined;
+  // The snapshot the grant carries answers this without a second query and
+  // without the granter's account still existing; the users-list join stays
+  // as the fallback for grants written before that column did.
+  if (mine.granted_by_name) {
+    return { grantedBy: mine.granted_by_name, expiresAt: mine.expires_at };
+  }
   const granter = users.data?.find((u) => u.id === mine.granted_by);
   if (!granter) return undefined;
   return { grantedBy: granter.email, expiresAt: mine.expires_at };

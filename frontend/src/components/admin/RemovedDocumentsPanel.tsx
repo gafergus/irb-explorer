@@ -95,7 +95,11 @@ export function RemovedDocumentsPanel() {
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
                 Removed {new Date(d.removed_at).toLocaleString()}
-                {d.removed_by_user_id ? ` by ${d.removed_by_user_id}` : ""}
+                {/* The snapshot first: the id is what the row joins on, but
+                 *  "by 9f3c..." names nobody, and the account may be gone. */}
+                {d.removed_by_name || d.removed_by_user_id
+                  ? ` by ${d.removed_by_name ?? d.removed_by_user_id}`
+                  : ""}
               </div>
               {d.removed_reason && (
                 <p className="mt-1 text-xs italic text-muted-foreground">

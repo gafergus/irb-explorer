@@ -381,7 +381,13 @@ REVIEWED_INDIRECT_PAYLOAD_SITES = frozenset(
 )
 
 #: Row-level columns that identify a person.
-_IDENTITY_COLUMNS = ("user_id", "user_id_fk")
+#:
+#: `user_name` (migration 0031's attribution snapshot) is here because a
+#: display name identifies a person more directly than the uuid beside it
+#: does: leaving it out would have made the redacted export name every actor
+#: it was pseudonymising. Pseudonymised rather than dropped, like the other
+#: two, so correlation survives — the same actor still hashes the same.
+_IDENTITY_COLUMNS = ("user_id", "user_id_fk", "user_name")
 
 #: --- The export MANIFEST's copy of the filter -------------------------------
 #:

@@ -3335,6 +3335,8 @@ export interface components {
             removed_at: string;
             /** Removed By User Id */
             removed_by_user_id: string | null;
+            /** Removed By Name */
+            removed_by_name: string | null;
             /** Removed Reason */
             removed_reason: string | null;
             /** Retention Purged At */
