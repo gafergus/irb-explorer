@@ -155,13 +155,19 @@ def delete_idp_user(subject_id: str) -> IdpUser | None:
     """Remove a person from the directory, or `None` if there is no such
     person. Purely a directory edit -- any `users` row the app already
     provisioned from an earlier sign-in is untouched, on the same table
-    separation the module docstring describes."""
+    separation the module docstring describes. So is any `user_sessions`
+    row already open for them: there is no back-channel logout, so they
+    keep app access until that session expires on its own, and are refused
+    only at their *next* login (`authenticate_idp_user` finds no row) --
+    the same shape a real IdP with no back-channel logout has.
+    """
     with idp_session() as session:
         row = session.get(IdpUser, subject_id)
         if row is None:
             return None
         session.delete(row)
         session.commit()
+        session.expunge(row)
         return row
 
 

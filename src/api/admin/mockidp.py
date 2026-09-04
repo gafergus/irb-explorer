@@ -116,7 +116,7 @@ def add_directory_user(
         ) from exc
     record_event(
         event_type="mockidp.user_added",
-        user_id=current_user.email,
+        user_id=current_user.id,
         user_id_fk=current_user.id,
         payload={
             "subject_id": row.subject_id,
@@ -140,7 +140,7 @@ def remove_directory_user(
         )
     record_event(
         event_type="mockidp.user_removed",
-        user_id=current_user.email,
+        user_id=current_user.id,
         user_id_fk=current_user.id,
         payload={"subject_id": row.subject_id, "email": row.email},
     )

@@ -1,11 +1,33 @@
 """Without this screen, preparing a demo means editing SQLite by hand --
 which makes the mock a liability rather than an asset."""
 
+from urllib.parse import parse_qs, urlparse
+
 import pytest
 
 from auth.roles import Module, ModuleRole
 
 ADMIN = {Module.IRB_REVIEW: ModuleRole.ADMIN}
+
+
+def _sign_in(client, email: str, password: str) -> None:
+    """Walk the whole OIDC dance the browser walks, same helper
+    `tests/auth/test_first_run.py` and `tests/mockidp/test_oidc_roundtrip.py`
+    each define locally -- there is no shared conftest home for it, and this
+    file needs a real session, not the dependency-override shortcut
+    `mock_idp_client_as_admin` uses."""
+    start = client.get("/api/auth/login", follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    posted = client.post(
+        "/mock-idp/authorize",
+        data={"username": email, "password": password, "state": state},
+        follow_redirects=False,
+    )
+    code = parse_qs(urlparse(posted.headers["location"]).query)["code"][0]
+    done = client.get(
+        f"/api/auth/callback?code={code}&state={state}", follow_redirects=False
+    )
+    assert done.status_code in (302, 307), done.text
 
 
 def test_an_admin_can_add_a_directory_user(mock_idp_client_as_admin):
@@ -84,3 +106,80 @@ def test_deleting_a_directory_user_leaves_a_provisioned_app_user_untouched(
         app_user = s.query(User).filter_by(subject_id=subject_id).one_or_none()
         assert app_user is not None
         assert app_user.email == "already-signed-in@uni.test"
+
+
+def test_the_screen_404s_on_an_unconfigured_install(
+    client_factory, settings_store, monkeypatch
+):
+    """`AuthSettings.provider` defaults to "mock" -- that is the exact state
+    of an unconfigured customer install, not just an OIDC one. Every other
+    test in this file exercises `oidc` vs `mock`; none pins the default
+    (provider `mock`, `MOCK_IDP_ENABLED` unset) case, which is the one a
+    refactor of `_require_mock_provider` to read `AuthSettings.provider`
+    directly -- instead of going through `active_provider()`, which also
+    checks the env opt-in -- would silently break without the rest of the
+    suite noticing.
+
+    Explicitly false rather than delenv: pydantic-settings also reads the
+    developer's own `.env`, which `delenv` cannot reach, and process env
+    outranks it (same reasoning as
+    `test_oidc_roundtrip.py::test_without_the_env_opt_in_there_is_no_mock_idp`).
+    """
+    monkeypatch.setenv("MOCK_IDP_ENABLED", "false")
+    settings_store.put_auth_provider("mock")
+    c = client_factory(module_roles=ADMIN)
+
+    assert c.get("/api/admin/mock-idp/users").status_code == 404
+    assert (
+        c.post(
+            "/api/admin/mock-idp/users",
+            json={"email": "x@uni.test", "password": "pw", "groups": []},
+        ).status_code
+        == 404
+    )
+    assert c.delete("/api/admin/mock-idp/users/some-subject").status_code == 404
+
+
+def test_adding_a_duplicate_email_is_refused(mock_idp_client_as_admin):
+    body = {"email": "dup@uni.test", "password": "pw", "groups": []}
+    first = mock_idp_client_as_admin.post("/api/admin/mock-idp/users", json=body)
+    assert first.status_code == 201
+
+    second = mock_idp_client_as_admin.post("/api/admin/mock-idp/users", json=body)
+    assert second.status_code == 409
+
+    listed = mock_idp_client_as_admin.get("/api/admin/mock-idp/users").json()
+    assert [u["email"] for u in listed] == ["dup@uni.test"]
+
+
+def test_removing_a_directory_user_leaves_their_live_session_working_but_refuses_their_next_login(
+    mock_idp_client,
+):
+    """The `User` half of "removal does not revoke access" is pinned above;
+    this is the `user_sessions` half. No back-channel logout is a deliberate
+    mirror of a real IdP -- see the module docstring's "Symmetrically..."
+    paragraph and `src/mockidp/db.py::delete_idp_user`'s docstring."""
+    from mockidp.db import create_idp_user, delete_idp_user
+
+    row = create_idp_user(
+        subject_id="s-removed", email="removed@uni.test", password="pw", groups=[]
+    )
+    _sign_in(mock_idp_client, "removed@uni.test", "pw")
+    assert mock_idp_client.get("/api/auth/me").status_code == 200
+
+    deleted = delete_idp_user(row.subject_id)
+    assert deleted is not None
+
+    # No back-channel logout: the session the app already opened is a real
+    # `user_sessions` row, untouched by a directory edit.
+    assert mock_idp_client.get("/api/auth/me").status_code == 200
+
+    # But a fresh login is refused -- the directory no longer knows them.
+    start = mock_idp_client.get("/api/auth/login", follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    resp = mock_idp_client.post(
+        "/mock-idp/authorize",
+        data={"username": "removed@uni.test", "password": "pw", "state": state},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 401
