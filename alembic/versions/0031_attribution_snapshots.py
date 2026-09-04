@@ -1,7 +1,9 @@
 """Attribution snapshots: keep the record of what someone did after they are gone.
 
-Fourteen tables named an actor with a foreign key to ``users.id`` and nothing
-else. That made three things true at once, and only the first was intended:
+Fourteen foreign keys to ``users.id``, spread over thirteen tables, named an
+actor and nothing else (plus three columns that already held a ``users.id``
+with no constraint on it — see below, seventeen actor columns in all). That
+made three things true at once, and only the first was intended:
 
 1. A row could always be joined back to a live user.
 2. **A user could never be deleted.** ``desktop/main.py::_reset_admin`` -- the
@@ -44,8 +46,13 @@ The backfill can only record what is knowable now. A row whose actor was
 already deleted, or was never set, keeps a null name -- readers fall back to
 the live row and then to nothing (``attribution.py::attributed_name``).
 
+**``audit_events`` gets the column and NOT the backfill.** See
+:data:`_BACKFILL_EXCLUDED`. Writing a name onto an already-hashed audit row
+changes the material its stored ``row_hash`` was computed over, and the whole
+table stops verifying.
+
 Revision ID: 0031_attribution_snapshots
-Revises: 0029_system_admin
+Revises: 0030_audit_event_scope
 """
 
 from __future__ import annotations
@@ -81,6 +88,32 @@ ACTOR_COLUMNS: list[tuple[str, str, str, bool]] = [
     ("documents", "removed_by_user_id", "removed_by_name", False),
     ("clarification_letters", "confirmed_by", "confirmed_by_name", False),
 ]
+
+#: Tables that get the ``*_name`` column but MUST NOT have it backfilled.
+#:
+#: ``audit_events`` rows are hash-chained. ``audit/chain.py::compute_row_hash``
+#: appends ``user_name`` to the hashed material whenever it is truthy, so
+#: setting it on a row whose ``row_hash`` was computed WITHOUT it changes that
+#: row's material after the fact: ``verify_chain`` recomputes a different
+#: digest, reports ``ok=False`` at the first pre-0031 row, and every export
+#: from then on carries a manifest witnessing a broken chain. Nothing
+#: distinguishes that from tampering, which is the one thing the chain exists
+#: to tell apart.
+#:
+#: The cost of skipping is small and recoverable: a pre-0031 audit row keeps a
+#: null ``user_name`` and readers fall back to the live ``users`` row
+#: (``attribution.py::attributed_name``), exactly as they do for any row whose
+#: actor could not be resolved. Every row written after this migration carries
+#: its name INSIDE the hash, where blanking or rewriting it is detected.
+#:
+#: The alternative -- dropping ``user_name`` from the hashed material -- would
+#: buy a backfill at the price of leaving the attribution unprotected, which
+#: is the worse trade: an unverified name on an audit row is exactly the field
+#: someone rewriting history would want to change.
+#:
+#: Pinned by ``tests/audit/test_chain_migration.py::
+#: test_0031_does_not_break_the_chain_on_a_populated_table``.
+_BACKFILL_EXCLUDED = frozenset({"audit_events"})
 
 #: Same precedence as ``attribution.py::display_name_of``, in SQL, so a
 #: backfilled row and a freshly written one say the same thing.
@@ -151,6 +184,8 @@ def upgrade() -> None:
                     op.drop_constraint(name, table, type_="foreignkey")
 
     for table, id_col, name_col, _had_fk in ACTOR_COLUMNS:
+        if table in _BACKFILL_EXCLUDED:
+            continue
         conn.execute(
             sa.text(
                 f"UPDATE {table} SET {name_col} = "
