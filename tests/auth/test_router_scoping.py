@@ -217,7 +217,7 @@ _ROUTER_SCOPES = {
     # are what actually decide the files mounted under them, and every one of
     # those files declares its own gate a second time on top.
     "api/admin/__init__.py:router": "require_system_admin",
-    "api/admin/__init__.py:staffing_router": "require_any_module_admin",
+    "api/admin/__init__.py:any_admin_router": "require_any_module_admin",
     "api/admin/__init__.py:irb_router": "require_module_admin",
     # Install-wide: configuration, and each of these is authority over every
     # module's records in disguise.
@@ -229,12 +229,21 @@ _ROUTER_SCOPES = {
     "api/admin/vendor.py:router": "require_system_admin",
     "api/admin/system_admins.py:router": "require_system_admin",
     "web/brand_routes.py:admin_router": "require_system_admin",
-    # Staffing: the one surface a module admin must reach without
-    # administering the install. `users.py::_must_administer` decides per
-    # module which rows they may actually touch.
+    # Any admin may reach these; their CONTENT is then filtered per caller.
+    # `users.py::_must_administer` decides per module which rows they may
+    # touch, and `audit.py::_filter` binds the caller's visible scopes
+    # (migration 0030). A gate this weak is only defensible where something
+    # else narrows what comes back, so each entry names the thing that does.
+    # The audit trail is here after two moves in one day: install-wide (a
+    # Consent-only admin could export IRB Review's whole trail), then
+    # `require_module_admin` (fail-closed, and it locked the system admin out
+    # of their own configuration log), and now the gate that admits any admin
+    # with the rows filtered per caller. `tests/auth/test_audit_scope_
+    # visibility.py` is what makes that third position safe rather than a
+    # return to the first.
     "api/admin/users.py:router": "require_any_module_admin",
+    "api/admin/audit.py:router": "require_any_module_admin",
     # IRB Review's own content.
-    "api/admin/audit.py:router": "require_module_admin",
     "api/admin/documents.py:router": "require_module_admin",
     "api/admin/kb.py:router": "require_module_admin",
     "api/admin/kb.py:_context_router": "require_module_admin",
@@ -362,7 +371,7 @@ def test_each_ungated_router_that_is_mounted_is_mounted_under_a_gated_parent():
     install-wide router". A comment cannot keep that true, so this reads
     `api/admin/__init__.py`, resolves the import alias the router was bound
     to, and requires an `include_router` of exactly that alias on `router`,
-    `staffing_router` or `irb_router`.
+    `any_admin_router` or `irb_router`.
 
     Mutations, both of which must fail this:
       - comment out `router.include_router(mockidp_router)` — an ungated
@@ -397,9 +406,9 @@ def test_each_ungated_router_that_is_mounted_is_mounted_under_a_gated_parent():
             f"api/admin/__init__.py does not import `{name}` from `{module}`."
         )
         parents = mounts.get(alias, set())
-        assert parents and parents <= {"router", "staffing_router", "irb_router"}, (
+        assert parents and parents <= {"router", "any_admin_router", "irb_router"}, (
             f"{key} declares no admin gate of its own, so it must be mounted "
-            f"on `router`, `staffing_router` or `irb_router` in "
+            f"on `router`, `any_admin_router` or `irb_router` in "
             f"api/admin/__init__.py. "
             f"Found parents for `{alias}`: {parents or 'none'}"
         )

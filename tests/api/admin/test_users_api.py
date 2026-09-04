@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from api.admin import router as admin_router
-from api.admin import staffing_router
+from api.admin import any_admin_router
 from auth.roles import Module, ModuleRole, grant_module_role
 from db.models import AuditEvent, User, UserRole
 from db.session import SessionLocal
@@ -39,7 +39,7 @@ def app() -> FastAPI:
     """
     a = FastAPI()
     a.include_router(admin_router)
-    a.include_router(staffing_router)
+    a.include_router(any_admin_router)
     return a
 
 
