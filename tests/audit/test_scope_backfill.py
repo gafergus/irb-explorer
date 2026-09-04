@@ -167,11 +167,21 @@ def test_the_migration_and_the_live_table_do_not_contradict_each_other():
     done on the day it ran, not a live view. Requiring the two to stay equal
     would force every future module to edit a shipped migration, which is how
     history gets rewritten.
+
+    Compared per EVENT TYPE since `EVENT_SCOPES` stopped being keyed by
+    prefix (2026-09-04): every classified event type under a prefix the
+    migration backfills as `irb_review` must still be `irb_review`. That is
+    the same claim as before, expressed against the finer table — and it is
+    now able to catch a per-event-type entry that disagrees with the
+    migration's coarser sweep, which the prefix comparison could not see.
     """
     module = _migration()
-    for prefix in module._IRB_REVIEW_PREFIXES:
-        assert EVENT_SCOPES.get(prefix) == "irb_review", (
-            f"migration 0030 backfills {prefix!r} as irb_review, but "
-            f"src/audit/scope.py now calls it {EVENT_SCOPES.get(prefix)!r} — "
-            "the same event type would mean two different things in one table"
+    prefixes = set(module._IRB_REVIEW_PREFIXES)
+    for event_type, scope in EVENT_SCOPES.items():
+        if event_type.split(".", 1)[0] not in prefixes:
+            continue
+        assert scope == "irb_review", (
+            f"migration 0030 backfills {event_type!r} as irb_review, but "
+            f"src/audit/scope.py now calls it {scope!r} — the same event "
+            "type would mean two different things in one table"
         )

@@ -8,10 +8,19 @@ admin who should see it — or, if the fallback were ever flipped the other
 way, appears to a module admin who should not. Neither shows up as a bug
 report, so it has to show up as a red test.
 
-The scan is by AST, not by grep. `grep 'event_type="'` misses the two event
-types built dynamically (`deid.needs_human_review`, `mlpack.install_failed`)
-and both land on prefixes their siblings already cover — so a grep-built
-table looks complete and is complete by luck.
+The table is keyed by WHOLE event type since 2026-09-04, not by prefix. A
+prefix is not the smallest thing a new event can be: `admin` was classified
+`irb_review` on the strength of its one member, and every future `admin.*`
+event written in `src/api/admin/` — settings, vendor, mlpacks, system admins
+— would have inherited it silently, because the fail-closed fallback only
+protects a prefix NOBODY has classified.
+`test_a_new_event_type_under_a_classified_prefix_is_still_unclassified` is
+that hole, asserted closed.
+
+The scan is by AST, not by grep. `grep 'event_type="'` misses the 8 event
+types built dynamically across 6 call sites, and under the old prefix table
+every one of them landed on a prefix a sibling literal already covered — so
+a grep-built table looked complete and was complete by luck.
 """
 
 from __future__ import annotations
@@ -152,17 +161,17 @@ def test_every_event_type_in_src_has_a_scope():
     """A new event type must be CLASSIFIED before it can ship.
 
     Mutation: add `record_event(event_type="consent.form_signed", ...)`
-    anywhere in `src/` without adding `"consent"` to `EVENT_SCOPES`. This
-    fails naming the prefix. (That is also the sequencing note for whoever
-    ships the Consent shell: the first `consent.*` event and its
-    `EVENT_SCOPES` entry belong in the same commit. The failure is the guard
-    working, not a merge problem.)
+    anywhere in `src/` without adding it to `EVENT_SCOPES`. This fails naming
+    the event type. (That is also the sequencing note for whoever ships the
+    Consent shell: the first `consent.*` event and its `EVENT_SCOPES` entry
+    belong in the same commit. The failure is the guard working, not a merge
+    problem.)
     """
     found, _ = scan_event_types()
     assert found, "the scan found no event types at all — it is broken"
-    unclassified = sorted({e.split(".", 1)[0] for e in found} - set(EVENT_SCOPES))
+    unclassified = sorted(found - set(EVENT_SCOPES))
     assert not unclassified, (
-        "Audit event prefixes with no scope. Decide whether each belongs to a "
+        "Audit event types with no scope. Decide whether each belongs to a "
         "module or to the install, then add it to EVENT_SCOPES in "
         f"src/audit/scope.py: {unclassified}"
     )
@@ -171,17 +180,16 @@ def test_every_event_type_in_src_has_a_scope():
 def test_no_scope_entry_outlives_the_events_it_describes():
     """The other direction, so the table cannot quietly stop describing `src/`.
 
-    A prefix that no longer exists is a claim nobody checks, and the next
-    person reads it as evidence that some code somewhere emits it.
+    An event type that no longer exists is a claim nobody checks, and the
+    next person reads it as evidence that some code somewhere emits it.
 
-    Mutation: add `"consent": "consent"` to `EVENT_SCOPES` before any
-    `consent.*` event exists. This fails naming it.
+    Mutation: add `"consent.form_signed": "consent"` to `EVENT_SCOPES` before
+    any `consent.*` event exists. This fails naming it.
     """
     found, _ = scan_event_types()
-    emitted = {e.split(".", 1)[0] for e in found}
-    stale = sorted(set(EVENT_SCOPES) - emitted)
+    stale = sorted(set(EVENT_SCOPES) - found)
     assert not stale, (
-        "EVENT_SCOPES classifies prefixes nothing in src/ emits any more. "
+        "EVENT_SCOPES classifies event types nothing in src/ emits any more. "
         f"Remove them, or the table describes code that is gone: {stale}"
     )
 
@@ -261,10 +269,79 @@ def test_an_unknown_prefix_falls_closed_to_install():
     assert scope_for_event_type("nodots") == INSTALL_SCOPE
 
 
-def test_the_prefix_is_the_first_segment_not_a_substring():
-    """`study` must not classify `studywide.something`, and a longer event
-    type must still resolve on its first segment alone."""
+def test_the_lookup_is_the_whole_event_type_not_a_prefix():
+    """`study.created` must not classify `study.invented_tomorrow`.
+
+    Mutation: restore `EVENT_SCOPES.get(event_type.split(".", 1)[0], ...)` in
+    `scope_for_event_type`. The last two assertions fail.
+    """
     assert scope_for_event_type("study.created") == "irb_review"
     assert scope_for_event_type("review.finding_dispositioned") == "irb_review"
     assert scope_for_event_type("settings.changed") == INSTALL_SCOPE
     assert scope_for_event_type("studywide.created") == INSTALL_SCOPE
+    assert scope_for_event_type("study.invented_tomorrow") == INSTALL_SCOPE
+    assert scope_for_event_type("study") == INSTALL_SCOPE
+
+
+def test_a_new_event_type_under_a_classified_prefix_is_still_unclassified():
+    """The hole a prefix table could not close, named.
+
+    `admin.document_restored` is IRB Review's; `src/api/admin/` is also where
+    settings, vendor elevation, ML packs and system-admin grants live. Under
+    a prefix table the next `admin.*` event written there inherited
+    `irb_review` with no failing test, because fail-closed only protects a
+    prefix nobody classified — and `admin` WAS classified.
+
+    Mutation: key `EVENT_SCOPES` by prefix again. This fails, and so does
+    nothing else.
+    """
+    assert scope_for_event_type("admin.document_restored") == "irb_review"
+    assert scope_for_event_type("admin.vendor_grant_created") == INSTALL_SCOPE
+    assert scope_for_event_type("auth.system_admin_granted") == INSTALL_SCOPE
+
+
+def test_a_module_role_event_is_scoped_to_the_module_its_payload_names():
+    """The three staffing events a MODULE admin performs are readable by them.
+
+    Scoped to `install` these were unreadable by the only people who write
+    them, and a fixed module value would, the day Consent ships, show
+    Consent's staffing to IRB Review and hide it from Consent. The module is
+    a property of the row.
+
+    Mutation: drop `MODULE_FROM_PAYLOAD` from `scope_for_event`, or have it
+    read a key other than `module`. This fails; `scope_for_event_type` is
+    unchanged either way, so nothing else does.
+    """
+    from audit.scope import scope_for_event
+
+    for event_type in (
+        "auth.module_role_granted",
+        "auth.module_role_changed",
+        "auth.module_role_revoked",
+        "auth.module_role_lockout_refused",
+    ):
+        assert scope_for_event(event_type, {"module": "irb_review"}) == "irb_review"
+        assert scope_for_event(event_type, {"module": "consent"}) == "consent"
+        # Fail closed: no module named, none nameable.
+        assert scope_for_event(event_type, {}) == INSTALL_SCOPE
+        assert scope_for_event(event_type, None) == INSTALL_SCOPE
+        assert scope_for_event(event_type, {"module": ""}) == INSTALL_SCOPE
+        assert scope_for_event(event_type, {"module": 7}) == INSTALL_SCOPE
+
+
+def test_no_other_event_type_reads_its_scope_out_of_a_payload():
+    """`MODULE_FROM_PAYLOAD` is an exception list, and it must stay short.
+
+    Every other event type must answer the same for any payload, or the
+    structural table above stops describing what is written.
+
+    Mutation: add an event type to `MODULE_FROM_PAYLOAD` without a reason.
+    This fails naming it.
+    """
+    from audit.scope import MODULE_FROM_PAYLOAD, scope_for_event
+
+    assert MODULE_FROM_PAYLOAD <= set(EVENT_SCOPES)
+    for event_type in set(EVENT_SCOPES) - MODULE_FROM_PAYLOAD:
+        assert scope_for_event(event_type, {"module": "consent"}) == (
+            EVENT_SCOPES[event_type]
+        ), event_type

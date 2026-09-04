@@ -288,3 +288,65 @@ def test_every_source_value_reaches_the_payload_verbatim(source):
         session.commit()
 
     assert _role_events(user_id)[0].payload["source"] == source
+
+
+# ---------------------------------------------------------------------------
+# Scope: a module admin can read the record of staffing their own module
+# ---------------------------------------------------------------------------
+
+
+def test_a_staffing_event_is_scoped_to_the_module_it_names():
+    """The module admin who makes a grant must be able to read it back.
+
+    `require_any_module_admin` opens the Users screen to a module admin and
+    `api/admin/users.py::_must_administer` decides per module which rows they
+    may touch — so an IRB Review admin can staff IRB Review. Scoped to
+    `install` (which is where the whole `auth.` prefix sat until 2026-09-04)
+    the resulting event was readable by a system administrator only: the
+    person who performed the action could not see the record of it, nor of
+    anyone else's staffing of the module they administer.
+    `visible_scopes` filters on this column, so the scope IS the visibility.
+
+    Mutation: remove `auth.module_role_granted` (or `_changed`, `_revoked`)
+    from `MODULE_FROM_PAYLOAD` in `src/audit/scope.py`. This fails; the
+    grant, the payload and the chain are all unchanged, so nothing else does.
+    """
+    user_id = _user()
+    with SessionLocal() as session:
+        grant_module_role(
+            user_id, Module.IRB_REVIEW, ModuleRole.ANALYST, session=session
+        )
+        grant_module_role(
+            user_id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session
+        )
+        session.commit()
+
+    events = _role_events(user_id)
+    assert [e.event_type for e in events] == list(ROLE_EVENTS)
+    assert [e.scope for e in events] == [Module.IRB_REVIEW.value] * 2
+
+
+def test_a_staffing_event_scope_is_always_a_real_module():
+    """`audit/scope.py` cannot import `Module` (an import cycle — see its
+    docstring), so the spelling is asserted here instead.
+
+    A scope no `Module` has is matched by no reader: the row would be
+    invisible to everyone but a system administrator, which is fail-closed
+    but silent. This is what makes "the payload names the module" a checked
+    claim rather than a hope about payloads.
+
+    Mutation: have `grant_module_role` write `module.name` (`IRB_REVIEW`)
+    instead of `module.value` into the payload.
+    """
+    valid = {m.value for m in Module}
+    for module in Module:
+        user_id = _user(f"{module.value}@uni.test")
+        with SessionLocal() as session:
+            grant_module_role(
+                user_id, module, ModuleRole.ANALYST, session=session
+            )
+            session.commit()
+        events = _role_events(user_id)
+        assert events, module
+        assert events[-1].scope == module.value
+        assert events[-1].scope in valid

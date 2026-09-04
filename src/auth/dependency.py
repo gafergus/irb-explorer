@@ -115,11 +115,14 @@ class AuthUser(BaseModel):
         """Admin of *something* — the weakest admin claim in the system.
 
         This is what `is_install_admin` used to mean, under a name that says
-        so. It is the right question for exactly one surface: the Users
-        screen, where a module admin has to be able to staff their own module
-        and `api/admin/users.py::_must_administer` decides per module which
-        rows they may touch. It is NOT authority over the install; anything
-        install-wide asks :func:`require_system_admin` instead.
+        so. It is the right question only where the surface itself grants
+        nothing and a SECOND, per-module check decides what the answer is
+        worth — currently three of them: the Users screen, where
+        `api/admin/users.py::_must_administer` decides per module which rows
+        may be touched; the audit trail, where `visible_scopes` decides per
+        module which rows come back; and the admin shell they hang on. It is
+        NOT authority over the install; anything install-wide asks
+        :func:`require_system_admin` instead.
         """
         return self.is_system_admin or ModuleRole.ADMIN in self.module_roles.values()
 
@@ -418,16 +421,23 @@ def require_system_admin():
 def require_any_module_admin():
     """Admin of *something*, plus the system tier above it.
 
-    The old `require_install_admin`, kept for the one surface it was actually
-    right for and renamed so it can never again be mistaken for install-wide
-    authority: `GET /api/admin/users` and the module-role grant/revoke routes
-    beside it. A module admin has to be able to staff their own module, and
-    `api/admin/users.py::_must_administer` is what decides, per module, which
-    rows they may touch — this only gets them through the door.
+    The old `require_install_admin`, renamed so it can never again be
+    mistaken for install-wide authority. It gets somebody through a door and
+    decides nothing beyond that, so it is only ever half a gate: every
+    surface behind it must carry its own per-module check.
 
-    A gate this weak belongs on nothing else. If a surface's *content* is
-    install-wide, or reads one module's records, it wants
-    :func:`require_system_admin` or :func:`require_module_admin` instead.
+    Three surfaces do. `GET /api/admin/users` and the module-role
+    grant/revoke routes beside it — a module admin has to be able to staff
+    their own module, and `api/admin/users.py::_must_administer` decides per
+    module which rows they may touch. The audit trail
+    (`api/admin/audit.py`) — `visible_scopes` decides per module which rows
+    come back, and `audit_events.scope` is what it filters on. And the admin
+    shell those hang on (`api/admin/__init__.py`).
+
+    A gate this weak belongs on nothing that lacks that second check. If a
+    surface's *content* is install-wide, or reads one module's records with
+    nothing narrowing it, it wants :func:`require_system_admin` or
+    :func:`require_module_admin` instead.
     """
 
     def _dep(
