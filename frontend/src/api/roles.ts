@@ -29,6 +29,48 @@ export const MODULE_LABELS: Record<Module, string> = {
   consent: "Consent",
 };
 
+/** Where each module's console lives, for the two places (`AppShell`,
+ *  `LandingPage`) that turn `module_roles` into a link. A module missing
+ *  here (Consent, in this branch — no frontend surface exists yet) is
+ *  simply not linked, rather than linked to a page that doesn't exist. This
+ *  is *not* a second "which modules exist" list: `Module`'s two values are
+ *  that list, and a caller holding a role in a module absent from this map
+ *  still has it — nav just has nowhere to send them yet. */
+export const MODULE_ROUTES: Partial<Record<Module, string>> = {
+  irb_review: "/studies",
+};
+
+export interface NavItem {
+  module: Module;
+  to: string;
+  label: string;
+}
+
+/**
+ * The module-scoped half of nav, as data: one item per module the caller
+ * holds *any* role in, resolved against `routes` (defaults to the real
+ * `MODULE_ROUTES`, but callers may pass a synthetic map — see
+ * `components/__tests__/AppShell.test.tsx`'s `useNav` block — so the "is
+ * this genuinely driven by module_roles, not a hardcoded list" property is
+ * provable independent of which modules currently ship a page).
+ *
+ * Deliberately does not know about "Documentation" or "Administration" —
+ * those are install-wide, not module-scoped, and stay the caller's problem
+ * (`AppShell`, `LandingPage`'s `ConsoleNav`).
+ */
+export function navItemsForModules(
+  moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
+  routes: Partial<Record<Module, string>> = MODULE_ROUTES,
+): NavItem[] {
+  const modules = Object.keys(moduleRoles ?? {}) as Module[];
+  const items: NavItem[] = [];
+  for (const module of modules) {
+    const to = routes[module];
+    if (to) items.push({ module, to, label: MODULE_LABELS[module] });
+  }
+  return items;
+}
+
 /** This session's role in `module`, or `null` if it has none (not a member,
  *  or `/auth/me` hasn't resolved yet). */
 export function useModuleRole(module: Module): ModuleRole | null {

@@ -28,6 +28,7 @@ import type {
   VendorGrant,
   VendorGrantRequest,
 } from "@/api/admin";
+import { isInstallAdmin } from "@/api/admin";
 
 const ADMIN = "/api/admin";
 const AUTH = "/api/auth";
@@ -257,12 +258,15 @@ export function useRevokeVendorAccess() {
  *
  * `granted_by` on the grant is a `users.id`; resolved to the email people
  * actually recognise against the same user list the Users tab already shows,
- * rather than adding a second lookup endpoint for one string.
+ * rather than adding a second lookup endpoint for one string. Until that
+ * resolution has actually happened, this returns `undefined` rather than
+ * the raw id — `<ElevatedBanner>` should never show an internal identifier
+ * in place of a name, even for the brief window before the users query
+ * resolves.
  */
 export function useActiveGrant(): { grantedBy: string; expiresAt: string } | undefined {
   const me = useCurrentUser();
-  const installAdmin =
-    !!me.data && Object.values(me.data.module_roles ?? {}).includes("admin");
+  const installAdmin = !!me.data && isInstallAdmin(me.data);
   const grants = useQuery({
     queryKey: ["admin", "vendor", "grants"],
     queryFn: async () =>
@@ -279,7 +283,8 @@ export function useActiveGrant(): { grantedBy: string; expiresAt: string } | und
   const mine = grants.data?.find((g) => g.user_id === me.data!.id && g.active);
   if (!mine) return undefined;
   const granter = users.data?.find((u) => u.id === mine.granted_by);
-  return { grantedBy: granter?.email ?? mine.granted_by, expiresAt: mine.expires_at };
+  if (!granter) return undefined;
+  return { grantedBy: granter.email, expiresAt: mine.expires_at };
 }
 
 export function useRunRetentionSweep() {
