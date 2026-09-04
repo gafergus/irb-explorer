@@ -17,6 +17,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+# `audit.scope` deliberately imports nothing from `src/` (see its docstring),
+# so this direction is safe and there is one spelling of "install" in the
+# codebase rather than a literal here and a constant there.
+from audit.scope import INSTALL_SCOPE
+
 
 class Base(DeclarativeBase):
     pass
@@ -342,6 +347,22 @@ class AuditEvent(Base):
     )
     event_type: Mapped[str] = mapped_column(String(64), index=True)
     payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # --- module scope (migration 0030) ---
+    # Which module's records this row belongs to — a `Module` value, or the
+    # literal `install` for rows no module owns. A string rather than an FK or
+    # an enum: `install` is not a module and has no row to point at, and the
+    # set has to be able to grow with the modules without a migration per
+    # module. Assigned at the one chokepoint that writes rows
+    # (audit/log.py::record_event) from the event-type prefix; see
+    # audit/scope.py for the table and why the fallback is `install`.
+    #
+    # NOT part of the hash chain. `compute_row_hash` does not read it, which
+    # is what let 0030 add it without invalidating every row written before
+    # it — pinned by tests/audit/test_scope_column.py.
+    scope: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=INSTALL_SCOPE, index=True
+    )
 
     # --- tamper-evidence chain (migration 0018) ---
     # seq gives the chain its total order; row_hash chains to prev_hash.
