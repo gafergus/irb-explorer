@@ -27,6 +27,18 @@ class AuditFilter(BaseModel):
     user: str | None = None
     payload_contains: str | None = None
     max_seq: int | None = None
+    scopes: list[str] | None = None
+    # `scopes` is not analyst-facing either, and unlike every other field here
+    # it is never read off the query string: `api/admin/audit.py::_filter`
+    # sets it from the authenticated user. It is the access rule, expressed as
+    # a filter, and it rides the shared AuditFilter so that browse, summary,
+    # facets and all three export formats inherit it BY CONSTRUCTION — the
+    # same reason this module exists at all. Gating only `/export` would move
+    # the hole rather than close it, because browse returns the same payloads
+    # one page at a time.
+    #
+    # `None` means unrestricted and `[]` means nothing — see build_query for
+    # why that distinction is load-bearing rather than pedantic.
     # Note: max_seq is not an analyst-facing filter — it is the upper chain
     # bound the export route pins itself to, so the manifest's head_hash /
     # row_count and the rows actually written describe the same instant even
@@ -40,6 +52,13 @@ def build_query(filt: AuditFilter) -> Select:
     """Newest-first query for ``filt``. No pagination applied."""
     stmt = select(AuditEvent)
 
+    # `is not None`, NOT a truthiness test. An empty list is a real answer —
+    # "this caller may see nothing" — and `if filt.scopes:` would read it as
+    # "no scope filter at all" and hand the whole table to precisely the
+    # caller entitled to none of it. `in_([])` renders as a false predicate,
+    # which is the right answer for an empty list.
+    if filt.scopes is not None:
+        stmt = stmt.where(AuditEvent.scope.in_(filt.scopes))
     if filt.start is not None:
         stmt = stmt.where(AuditEvent.timestamp >= filt.start)
     if filt.end is not None:

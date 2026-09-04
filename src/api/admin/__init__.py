@@ -16,11 +16,14 @@ habit. `tests/auth/test_router_scoping.py` holds that line.
 - **A module** — the knowledge base, the learning loop, removed documents and
   the audit trail are IRB Review's own content, so they ask for admin of that
   module (:func:`require_module_admin(Module.IRB_REVIEW)`).
-- **Staffing** — the Users screen is the one surface a module admin must
-  reach without administering the install, because somebody has to be able to
-  name their own module's analysts. It asks
-  :func:`require_any_module_admin`, and `users.py::_must_administer` decides
-  per module which rows the caller may actually touch.
+- **Any admin, filtered by content** — two surfaces where reaching the screen
+  is not the same as seeing what is on it. The Users screen, because somebody
+  has to be able to name their own module's analysts (`users.py::
+  _must_administer` decides per module which rows they may touch), and the
+  audit trail, because every row now carries the module it belongs to and
+  `audit.py::_filter` binds the caller's own scopes (`audit/scope.py`,
+  migration 0030). Both ask :func:`require_any_module_admin`. A gate this weak
+  belongs on nothing whose content is unfiltered.
 
 **`require_install_admin` — "admin of ANY module" — is gone (2026-09-04),
 renamed rather than redefined.** It was the gate on this file's install-wide
@@ -34,19 +37,24 @@ meaning said module. What replaces it is a real tier — `system_admins`, a
 row, granted and never derived — and the property that makes it worth having
 is that holding `irb_review:admin` AND `consent:admin` is still not it.
 
-**The audit trail moved across that line on 2026-09-04**, and it is the one
-entry here whose placement was reconsidered rather than chosen. "Belongs to
-no module" is a claim about *configuration*, and the audit trail is not
-configuration — its payloads carry submission ids, filenames, PI names and
-finding text, and a full export hands the lot over at once. Admin of *any*
-module was therefore enough to export IRB Review's entire trail without
-holding a role in IRB Review, which is a larger privilege than naming an IRB
-Review analyst — something `users.py`'s `_must_administer` already refuses
-the same person. See `audit.py`'s module docstring for the full reasoning,
-the `OPEN-AUDIT-SCOPE` marker naming what a Consent launch still has to
-decide, and `tests/auth/test_install_admin_scope.py`, which pins both
-directions: what a Consent-only admin can still reach here, and what it can
-no longer reach.
+**The audit trail crossed this line twice on 2026-09-04, and where it ended
+up is not where it started.** It was on the install-wide router, which meant
+admin of *any* module could export IRB Review's entire trail without holding
+a role in IRB Review — a larger privilege than naming an IRB Review analyst,
+which `users.py::_must_administer` already refuses the same person. It moved
+to `irb_router` as the fail-closed answer, and that left `OPEN-AUDIT-SCOPE`:
+a Consent-only install would have had a trail nobody could read, and the
+system administrator could not read the log of their own configuration
+changes.
+
+Migration 0030 tags each row with its module, so the question stopped being
+"who may open this screen" and became "which rows are theirs" — which is what
+it always was. The router therefore sits on `any_admin_router` and the rows
+are filtered per caller. See `audit.py`'s and `audit/scope.py`'s docstrings
+for why the weak gate cannot escalate, and
+`tests/auth/test_audit_scope_visibility.py`, which pins both directions: what
+a Consent-only admin can and cannot see, and that an admin of every module
+still sees nothing install-wide.
 
 **The reviewer role is gone (2026-09-03).** SME ask 4.3 Q2 (2026-08-15) asked
 whether the software should grow a subject-matter reviewer distinct from a
@@ -117,19 +125,28 @@ router.include_router(system_admins_router)
 #: whether it gets included.
 router.include_router(mockidp_router)
 
-#: Staffing. The one admin surface a module admin reaches without
-#: administering the install: they have to be able to name their own module's
-#: people. A sibling rather than a child of `router` for the same reason
-#: `irb_router` is one — a FastAPI child cannot loosen a dependency its
-#: parent declares, so nesting this would silently keep the system-admin gate
-#: and lock every module admin out of the screen the split exists to preserve
-#: for them.
-staffing_router = APIRouter(
+#: Surfaces any admin may reach, whose CONTENT is then filtered per caller.
+#: Named for the gate rather than for staffing since 2026-09-04, when the
+#: audit trail joined the Users screen here: a router called `staffing_router`
+#: carrying the audit trail would have been a name that hid a second rule.
+#:
+#: A sibling rather than a child of `router` for the same reason `irb_router`
+#: is one — a FastAPI child cannot loosen a dependency its parent declares, so
+#: nesting this would silently keep the system-admin gate and lock every
+#: module admin out of the screens the split exists to preserve for them.
+any_admin_router = APIRouter(
     prefix="/api/admin",
     tags=["admin"],
     dependencies=[Depends(require_any_module_admin())],
 )
-staffing_router.include_router(users_router)
+any_admin_router.include_router(users_router)
+#: The audit trail. Every row carries its module (migration 0030) and
+#: `audit.py::_filter` binds the caller's own scopes, so a Consent-only admin
+#: reaching this router sees Consent's events and a system admin sees the
+#: install's. Reading is the privilege, not just downloading — browse returns
+#: the same payloads the export does — which is why the filter rides the
+#: shared `AuditFilter` rather than being applied at `/export`.
+any_admin_router.include_router(audit_router)
 
 #: IRB Review's own admin surfaces. Same `/api/admin` prefix — the URL an
 #: operator types does not change, only who may reach it. A sibling router
@@ -144,8 +161,5 @@ irb_router.include_router(kb_router)
 irb_router.include_router(kb_context_router)
 irb_router.include_router(learning_router)
 irb_router.include_router(documents_router)
-#: The audit trail: protocol content, so IRB Review's admin, not any admin.
-#: See this module's docstring and `audit.py`'s for why it sits here.
-irb_router.include_router(audit_router)
 
-__all__ = ["irb_router", "router", "staffing_router"]
+__all__ = ["any_admin_router", "irb_router", "router"]

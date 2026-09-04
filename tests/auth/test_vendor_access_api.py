@@ -247,7 +247,7 @@ def test_a_module_admin_cannot_grant_vendor_access(client_factory, seeded_users)
 
     An admin of every module is still not the institution for this purpose:
     standing outside access is an install decision. Mutation: mount
-    `vendor_router` on `staffing_router` in `api/admin/__init__.py`, or gate
+    `vendor_router` on `any_admin_router` in `api/admin/__init__.py`, or gate
     it on `require_any_module_admin`. This answers 201 and no grant row check
     below would notice.
     """

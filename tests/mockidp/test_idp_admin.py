@@ -82,7 +82,7 @@ def test_the_screen_is_absent_when_the_provider_is_not_mock(oidc_client_as_admin
 def test_nobody_short_of_the_system_tier_can_reach_it(client_factory, roles):
     """Admin of every module is refused too, not just an analyst.
 
-    Mutation: mount `mockidp_router` on `staffing_router`, or give it a
+    Mutation: mount `mockidp_router` on `any_admin_router`, or give it a
     `require_any_module_admin` gate of its own. The two admin cases stop
     answering 403 — and a module admin regains a way to mint themselves into
     an `irb_review:admin` directory group.

@@ -430,8 +430,14 @@ _IDENTITY_COLUMNS = ("user_id", "user_id_fk")
 #:                         `test_redact_filter_keeps_scope_and_drops_free_text`)
 #:                         gets the already-reviewed answer instead of a
 #:                         silently-dropped field.
+#: KEPT in a redacted manifest. `scopes` is here rather than dropped: it is a
+#: closed vocabulary (a `Module` value or `install`), it is set by the server
+#: from the caller's roles and can never carry prose an analyst typed, and
+#: leaving it out would be actively misleading — a scoped export's `row_count`
+#: is smaller than its `chain_rows_checked`, and a header that does not say
+#: the file is scoped reads as missing data rather than as a filtered view.
 MANIFEST_SAFE_FILTER_FIELDS = frozenset(
-    {"start", "end", "event_types", "submission_id", "max_seq"}
+    {"start", "end", "event_types", "submission_id", "max_seq", "scopes"}
 )
 
 #: DROPPED from a redacted manifest, with why each one is on this side:
