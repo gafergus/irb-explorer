@@ -272,6 +272,27 @@ def _reset_admin(data_dir: Path) -> int:
     including a Postgres-backed institutional deploy, which never calls
     this function and would very much not want a user delete to silently
     take a role grant or a vendor elevation with it.
+
+    **KNOWN DEFECT — recorded 2026-09-04, deliberately not fixed here.**
+    This still raises ``IntegrityError`` on any install where the admin has
+    actually used the app. The four deletes above cover what migration 0028
+    added; they do not cover what predates it.
+    ``Submission.analyst_user_id_fk``, ``Finding.analyst_user_id``,
+    ``Determination.decided_by``, ``KBDocument.uploaded_by``,
+    ``JurisdictionalCheck.analyst_user_id``,
+    ``TriageClassification.analyst_user_id`` and ``AuditEvent.user_id_fk``
+    all FK to ``users.id`` and none cascade, so ``delete(User)`` fails the
+    moment the admin has dispositioned a finding or signed a determination.
+    Reproduced against a copy of a real populated database.
+
+    Not fixed because the fix is not an engineering call: it requires
+    deciding what happens to a submission whose analyst is deleted — null
+    the attribution, reassign it, or refuse the reset outright — and
+    attribution on human-subjects review records is a product decision. Do
+    **not** resolve it by adding ``ondelete="CASCADE"`` to those columns: a
+    routine per-user delete on a Postgres institutional deploy would then
+    silently take review attribution with it, which is far worse than a
+    recovery path that refuses. See design.md §16.10.
     """
     from sqlalchemy import delete
 

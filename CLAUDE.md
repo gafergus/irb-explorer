@@ -39,12 +39,25 @@ engineering decision to make and document, not an ask to file.
   labeling"; the discriminator is whether it is evaluated for safety/efficacy.
 - **Learning loop declined** (ask 4.2), hard-gated in `learning/policy.py`.
 - **KB opened at every stage** (ask 6.1); past determinations refused (ask 6.2).
-- **Reviewer role** (ask 4.3), **steer cap 5 / 0 = unlimited** (ask 4.1),
+- **Reviewer role** (ask 4.3) — **REVERSED by the product owner
+  2026-09-03; the role is retired and an institution admin now controls
+  what the model is taught. See the Auth section.**
+- **Steer cap 5 / 0 = unlimited** (ask 4.1),
   **dictation off by default** (ask 5.2), **contrast override** (ask 8.2).
 
 ## Status snapshot (R6 determination + revision loop; desktop app; ML packs; audit admin screen)
 
 **Newest work (on `main`):**
+
+- **Identity and module roles (branch `feat/identity-and-module-roles`)** —
+  migration 0028 replaces the global `users.role` with `user_module_roles`
+  (one role per person per module) and adds time-limited
+  `super_admin_grants`; access is gated once per router instead of 43 times
+  per route; identity arrives through an `AuthProvider` seam with a real
+  in-process mock OIDC IdP behind `MOCK_IDP_ENABLED`. The `reviewer` role is
+  retired, reversing SME ask 4.3 Q2 — see the Auth section below for the
+  consequence, which is that an institution admin now controls what the
+  model is taught.
 
 - **Final SME answer packet applied (2026-08-15)** — the largest single
   content change since R5, and the reason the SME tracking documents are
@@ -157,15 +170,17 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**Tests passing** (one skips until `make fixtures` downloads the binary
-fixtures; frontend: 49 vitest tests).
+**Tests passing** — 1931 Python tests, 1930 passing and 1 skipped
+(`tests/evals/test_head_to_head_eval.py` skips until someone records real
+competitor-model responses; nothing in this repo fabricates them). Frontend:
+82 vitest tests across 16 files, plus `tsc -b --noEmit`.
 Migrations chain `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
 → 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop
 → 0017_local_auth → 0018_audit_chain → … → 0023_example_sets → 0024_study_archive
 → 0025_finding_clarification → 0026_document_removal
-→ 0027_clarification_letters`
+→ 0027_clarification_letters → 0028_identity_and_module_roles`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -383,18 +398,116 @@ server re-runs the WCAG-AA contrast check on confirm and refuses any
 kit with failing tokens. Rollback via `POST /api/admin/brand/rollback/{id}`
 is one DB update + an `audit_events` row.
 
-## Auth: every API route is gated except healthz
+## Auth: a role is held in a module, and the gate is on the router
 
-The OIDC auth middleware runs ahead of every route except `/api/healthz`.
-Unauthenticated requests get 401. Until the institution's IdP is wired,
-sign-in uses the bundled Authentik broker (see admin panel → Auth tab).
-The user record carries `subject_id` (OIDC `sub` — stable identity),
-`email`, `display_name`, `institution`, `role ∈ {user, admin}`. Admin
-role is required for `/api/admin/*` and `/admin/brand`.
+Every API route except `/api/healthz` requires a session; unauthenticated
+requests get 401. The user record carries `subject_id` (the IdP's stable
+`sub`), `email`, `display_name`, `institution`. It no longer carries the
+role that decides anything: **`users.role` survives migration 0028 only as
+a legacy column**, read by bootstrap and by that migration. Live
+authorization is [`src/auth/roles.py`](src/auth/roles.py). If you find
+yourself reading `users.role` to decide access, you are reading a fossil.
+
+**A role is held *in a module*, not in the system.** `Module` is
+`irb_review | consent`; `ModuleRole` is `admin | analyst`. Migration 0028
+replaced the global role with `user_module_roles` — one row per person per
+module, `UNIQUE (user_id, module)`, so re-granting is how a role is
+*changed* and there is no precedence rule to get wrong. An analyst on IRB
+Review has no business in Consent unless someone granted it. Grant and
+revoke go through `grant_module_role` / `revoke_module_role` and nowhere
+else; those are the only writers of that table, the same way `record_event`
+is the only writer of `audit_events`.
+
+**Super-admin is deliberately NOT a module role.** It is install-wide
+vendor access and it expires. `super_admin_grants.expires_at` is NOT NULL,
+so *"forever" is unrepresentable in the schema* rather than merely
+discouraged by convention. An unexpired, unrevoked row **is** the
+privilege: `auth.roles.active_grant` is queried per request and never
+cached into the session, so a revocation takes effect on the next request
+rather than at next login — a vendor whose access was pulled loses it while
+still holding the page open.
+
+**The `reviewer` role was retired (2026-09-03).** This **reverses SME ask
+4.3 Q2** (2026-08-15), which asked whether a subject-matter reviewer should
+be distinct from a system administrator and answered "Yes" — the reasoning
+being that the person who administers the software is not the person who
+decides what it is taught. The product owner reversed it once the cost was
+put to them.
+
+State the consequence, not just the change: **an institution admin now
+controls what the model is taught.** The knowledge base, the learning loop,
+the example sets and removed documents are gated by
+`require_module_admin(Module.IRB_REVIEW)`, and no role now separates
+administering the software from deciding what it learns. If that ownership
+belongs back with the SMEs, it returns as a decision to revisit — not as a
+bug. [`tests/auth/test_reviewer_role_retired.py`](tests/auth/test_reviewer_role_retired.py)
+is where that is recorded, and it exists precisely so a deleted test does
+not become an accident six months from now. Existing reviewers mapped to
+`irb_review:admin` in migration 0028 — retired *upward*, so nobody lost
+access mid-upgrade.
+
+**Access is gated at the router, not the route.** Four factories in
+[`src/auth/dependency.py`](src/auth/dependency.py), all called with
+parentheses:
+
+| Gate | Means | Applied to |
+|---|---|---|
+| `require_module_member(Module)` | any role in that module | module-scoped surfaces |
+| `require_module_admin(Module)` | admin of that module | IRB Review's own content: KB, learning, removed documents |
+| `require_install_admin()` | admin of *any* module | install-wide: settings, users, retention, signal, components, environment, audit, vendor |
+| `require_super_admin()` | a live vendor grant | vendor-only surfaces |
+
+The per-route `Depends(require_admin)` parameters were deleted for this —
+24 of them across `src/`, replaced by **two** router-level declarations
+now covering 63 admin routes. The rule is stated once on the router in
+[`src/api/admin/__init__.py`](src/api/admin/__init__.py), so a route added
+to one of those files inherits its file's rule without anybody remembering
+to decorate it — which is the difference between a rule and a habit.
+`tests/auth/test_router_scoping.py` holds that line. The IRB router is a
+*sibling* of the install router, not a child: a FastAPI child cannot loosen
+a dependency its parent declares, so nesting would silently keep the
+stricter gate.
+
+**404 versus 403 divides on knowledge.** No role in a module → **404**: an
+institution that did not buy Consent should not learn it exists from an
+error code. In the module but not admin → **403**: an analyst already knows
+the module exists, so hiding it buys nothing and only confuses.
+
+**Identity arrives through a seam.** [`src/auth/providers/`](src/auth/providers/)
+defines an `AuthProvider` protocol whose whole job is to yield one
+`ExternalIdentity` (`subject_id`, `email`, `display_name`, `groups`).
+group → role mapping lives **outside every provider**, in
+[`src/auth/mapping.py`](src/auth/mapping.py), because what an institution's
+group names mean is the institution's decision, edited by an admin — not a
+provider's business. Three implementations ship: `mock`, `oidc`, `local`.
+**SAML is a reserved slot, deliberately unwritten** — building it blind
+produces code that looks finished and fails on first contact with a real
+IdP; what makes SAML cheap later is this seam, not a speculative
+implementation.
+
+`mock` is a real in-process OIDC IdP with **its own SQLite database**, so
+the login round trip under test is the same dance as production rather than
+a stub. It is fail-closed twice over: it is the *default* value of
+`AuthSettings.provider`, so it additionally requires `MOCK_IDP_ENABLED`,
+and an install that configured nothing falls back to `local` — the offline
+desktop credential — rather than to a demo IdP that mints its own users.
+
+**`PATCH /api/admin/users/{id}/role` returns 501.** It wrote a column that
+no longer affects access, so demoting someone looked like it worked and did
+nothing; 501 rather than 404, because the endpoint is not gone and the
+request is not malformed — the operation is no longer implementable in
+those terms. Real grant and revoke are `PUT` / `DELETE
+/api/admin/users/{id}/modules/{module}`, which refuse with **409** rather
+than leave a module with no administrator. That refusal is enforced inside
+`grant_module_role` / `revoke_module_role`, not only at the route, because
+a federated login is a second door: a group reassignment in the
+institution's IdP would otherwise demote the last admin with nobody at a
+keyboard to refuse it. On the `idp` path the refusal is caught and logged —
+a directory edit must not fail someone's login, only fail to demote them.
 
 `OPEN-B1` markers in `src/web/brand_routes.py` and `src/config.py` are
 the temporary `BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard
-until the admin-role check supplants it.
+until a module-admin check supplants it.
 
 ## eCFR MCP: refresh-only
 
@@ -588,7 +701,30 @@ Branding events follow the same pattern: `brand.extract_started`,
 `brand.drift_detected`. Signal events likewise:
 `signal.suggestion_surfaced`, `signal.suggestion_dispositioned`,
 `signal.consent_recorded` — emitted only via `src/telemetry/emit.py`
-(the consent event via `src/api/admin/signal.py`). The audit trail also
+(the consent event via `src/api/admin/signal.py`).
+
+Identity and access changes are namespaced under `auth.`:
+`auth.superadmin_granted`, `auth.superadmin_used`,
+`auth.superadmin_revoked` (`src/api/admin/vendor.py`, `_used` from
+`require_super_admin()` in `src/auth/dependency.py`);
+`auth.module_role_granted`, `auth.module_role_changed`,
+`auth.module_role_revoked`, `auth.module_role_lockout_refused` — all four
+emitted only from `src/auth/roles.py`, the same single-writer discipline
+`record_event` has. `_granted` vs `_changed` divides on whether a role
+already existed, and re-granting the role someone already holds writes
+**nothing**: otherwise every federated login would rewrite the row and bury
+the real change under a stream of identical events. Payload `source` is the
+provenance — `"idp"` means the claims decided it and no person did, which is
+why `granted_by` is null there rather than misleadingly blank.
+
+There is deliberately **no `auth.superadmin_expired`**. Expiry is a clock
+fact, not an act anyone performs; a background job existing only to log it
+would be the wrong shape. `_used` says when vendor access was exercised and
+`expires_at` says when it lapsed, which is what an auditor actually asks.
+(The identity spec §6 lists four event types — the spec is what is wrong
+here, not the code.)
+
+The audit trail also
 logs its own egress: `audit.exported`, recorded by
 [`src/api/admin/audit.py`](src/api/admin/audit.py) on every export
 (CSV/JSONL/PDF, full or redacted), payload carrying `format`,
@@ -604,24 +740,52 @@ engineering decisions to make and document rather than questions to
 file. Active markers:
 
 - `OPEN-B1` in `src/web/brand_routes.py` and `src/config.py` — replace
-  `BRAND_ADMIN_ENABLED` env-flag with admin-role check from `users`
-  table once auth is end-to-end.
+  the `BRAND_ADMIN_ENABLED` env-flag with a real gate. The gate to reach
+  for is now `require_module_admin(Module.IRB_REVIEW)` on the router, not
+  a role read off `users` — that column no longer decides anything
+  (migration 0028).
 - `OPEN-B2` in `src/branding/extractor.py` — brand-guidelines PDF
   parsing currently falls through to the existing PDF parsing infra; a
   dedicated SOP-style prompt would lift extraction quality.
 - `OPEN-B3` in `src/branding/extractor.py` — non-Latin / RTL
   institutional sites may need self-hosted typography this extractor
   does not yet vet.
-- `OPEN-PG` in `src/audit/chain.py` — the Postgres branch of
-  `lock_head()` (`SELECT ... FOR UPDATE`) and its unsynchronised
-  genesis-row insert are written and reviewed but have **never
-  executed**: `tests/conftest.py`'s `isolated_database` fixture stands
-  up SQLite only, so nothing in CI reaches them, and the concurrency
-  test that earns the whole function (`test_concurrent_writers_do_not_
-  fork_the_chain`) runs against the sibling SQLite branch. Treat the
-  Postgres path as ready, not proven. Minimum credible coverage before
-  a Postgres deploy: a postgres service in CI running `tests/audit/`
-  plus that concurrency test against it.
+- `OPEN-PG` in `src/audit/chain.py` — **closed 2026-08-04 for the code
+  path it named, and this entry is kept only so the closure is not
+  re-opened from memory.** `.github/workflows/tests.yml` runs the *whole*
+  suite twice on every push — once on SQLite, once against a Postgres 17
+  service via `TEST_DATABASE_URL`, which `tests/conftest.py` switches the
+  `isolated_database` fixture onto — so `lock_head()`'s `SELECT ... FOR
+  UPDATE` branch executes, and `test_concurrent_writers_do_not_fork_the_
+  chain` (the test that earns the whole function) passes against real
+  Postgres with 20 concurrent writers and no forked chain. Locally:
+  `make test-pg-docker`. `src/audit/chain.py` records the same correction
+  at the branch itself; full notes in `docs/postgres.md`. **Still genuinely
+  open:** the genesis-row insert below that branch remains unsynchronised
+  on Postgres — two writers racing there would collide on `id=1`. Left
+  deliberately un-papered-over, because the condition is unreachable on any
+  database migration 0018 has touched and a silent upsert would hide a
+  broken migration state.
+- **KNOWN DEFECT, recorded not fixed: `--reset-admin` still raises
+  `IntegrityError` on any install that has actually been used.**
+  `src/desktop/main.py::_reset_admin` deletes `user_sessions`,
+  `super_admin_grants`, `user_module_roles` and then `users` — which
+  covers what migration 0028 added, but not what predates it.
+  `Submission.analyst_user_id_fk`, `Finding.analyst_user_id`,
+  `Determination.decided_by`, `KBDocument.uploaded_by`,
+  `JurisdictionalCheck.analyst_user_id`,
+  `TriageClassification.analyst_user_id` and `AuditEvent.user_id_fk` all FK
+  to `users.id`, none cascade, and SQLite runs `PRAGMA foreign_keys=ON`.
+  Reproduced 2026-09-04 against a copy of the dev database: the forgotten-
+  password recovery path fails the moment the admin has dispositioned a
+  finding or signed a determination — i.e. on every install where it
+  matters. **Not fixed here on purpose.** The fix requires deciding what
+  happens to a submission whose analyst is deleted — null the attribution,
+  reassign it, or refuse the reset — and attribution on human-subjects
+  review records is a product decision, not engineering's call. Do not
+  "fix" it by adding `ondelete="CASCADE"`: that would let a routine user
+  delete on a Postgres institutional deploy silently take review
+  attribution with it.
 - `src/parsing/vision_fallback.py` — `NotImplementedError` until LLM
   client exercise.
 
@@ -636,7 +800,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (941 tests)
+make test                        # full Python suite (1931 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

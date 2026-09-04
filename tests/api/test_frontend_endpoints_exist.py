@@ -270,9 +270,41 @@ def test_frontend_endpoint_exists(call: tuple[str, str]) -> None:
     )
 
 
+#: `window.location.href = "/api/..."` — a real browser navigation, which the
+#: `fetch` scanner above cannot see. The sign-in page uses one deliberately:
+#: the federated door answers with a 302 to the IdP, and a `fetch()` would
+#: follow that redirect invisibly instead of taking the browser there.
+_NAVIGATION = re.compile(
+    r"""location\.href\s*=\s*["'](?P<url>/api/[^"'?]*)["']"""
+)
+
+
 def test_the_sign_in_page_posts_to_the_route_that_exists() -> None:
-    """The specific regression. `/api/auth/login` does not exist; the local
-    sign-in route is `/api/auth/local/login`."""
+    """The original regression: the password form must POST to
+    `/api/auth/local/login`.
+
+    This used to also assert `"/api/auth/login"` appears nowhere in the file,
+    on the premise that no such route existed. **That premise expired on
+    branch `feat/identity-and-module-roles`**: the `AuthProvider` seam gave
+    `GET /api/auth/login` a real implementation (start the federated round
+    trip with whichever provider is configured), and the page navigates to it
+    on purpose. A blanket string ban would now forbid the correct code.
+
+    So the guard is restated structurally instead of textually: every `/api/`
+    path this page *navigates* to must be a real GET route. That still
+    catches the class of bug this file exists for — a hand-written path with
+    nothing behind it — without pinning one particular path as forbidden
+    forever.
+    """
     source = (FRONTEND_SRC / "pages" / "SignInPage.tsx").read_text()
     assert '"/api/auth/local/login"' in source
-    assert '"/api/auth/login"' not in source
+
+    table = _route_table()
+    navigations = sorted({m.group("url") for m in _NAVIGATION.finditer(source)})
+    assert navigations, "scanner found no navigations; the page or the regex changed"
+    unrouted = [u for u in navigations if not _matches(u, "GET", table)]
+    assert not unrouted, (
+        f"SignInPage navigates to {unrouted}, which the app does not serve as "
+        f"GET. A navigation to a missing /api path lands on the SPA fallback "
+        f"and silently does nothing."
+    )
