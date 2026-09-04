@@ -42,6 +42,7 @@ from db.session import SessionLocal
 
 from . import local as local_auth
 from .bootstrap import maybe_grant_bootstrap_admin
+from .mapping import apply_group_map
 from .oidc import AuthError, validate_token
 from .roles import Module, ModuleRole, is_super_admin, roles_for
 
@@ -69,9 +70,21 @@ class AuthUser(BaseModel):
     def is_install_admin(self) -> bool:
         """Admin of *something*, which is what install-wide surfaces need.
 
-        Settings, audit export and retention are not owned by one module, and
-        requiring admin of a specific module would lock out an institution
-        that only bought the other one.
+        Settings, components, retention and vendor access are not owned by one
+        module, and requiring admin of a specific module would lock out an
+        institution that only bought the other one.
+
+        **Read the "of something" literally.** This is the weakest admin claim
+        in the system: an admin of Consent alone satisfies it in full. It is
+        therefore only ever the right gate for a surface whose *content* is
+        install-wide too — configuration, not protocol records. A surface that
+        reads or exports one module's data must ask for
+        :func:`require_module_admin` of that module, however install-wide the
+        surface's URL looks. The audit trail was gated on this property until
+        2026-09-04 and is the worked example of getting that wrong; see
+        `api/admin/audit.py`'s docstring and
+        `tests/auth/test_install_admin_scope.py`, which pins both halves of
+        what a Consent-only admin can and cannot reach.
         """
         return ModuleRole.ADMIN in self.module_roles.values()
 
@@ -91,7 +104,24 @@ def to_auth_user(row: User) -> AuthUser:
 def _get_or_create_user(claims: dict[str, Any]) -> User:
     """Upsert the User row keyed by OIDC `sub`. Updates email / display name
     / institution on every login (institutional changes happen). Bumps
-    last_login_at. Promotes the bootstrap admin on first matching login."""
+    last_login_at. Applies the directory's group map. Promotes the bootstrap
+    admin on first matching login.
+
+    **The group map was added here on 2026-09-04.** This is the bearer-token
+    door into a user row; `api.auth._provision_from_identity` is the callback
+    door, and only that one applied `map_groups`. Under the `oidc` provider —
+    where clients hand a token straight to the API and never walk the
+    callback — a directory group change therefore had no effect at all, while
+    design.md §16.5 said a federated login was a second way to change
+    someone's role. Both doors now call the same
+    `auth.mapping.apply_group_map`, so there is one answer to "what do this
+    institution's groups mean" rather than one per code path.
+
+    It failed closed before the fix (a stale map kept a role, never granted
+    one), which is why this is a correctness fix and not a security one — but
+    a revocation that lands only on the door someone did not use is not a
+    revocation.
+    """
     subject_id = cast(str, claims["sub"])
     email = cast(str, claims["email"])
     display_name = (
@@ -131,6 +161,9 @@ def _get_or_create_user(claims: dict[str, Any]) -> User:
             if institution:
                 row.institution = institution
         row.last_login_at = datetime.utcnow()
+        # The `groups` claim, if this IdP sends one. Absent claim -> `[]` ->
+        # `map_groups` returns `{}` -> nothing granted and nothing revoked.
+        apply_group_map(row.id, list(claims.get("groups") or []), session)
         maybe_grant_bootstrap_admin(row, session)
         session.commit()
         session.refresh(row)
@@ -264,9 +297,13 @@ def require_module_admin(module: Module):
 def require_install_admin():
     """Admin of any module, for surfaces no module owns.
 
-    Settings, audit export, retention and components are install-wide.
+    Settings, retention, components and vendor access are install-wide.
     Requiring admin of a *specific* module here would lock out an institution
     that bought only the other one.
+
+    Not for surfaces that read a module's records — see
+    :attr:`AuthUser.is_install_admin` for why, and for the one that was
+    mis-gated on it.
     """
 
     def _dep(

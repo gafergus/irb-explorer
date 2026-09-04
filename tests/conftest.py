@@ -467,7 +467,7 @@ def _as_irb_review_admin(client):
 
     Composes rather than duplicating: `mock_idp_client` and `oidc_client`
     already do the real work of lining up the provider, the group map and
-    the data dir, and the tests this backs (the mock-IdP admin screen) are
+    the data dir, and the tests this backs (the mock-IdP directory API) are
     about that gate, not about signing in — the same reasoning
     `client_factory` documents for role tests generally. `TestClient.app` is
     the app instance the fixture built `create_app()` around, so overriding
@@ -508,14 +508,15 @@ def _as_irb_review_admin(client):
 @pytest.fixture
 def mock_idp_client_as_admin(mock_idp_client):
     """`mock_idp_client`, with the caller already holding IRB Review admin —
-    for the mock-IdP directory admin screen, which lives behind
-    `require_install_admin()` on top of `active_provider() == "mock"`."""
+    for the mock-IdP directory API (operator/curl; there is no screen, see
+    `src/api/admin/mockidp.py`), which lives behind `require_install_admin()`
+    on top of `active_provider() == "mock"`."""
     return _as_irb_review_admin(mock_idp_client)
 
 
 @pytest.fixture
 def oidc_client_as_admin(oidc_client):
     """`oidc_client`, with the caller already holding IRB Review admin — used
-    to prove the mock-IdP admin screen is absent (404) under a real
+    to prove the mock-IdP directory API is absent (404) under a real
     provider, not merely gated (403)."""
     return _as_irb_review_admin(oidc_client)

@@ -1,10 +1,17 @@
 """A router states its access rule once, and structurally.
 
-43 per-route `Depends(require_admin)` decorations were not 43 decisions: the
-sites cluster by file, every file is one APIRouter with one prefix, and every
-route in a router shares a scope. Gating at the router makes the rule readable
-without reading the routes -- and makes "someone forgot a decorator" a test
-failure rather than a hole.
+The per-route `Depends(require_admin)` decorations were not that many
+decisions: the sites cluster by file, every file is one APIRouter with one
+prefix, and every route in a router shares a scope. Gating at the router makes
+the rule readable without reading the routes -- and makes "someone forgot a
+decorator" a test failure rather than a hole.
+
+*This docstring used to open "43 per-route decorations". Nothing counted 43;
+the figures that survive counting are 20 route parameters removed and 64 route
+decorators now covered, both derived and pinned in
+`tests/auth/test_route_count.py`. A number in a docstring that no test derives
+is a number that drifts, which is why the count moved to a test and this
+sentence no longer carries one.*
 """
 
 import ast
@@ -113,33 +120,158 @@ def test_every_admin_router_declares_a_scope_at_the_router(module_path):
     )
 
 
-def test_the_public_brand_router_is_the_only_ungated_one():
-    """The exception is one router in one file, and it is named here.
+#: Every router in an admin file that does NOT declare an admin gate itself,
+#: with the reason it is allowed not to. The set is the assertion: a new
+#: router appearing in one of these files fails until it is either gated or
+#: named here with a justification somebody wrote down.
+#:
+#: This replaced a version that claimed "every other APIRouter under src/api
+#: and src/web either carries an admin dependency or is mounted under one that
+#: does" and then read exactly one file. The claim was true; nothing held it,
+#: and the same shape of gap ("asserts the easy half") was found five times on
+#: this branch.
+_UNGATED_BY_DESIGN = {
+    "web/brand_routes.py:router": (
+        "public: the theme has to render before sign-in"
+    ),
+    "api/admin/mockidp.py:router": (
+        "mounted on the install-wide router; its own dependency is the "
+        "not-the-mock-provider 404, not an admin gate"
+    ),
+}
 
-    Every other APIRouter under src/api and src/web either carries an admin
-    dependency or is mounted under one that does. brand_routes' `router` is
-    the single deliberate exception — the theme has to render before sign-in.
-    If a second ungated router appears in a gated file, this fails and someone
-    has to justify it.
-    """
-    text = (SRC / "web" / "brand_routes.py").read_text()
-    tree = ast.parse(text)
-    ungated = [
-        target.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Name)
-        and node.value.func.id == "APIRouter"
-        and not any(kw.arg == "dependencies" for kw in node.value.keywords)
+
+def _admin_scope_files() -> list[pathlib.Path]:
+    """The files whose routers must all be admin-scoped: everything under
+    `src/api/admin/` plus the brand wizard, which made the same move
+    separately. Globbed rather than listed, so a NEW admin module is covered
+    the day it is added rather than the day someone remembers this file."""
+    return sorted((SRC / "api" / "admin").glob("*.py")) + [
+        SRC / "web" / "brand_routes.py"
     ]
-    assert ungated == ["router"], (
-        "brand_routes.py may hold exactly one ungated router — the public "
-        f"theme reads. Found: {ungated}"
+
+
+def _routers_in(path: pathlib.Path) -> list[tuple[str, bool]]:
+    """`(name, declares_an_admin_gate)` for every `X = APIRouter(...)` in the
+    file. `dependencies=[...]` alone is not enough — `mockidp.py` has one that
+    is a provider check, and `brand_routes.py` has a public router beside a
+    gated one, so a test satisfied by any dependency would be satisfied by
+    exactly the wrong things."""
+    out = []
+    for node in ast.walk(ast.parse(path.read_text())):
+        if not isinstance(node, ast.Assign):
+            continue
+        call = node.value
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "APIRouter"
+        ):
+            continue
+        rendered = "".join(
+            ast.unparse(kw.value) for kw in call.keywords if kw.arg == "dependencies"
+        )
+        gated = any(gate in rendered for gate in ADMIN_GATES)
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                out.append((target.id, gated))
+    return out
+
+
+def test_every_router_in_an_admin_file_is_gated_or_named_as_an_exception():
+    """What the old docstring claimed, now actually checked.
+
+    Walks every router in every admin file — `src/api/admin/*.py` and the
+    brand wizard — and requires each to either declare an admin gate itself
+    or appear in `_UNGATED_BY_DESIGN` with a reason.
+
+    Mutations, all of which must fail this:
+      - add `x = APIRouter()` to any `src/api/admin/*.py` file;
+      - drop `dependencies=` from `api/admin/audit.py`'s router;
+      - delete an entry from `_UNGATED_BY_DESIGN` while its router still
+        exists (proves the allowlist is asserted, not merely consulted).
+    """
+    ungated = {
+        f"{path.relative_to(SRC)}:{name}"
+        for path in _admin_scope_files()
+        for name, gated in _routers_in(path)
+        if not gated
+    }
+    assert ungated == set(_UNGATED_BY_DESIGN), (
+        "Every APIRouter in an admin file must declare one of "
+        f"{ADMIN_GATES}, or be listed in _UNGATED_BY_DESIGN with the reason "
+        "it is safe. Unexpected: "
+        f"{sorted(ungated - set(_UNGATED_BY_DESIGN))}; "
+        f"listed but gone: {sorted(set(_UNGATED_BY_DESIGN) - ungated)}"
     )
 
+
+def _alias_for(tree: ast.Module, module: str, name: str) -> str | None:
+    """The local name `from .<module> import <name> as X` bound, or None.
+
+    `module` is the bare module name: a relative `ImportFrom` stores the dots
+    in `node.level` and the name in `node.module`, so `.mockidp` is
+    `module="mockidp", level=1`.
+
+    Resolving the alias is the whole point: an earlier draft matched on the
+    substring "router", which appears in every `include_router(...)` call and
+    so reported a parent for a router that was not mounted at all.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == module:
+            for alias in node.names:
+                if alias.name == name:
+                    return alias.asname or alias.name
+    return None
+
+
+def test_each_ungated_router_that_is_mounted_is_mounted_under_a_gated_parent():
+    """The half the allowlist alone cannot promise.
+
+    `_UNGATED_BY_DESIGN`'s reason for `mockidp.py:router` is "mounted on the
+    install-wide router". A comment cannot keep that true, so this reads
+    `api/admin/__init__.py`, resolves the import alias the router was bound
+    to, and requires an `include_router` of exactly that alias on `router` or
+    `irb_router`.
+
+    Mutations, both of which must fail this:
+      - comment out `router.include_router(mockidp_router)` — an ungated
+        router then hangs off nothing, and its allowlist entry is a lie;
+      - move it onto a bare `APIRouter()` defined in that file.
+
+    `brand_routes.py:router` is excluded: it is public by design and is
+    mounted in `app.py`, not here.
+    """
+    tree = ast.parse((SRC / "api" / "admin" / "__init__.py").read_text())
+    mounts: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "include_router"
+            and isinstance(node.func.value, ast.Name)
+            and len(node.args) == 1
+            and isinstance(node.args[0], ast.Name)
+        ):
+            continue
+        mounts.setdefault(node.args[0].id, set()).add(node.func.value.id)
+
+    for key in _UNGATED_BY_DESIGN:
+        path, name = key.split(":")
+        if not path.startswith("api/admin/"):
+            continue
+        module = path.rsplit("/", 1)[1].removesuffix(".py")
+        alias = _alias_for(tree, module, name)
+        assert alias is not None, (
+            f"{key} is listed as ungated-but-mounted, yet "
+            f"api/admin/__init__.py does not import `{name}` from `{module}`."
+        )
+        parents = mounts.get(alias, set())
+        assert parents and parents <= {"router", "irb_router"}, (
+            f"{key} declares no admin gate of its own, so it must be mounted "
+            f"on `router` or `irb_router` in api/admin/__init__.py. "
+            f"Found parents for `{alias}`: {parents or 'none'}"
+        )
 
 
 # --- the vendor gate records that it was used --------------------------------

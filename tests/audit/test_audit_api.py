@@ -505,7 +505,42 @@ def test_export_capability_serves_the_pdf_cap_the_renderer_enforces(client):
     assert body["pdf_max_events"] == PDF_MAX_EVENTS
 
 
-def test_non_admin_is_refused():
+@pytest.mark.parametrize("path", ["events", "export-capability"])
+def test_someone_with_no_irb_review_role_gets_a_404(path):
+    """The audit trail moved behind `require_module_admin(Module.IRB_REVIEW)`
+    on 2026-09-04 — it is protocol content, so it is IRB Review's, not any
+    admin's (see `src/api/admin/audit.py` and
+    `tests/auth/test_install_admin_scope.py`).
+
+    404 rather than 403 is that gate's rule for someone holding no role in
+    the module at all: an error code should not confirm the surface exists.
+    This used to accept 401-or-403; asserting one exact code is the point,
+    since "some 4xx" would have been satisfied by the old install-wide gate
+    too and so would not have noticed the move either way.
+    """
     client = TestClient(create_app())
-    for path in ("events", "export-capability"):
-        assert client.get(f"/api/admin/audit/{path}").status_code in (401, 403)
+    assert client.get(f"/api/admin/audit/{path}").status_code == 404
+
+
+@pytest.mark.parametrize("path", ["events", "export-capability"])
+def test_an_irb_review_analyst_gets_a_403(path):
+    """The other side of the 404/403 split, which the old test could not
+    express at all: an analyst already knows IRB Review exists, so hiding it
+    from them buys nothing. They are refused, and told so.
+
+    Mutation: swap the router's gate for `require_install_admin()` — an
+    analyst holds no admin role anywhere, so that answers 403 as well and
+    this passes, which is why the 404 test above is the one that pins the
+    move. Both are needed.
+    """
+    from auth.dependency import AuthUser, get_current_user
+    from auth.roles import Module, ModuleRole
+
+    app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(
+        id="analyst",
+        subject_id="test:analyst",
+        email="analyst@example.test",
+        module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST},
+    )
+    assert TestClient(app).get(f"/api/admin/audit/{path}").status_code == 403

@@ -293,6 +293,19 @@ def _reset_admin(data_dir: Path) -> int:
     routine per-user delete on a Postgres institutional deploy would then
     silently take review attribution with it, which is far worse than a
     recovery path that refuses. See design.md §16.10.
+
+    **The scope is wider than this function.** That same FK fan-out is why
+    there is no per-user delete anywhere in the product — not in
+    ``api/admin/users.py``, not in the desktop app, nowhere. This is simply
+    the first caller to run into it. So the standing state of the system is:
+    **a person can be demoted but never removed.** ``revoke_module_role``
+    takes their access away for real (the row IS the access), and the
+    ``users`` row survives, carrying their attribution on every submission
+    and finding — and, because ``grant_module_role`` never mirrors into it, a
+    ``users.role`` that may still read ``admin`` while conferring nothing
+    (see ``auth/bootstrap.py``). Defensible for review records; an open
+    question for someone who has left the institution, and the same product
+    decision rather than a second one.
     """
     from sqlalchemy import delete
 

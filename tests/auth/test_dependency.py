@@ -1,98 +1,30 @@
 """Auth dependency + OIDC validation + bootstrap admin.
 
-Token signing/verification uses a per-test RSA key pair via authlib. The
-JWKS HTTP fetch is patched to return the public half, so the validator
-runs end-to-end without network.
+The token-signing harness (`signing_key`, `patch_jwks`, `configured_oidc`,
+`make_token`) lives in `tests/auth/conftest.py`, shared with
+`test_callback_providers.py` — see that file's docstring for why.
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any
 
 import pytest
-from authlib.jose import JsonWebKey, jwt
+from authlib.jose import jwt
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from api.auth import router as auth_router
 from auth.dependency import AuthUser, get_current_user, require_install_admin
-from auth.oidc import AuthError, reset_jwks_cache, validate_token
+from auth.oidc import AuthError, validate_token
 from auth.roles import Module, ModuleRole
 from db.models import AuditEvent, User, UserRole
 from db.session import SessionLocal
-from settings.models import AuthSettings
-from settings.store import SettingsGroup, set_group
-
-_ISSUER = "https://idp.test.example/realm"
-_CLIENT_ID = "irb-test-client"
-_KID = "test-key-1"
-
-
-@pytest.fixture
-def signing_key() -> JsonWebKey:
-    """Per-test RSA key pair. The private half signs; the public half is
-    served as JWKS by the patched _fetch_jwks."""
-    return JsonWebKey.generate_key("RSA", 2048, options={"kid": _KID}, is_private=True)
-
-
-@pytest.fixture(autouse=True)
-def _reset_jwks_each_test() -> None:
-    reset_jwks_cache()
-
-
-@pytest.fixture
-def patch_jwks(monkeypatch: pytest.MonkeyPatch, signing_key: JsonWebKey) -> None:
-    """Make _fetch_jwks return our public JWK set instead of hitting HTTP."""
-    public_jwk = signing_key.as_dict(is_private=False)
-    jwks = {"keys": [public_jwk]}
-
-    def fake_fetch(_issuer: str) -> dict[str, Any]:
-        return jwks
-
-    monkeypatch.setattr("auth.oidc._fetch_jwks", fake_fetch)
-
-
-@pytest.fixture
-def configured_oidc() -> None:
-    set_group(
-        SettingsGroup.AUTH,
-        AuthSettings(
-            mode="direct_oidc",
-            oidc_issuer=_ISSUER,
-            oidc_client_id=_CLIENT_ID,
-        ),
-    )
-
-
-def _make_token(
-    signing_key: JsonWebKey,
-    *,
-    sub: str = "user-1",
-    email: str = "alice@example.edu",
-    name: str | None = "Alice",
-    institution: str | None = None,
-    aud: str | None = _CLIENT_ID,
-    iss: str = _ISSUER,
-    expired: bool = False,
-) -> str:
-    now = int(time.time())
-    payload: dict[str, Any] = {
-        "iss": iss,
-        "sub": sub,
-        "email": email,
-        "iat": now,
-        "exp": now - 60 if expired else now + 600,
-    }
-    if aud is not None:
-        payload["aud"] = aud
-    if name is not None:
-        payload["name"] = name
-    if institution is not None:
-        payload["institution"] = institution
-    header = {"alg": "RS256", "kid": _KID}
-    return jwt.encode(header, payload, signing_key).decode("ascii")
+from tests.auth.conftest import CLIENT_ID as _CLIENT_ID
+from tests.auth.conftest import ISSUER as _ISSUER
+from tests.auth.conftest import KID as _KID
+from tests.auth.conftest import make_token as _make_token
 
 
 @pytest.fixture
@@ -239,9 +171,18 @@ def test_bootstrap_admin_skipped_once_an_admin_exists(
     monkeypatch.setenv("AUTH_ENABLED", "True")
     monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "g@example.com")
 
-    # Seed a different admin first.
+    # Seed a different admin first — as a `user_module_roles` row, because
+    # that is what "an admin exists" means since 2026-09-04. This used to
+    # seed `users.role=ADMIN` alone, which reads as an administrator and
+    # confers nothing; `_an_admin_already_exists` no longer counts it, and
+    # `tests/auth/test_legacy_role_column.py` says why.
+    from auth.roles import grant_module_role
+
     with SessionLocal() as s:
-        s.add(User(subject_id="seed", email="seed@x", role=UserRole.ADMIN))
+        seed = User(subject_id="seed", email="seed@x", role=UserRole.USER)
+        s.add(seed)
+        s.flush()
+        grant_module_role(seed.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=s)
         s.commit()
 
     token = _make_token(signing_key, sub="g-sub", email="g@example.com")

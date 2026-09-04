@@ -8,6 +8,8 @@
   pair of routes for every provider. Both delegate to
   ``auth.providers.active_provider()``; nothing here knows which provider is
   configured, which is what keeps a demo on the same code path as a customer.
+  A provider with no round trip answers **501 on both legs** — ``local`` does,
+  and the sentence it returns names the door that works instead.
 - POST /api/auth/setup — first run, and only under ``mock``. It 404s the
   moment any user exists, and never comes back.
 - POST /api/auth/local/login, POST /api/auth/local/logout — username/password
@@ -18,8 +20,12 @@ A successful callback opens the *same* session the local login opens — a real
 ``user_sessions`` row and the ``irb_session`` cookie — so logout, revocation
 and expiry behave identically however someone signed in.
 
-The bearer-token integration for AUTH_MODE=oidc is unchanged: clients that
-hand a token directly in the Authorization header never touch these routes.
+The bearer-token integration for AUTH_MODE=oidc still needs none of these
+routes: clients that hand a token directly in the Authorization header are
+provisioned by ``auth.dependency._get_or_create_user`` instead — which, since
+2026-09-04, applies the same ``auth.mapping.apply_group_map`` this file's
+callback does, so a directory group change reaches a bearer client that never
+walks the callback.
 """
 
 from __future__ import annotations
@@ -40,9 +46,9 @@ from audit.log import record_event
 from auth import local as local_auth
 from auth.bootstrap import maybe_grant_bootstrap_admin
 from auth.dependency import AuthUser, get_current_user, to_auth_user
-from auth.mapping import map_groups
+from auth.mapping import apply_group_map
 from auth.providers import ExternalIdentity, active_provider
-from auth.roles import LastAdminError, Module, ModuleRole, grant_module_role
+from auth.roles import Module, ModuleRole, grant_module_role
 from db.models import User, UserRole
 from db.session import SessionLocal
 
@@ -58,11 +64,12 @@ def me(current_user: Annotated[AuthUser, Depends(get_current_user)]) -> AuthUser
     return current_user
 
 
-#: Why a provider has no authorization redirect to begin, in words an operator
-#: can act on. `LocalProvider` and `OIDCProvider` both raise
-#: `NotImplementedError` from `begin_login` — correctly, since neither has a
-#: redirect leg — and an unconfigured install resolves to `LocalProvider`,
-#: so this is the login page a fresh deployment actually reaches.
+#: Why a provider has no federated round trip, in words an operator can act
+#: on. `LocalProvider` and `OIDCProvider` both raise `NotImplementedError`
+#: from `begin_login` — correctly, since neither has a redirect leg — and an
+#: unconfigured install resolves to `LocalProvider`, so this is the login page
+#: a fresh deployment actually reaches. `LocalProvider.complete_login` raises
+#: it too, so the same sentences serve both legs.
 _NO_REDIRECT_FLOW = {
     "local": (
         "No federated identity provider is configured for this install, so "
@@ -92,13 +99,23 @@ def login(request: Request) -> Response:
     try:
         return provider.begin_login(request)
     except NotImplementedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail=_NO_REDIRECT_FLOW.get(
-                provider.name,
-                f"The {provider.name} provider has no sign-in redirect.",
-            ),
-        ) from exc
+        raise _no_federated_flow(provider.name) from exc
+
+
+def _no_federated_flow(provider_name: str) -> HTTPException:
+    """The 501 both legs raise when the active provider has no round trip.
+
+    One function so `/login` and `/callback` cannot come to disagree about
+    what an operator is told; the sentence names the door that does work for
+    that provider.
+    """
+    return HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail=_NO_REDIRECT_FLOW.get(
+            provider_name,
+            f"The {provider_name} provider has no federated sign-in flow.",
+        ),
+    )
 
 
 @router.get("/callback")
@@ -107,8 +124,38 @@ def callback(request: Request) -> Response:
 
     Every failure the provider can see — a state that does not match, a code
     already spent, no code at all — surfaces as 401 from ``complete_login``.
+
+    **This route is unauthenticated and provider-agnostic**, so what it does
+    is entirely the active provider's answer to one question: who is this
+    request from? Each of the three answers differently. `mock` is covered by
+    `tests/mockidp/test_oidc_roundtrip.py`; the other two, which had no
+    coverage at all until 2026-09-04, by
+    `tests/auth/test_callback_providers.py`:
+
+    - ``mock`` — spends a one-time authorization code. The real round trip.
+    - ``oidc`` — validates the ``Authorization: Bearer`` token and exchanges
+      it for a browser session. Legitimate: the token proves the identity as
+      completely as a code does, and this is how a browser client of a
+      bearer-only integration gets a cookie. An absent or invalid token is
+      401, never a session.
+    - ``local`` — **501**, because there is no round trip to finish. It used
+      to accept the caller's existing ``irb_session`` cookie and mint a fresh
+      one from it, which turned an unauthenticated endpoint into unlimited
+      session renewal without re-authentication (and re-ran
+      ``maybe_grant_bootstrap_admin`` on every call). See
+      `auth/providers/local_provider.py` for the full note. ``local`` is the
+      fallback for an install that has configured nothing, so that was the
+      default deployment's behaviour, not an exotic one.
+
+    A provider that raises ``NotImplementedError`` here gets the same 501 and
+    the same operator-facing sentence ``/login`` gives, via
+    ``_no_federated_flow``.
     """
-    identity = active_provider().complete_login(request)
+    provider = active_provider()
+    try:
+        identity = provider.complete_login(request)
+    except NotImplementedError as exc:
+        raise _no_federated_flow(provider.name) from exc
     with SessionLocal() as session:
         user = _provision_from_identity(identity, session)
         token = local_auth.create_session(user.id, session)
@@ -155,31 +202,11 @@ def _provision_from_identity(identity: ExternalIdentity, session: Session) -> Us
         row.display_name = identity.display_name
     row.last_login_at = datetime.utcnow()
 
-    # `granted_by` stays null and `source="idp"` says why: it is a users.id
-    # FK, and no *person* granted this — the directory did. `grant_module_role`
-    # is silent and leaves the row alone when the claims agree with the role
-    # already held, so a login cannot quietly overwrite a human grantor's
-    # attribution; when the claims genuinely change someone's role it records
-    # `auth.module_role_changed` naming the role it replaced.
-    #
-    # A directory group edit that would demote this person out of a
-    # module's last admin slot is refused, not applied: `grant_module_role`
-    # raises `LastAdminError` (having already recorded the refusal as
-    # `auth.module_role_lockout_refused` on this same session) rather than
-    # silently locking the institution out of its own install because
-    # somebody's group membership changed. The refusal must not fail the
-    # sign-in itself — this person still needs to get in, just still as
-    # admin — so it is caught and logged here rather than left to propagate.
-    for module, role in map_groups(identity.groups).items():
-        try:
-            grant_module_role(row.id, module, role, session=session, source="idp")
-        except LastAdminError:
-            log.warning(
-                "directory claims for %s would demote the last admin of "
-                "%s; keeping their existing role instead",
-                identity.subject_id,
-                module.value,
-            )
+    # `apply_group_map` is shared with `auth.dependency._get_or_create_user`
+    # (the bearer path) so both doors into a user row apply the same map —
+    # see its docstring for why that was not always true, and for the
+    # silent-when-unchanged and last-admin-refusal behaviour it relies on.
+    apply_group_map(row.id, identity.groups, session)
     maybe_grant_bootstrap_admin(row, session)
 
     session.commit()

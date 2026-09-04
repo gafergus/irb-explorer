@@ -33,7 +33,7 @@ It goes back to the SMEs as a decision to revisit, not a bug;
 Access is gated **once per router** rather than once per route: two
 declarations (`require_module_member` / `require_module_admin` /
 `require_install_admin` / `require_super_admin`, all factories) now cover
-63 route decorators, replacing 20 per-route gates. 404 vs 403 divides on
+**64** route decorators, replacing 20 per-route gates. 404 vs 403 divides on
 knowledge — no role in a module hides the module, analyst-in-the-module
 gets a 403.
 Identity arrives through an **`AuthProvider` seam** yielding one
@@ -49,11 +49,39 @@ federated login is a second door to the same demotion). New `auth.*` audit
 events; **no `auth.superadmin_expired`** — expiry is a clock fact, not an
 act, and that is a deliberate deviation from the identity spec §6.
 
+**Whole-branch review, 2026-09-04.** Four things only a view across the whole
+branch exposed, all fixed here:
+
+- **The audit trail is module-owned, not install-wide** (§16.4). Gated on
+  `require_install_admin()` — admin of *any* module — it let a Consent-only
+  admin take a full, un-redacted export of IRB Review's entire trail. Moved to
+  `require_module_admin(Module.IRB_REVIEW)` and onto `irb_router`;
+  `AdminPage.tsx` filters the tab to match. What a Consent launch still has to
+  decide is marked `OPEN-AUDIT-SCOPE` in `api/admin/audit.py`, because
+  `audit_events` carries no module tag.
+- **One group map, both doors** (§16.5). `auth.dependency._get_or_create_user`
+  (bearer) never applied `map_groups`; only the callback did. "A federated
+  login is a second door" was therefore true for `mock` and false for `oidc`.
+  Both now call `auth.mapping.apply_group_map`.
+- **`/api/auth/callback` under `local` returns 501** (§16.7). It used to read
+  the caller's own session cookie and mint a fresh one — unlimited session
+  renewal without re-authentication, on an unauthenticated route, under the
+  provider an unconfigured install actually runs.
+- **`auth/bootstrap.py` stopped reading `users.role`** (§16.2). The column is
+  never mirrored by `grant_module_role`, so it can say `admin` while
+  conferring nothing, and that was enough to keep the bootstrap promotion shut
+  on an install with no working administrator.
+
 Also corrected here: the `OPEN-PG` marker's "has never executed" claim,
-stale since 2026-08-04 (§22.8), and a known defect recorded rather than
-fixed — `--reset-admin` still raises `IntegrityError` on any install whose
-admin has actually used the app, because seven pre-0028 tables FK to
-`users.id` and none cascade (§16.10).
+stale since 2026-08-04 (§22.8); the admin route count, wrong four times and
+now enforced by `tests/auth/test_route_count.py` with its counting method
+recorded beside it (§16.4); `api/admin/mockidp.py`'s docstring, which claimed
+to be a screen that was never built (§16.7); and a known defect recorded
+rather than fixed — `--reset-admin` still raises `IntegrityError` on any
+install whose admin has actually used the app, because seven pre-0028 tables
+FK to `users.id` and none cascade. Its scope is wider than that one command:
+there is no per-user delete anywhere in the product, so **a person can be
+demoted but never removed** (§16.10).
 
 **v0.7.0 — Final SME answer packet applied; review cycle closed
 (2026-08-15).** The subject-matter reviewers returned the last answer
@@ -1563,10 +1591,26 @@ privilege: `active_grant()` is queried per request and never cached into the
 session, so revocation takes effect on the next request rather than at next
 login.
 
-**`users.role`** survives migration 0028 as a legacy column only, read by
-bootstrap and by the migration itself. Nothing about live authorization
-reads it. `users` otherwise keeps `subject_id` (the IdP's stable `sub`),
-`email`, `display_name`, `institution`, `created_at`, `last_login_at`.
+**`users.role`** survives migration 0028 as a legacy column only. It is still
+written (bootstrap, `auth.local.create_local_admin`, `POST /api/auth/setup`)
+and still shown in the Users list, and **since 2026-09-04 it is read by
+nothing that decides anything** — `auth/bootstrap.py` was the last reader and
+stopped. `tests/auth/test_legacy_role_column.py` asserts that structurally
+across `src/`, rather than leaving it as a claim.
+
+It had to stop, because the column **drifts and cannot be trusted**:
+`grant_module_role` and `revoke_module_role` never mirror into it, so demote
+an administrator to analyst and the row says `role='admin'` for the life of
+the install. `_an_admin_already_exists` asking it could therefore only add a
+false positive — a row that reads "administrator" and confers nothing — and
+that false positive keeps the bootstrap promotion shut on an install with **no
+working administrator**, the exact lockout bootstrap exists to prevent.
+Combined with there being no per-user delete anywhere in the product (§16.10),
+the standing consequence is that **a person can be demoted but never removed**,
+and their stale `role='admin'` outlives the access it once described.
+
+`users` otherwise keeps `subject_id` (the IdP's stable `sub`), `email`,
+`display_name`, `institution`, `created_at`, `last_login_at`.
 
 **Migration behaviour.** Every existing user carries across into
 `user_module_roles`: `user` → `irb_review:analyst`, everything else →
@@ -1608,12 +1652,31 @@ noticed".
 Four dependency **factories** in `src/auth/dependency.py`, all called with
 parentheses:
 
-| Gate | Means | 404 / 403 |
-|---|---|---|
-| `require_module_member(Module)` | any role in that module | 404 if none |
-| `require_module_admin(Module)` | admin of that module | 404 if not in the module, 403 if analyst |
-| `require_install_admin()` | admin of *any* module | 403 |
-| `require_super_admin()` | a live vendor grant | 403 |
+| Gate | Means | 404 / 403 | Mounted on |
+|---|---|---|---|
+| `require_module_member(Module)` | any role in that module | 404 if none | **nothing yet** |
+| `require_module_admin(Module)` | admin of that module | 404 if not in the module, 403 if analyst | `irb_router` |
+| `require_install_admin()` | admin of *any* module | 403 | `router`, `brand_routes.admin_router` |
+| `require_super_admin()` | a live vendor grant | 403 | **nothing yet** |
+
+**Two of the four gate no route.** `require_module_member` and
+`require_super_admin` are written, exported and unit-tested
+(`tests/auth/test_router_scoping.py`), and no router declares either. That is
+defensible for `require_module_member` — no surface yet is "any role in a
+module" rather than an admin surface — but it has a consequence worth stating
+for `require_super_admin`, because it is not obvious from the events table
+below:
+
+> **A vendor elevation currently produces two audit events and no evidence of
+> use.** `auth.superadmin_granted` and `auth.superadmin_revoked` are written
+> by `api/admin/vendor.py`; `auth.superadmin_used` is written by the gate, and
+> the gate is on no route, so it cannot fire outside a test. The event a
+> security reviewer actually asks about — *was this access exercised, and on
+> what* — has no producer in the running system. Vendor access is real (the
+> grant row exists, `AuthUser.is_super_admin` reflects it), it simply does not
+> yet unlock anything that would record its use. Whatever surface it is
+> eventually given must mount `require_super_admin()` rather than checking
+> `is_super_admin` inline, because the recording lives in the gate.
 
 **404 versus 403 divides on knowledge.** An institution that did not buy
 Consent should not learn it exists from an error code, so no role in a
@@ -1622,7 +1685,23 @@ hiding it from them buys nothing and only confuses — that is a 403.
 
 **20** per-route `Depends(require_admin)` parameters were deleted from
 `src/api/admin/` for this, replaced by **two** router-level declarations
-that now cover **63** route decorators between them.
+that now cover **64** route decorators between them.
+
+*How that 64 is counted*, because it has been wrong four times — the
+near-miss is 63, and the reason is below:
+
+```
+grep -hcE '^@[A-Za-z_0-9]*router\.(get|post|put|patch|delete)\(' \
+  src/api/admin/*.py | awk '{s+=$1} END {print s}'
+```
+
+The character class is the whole trick. `kb.py` declares its second router as
+`_context_router` and decorates one route with `@_context_router.get(...)`, so
+a pattern written `@router\.` or `@(router|context_router)\.` — both of which
+look obviously right — misses exactly one route and yields 63.
+`tests/auth/test_route_count.py` runs this count and fails if it and this
+number disagree, so a fifth wrong figure is a test failure rather than a
+document nobody re-derives.
 `src/web/brand_routes.py` made the same move separately: 6 routes that took
 an `_Admin = Annotated[AuthUser, Depends(require_admin)]` alias now inherit
 one router-level `require_install_admin()`.
@@ -1643,16 +1722,54 @@ to decorate it — the difference between a rule and a habit.
 
 The split between the two admin routers is **install-wide vs
 module-owned**, not admin-vs-reviewer: settings, users, retention, signal,
-components, environment, audit and vendor access belong to no module (an
-institution that bought only Consent still configures its LLM provider and
-exports its audit trail), while the knowledge base, learning loop and
-removed documents are IRB Review's own content. The IRB router is a
-**sibling** of the install router, not a child, because a FastAPI child
-router cannot remove or loosen a dependency its parent declares.
+components, environment and vendor access belong to no module (an institution
+that bought only Consent still configures its LLM provider), while the
+knowledge base, learning loop, removed documents and the audit trail are IRB
+Review's own content. The IRB router is a **sibling** of the install router,
+not a child, because a FastAPI child router cannot remove or loosen a
+dependency its parent declares.
 
 `require_install_admin()` rather than admin-of-a-specific-module for the
 install-wide surfaces, for the same reason: requiring IRB Review admin there
 would lock out an institution that bought only the other product.
+
+#### The audit trail changed sides (2026-09-04)
+
+It was on the install-wide list, on the reasoning above. That reasoning is
+about **configuration**, and the audit trail is not configuration — its
+payloads carry submission ids, document filenames, PI names, finding text and
+letter ids, and `/audit/export` hands the lot over in one file. Since
+`is_install_admin` is `ADMIN in module_roles.values()`, the effect was that
+**an admin of Consent alone could take a full, un-redacted export of IRB
+Review's entire trail** without holding a single role in IRB Review — while
+`_must_administer` in `api/admin/users.py` already refused that same person
+the far smaller privilege of naming an IRB Review analyst. The larger
+privilege was behind the weaker gate. It was never live exposure, because
+Consent has no surface and nobody holds `consent:admin` in practice; it would
+have become live the moment the module system landed.
+
+Reading is the privilege, not downloading: `/audit/events` returns the same
+payloads a page at a time, so gating only the export would have moved the
+hole. The whole router moved to `irb_router`.
+
+**What this does not solve — `OPEN-AUDIT-SCOPE`, in `api/admin/audit.py`.**
+`audit_events` has no module column, so "IRB Review's trail" is a statement
+about the only module with a surface, not a filter. Two things a Consent
+launch has to answer, neither of them purely engineering's:
+
+1. A Consent-only install would have a trail of Consent events and no
+   administrator able to read it.
+2. Install-wide events (`settings.updated`, `auth.superadmin_granted`,
+   `retention.swept`) belong to no module and are now visible only to an IRB
+   Review admin — so an install admin can change the LLM provider and cannot
+   read the log of having done so.
+
+The answer to both is the same and needs a migration: tag each event with the
+module that produced it (null for install-wide) and filter per-module. Until
+then the fail-closed reading ships, pinned in both directions by
+`tests/auth/test_install_admin_scope.py`. `AdminPage.tsx` filters the Audit,
+Knowledge Base, Calibration and Documents tabs to match, so a Consent-only
+admin is not offered four tabs that 404.
 
 ### 16.5 The last-administrator invariant
 
@@ -1662,15 +1779,29 @@ would leave a module with no administrator. The API turns that into a
 **409**.
 
 It is enforced **inside those functions**, not only at the route, because a
-federated login is a second door: `api.auth._provision_from_identity` calls
-`grant_module_role` on every sign-in with whatever `map_groups` says the
-directory's claims mean. A group reassignment in the institution's IdP is
-therefore a second way to demote someone, and an invariant living only in
-`api/admin/users.py` would walk straight past it — an institution could lock
-itself out of its own install by editing a directory group, with nobody at a
-keyboard to refuse it. On the `idp` path the refusal is caught and logged
-and sign-in continues: a directory edit must not fail someone's login, only
-fail to demote them.
+federated login is a second door: both provisioning paths call
+`auth.mapping.apply_group_map`, which calls `grant_module_role` on every
+sign-in with whatever `map_groups` says the directory's claims mean. A group
+reassignment in the institution's IdP is therefore a second way to demote
+someone, and an invariant living only in `api/admin/users.py` would walk
+straight past it — an institution could lock itself out of its own install by
+editing a directory group, with nobody at a keyboard to refuse it. The
+refusal is caught and logged inside `apply_group_map` and sign-in continues:
+a directory edit must not fail someone's login, only fail to demote them.
+
+**"Both provisioning paths" became true on 2026-09-04.** A user row can first
+appear in two places — `api.auth._provision_from_identity` (the
+`/api/auth/callback` round trip) and `auth.dependency._get_or_create_user`
+(the `Authorization: Bearer` path) — and only the first applied the group map.
+Under the `oidc` provider, whose clients hand a token straight to the API and
+never walk the callback, a directory group change therefore had no effect at
+all; the sentence above was true only for `mock`. It failed closed — a stale
+map kept a role, it never granted one — but a revocation that lands only on
+the door someone did not use is not a revocation. `apply_group_map` exists so
+there is one answer to "what do this institution's groups mean" rather than
+one per code path;
+`tests/auth/test_callback_providers.py` exercises it on the bearer door,
+including the last-admin refusal and the "an empty map revokes nothing" rule.
 
 The count is taken **behind a lock** (`_lock_module_admin_rows`), mirroring
 `audit.chain.lock_head` and for the same reason: two admins of one module
@@ -1707,8 +1838,12 @@ Three implementations ship:
   used by the standalone app and by any install that has configured nothing.
 - **`mock`** — a real in-process OIDC IdP with **its own SQLite database**,
   so the login round trip under test is the same dance as production rather
-  than a stub, and so a demo directory can be prepared through a screen
-  rather than a SQLite session.
+  than a stub, and so a demo directory can be prepared through an API rather
+  than a SQLite session. That API (`src/api/admin/mockidp.py`) is
+  operator/curl only — **there is no directory screen**, and its docstring
+  said there was until 2026-09-04. Not building one is deliberate: the tab
+  would appear only under `MOCK_IDP_ENABLED` and would cost a permanent
+  conditional in an admin panel already trimmed once for tab count.
 
 **SAML is a reserved slot, deliberately unwritten.** Attribute names, NameID
 format, signing and encryption choices and metadata exchange are all
@@ -1721,7 +1856,7 @@ not a speculative implementation written against nobody.
 otherwise resolve to a demo IdP that mints its own users. It therefore
 *additionally* requires `MOCK_IDP_ENABLED` — an explicit env opt-in, the
 same shape as `BRAND_ADMIN_ENABLED` — and without it the fallback is
-`local`. Its admin directory screen is gated a second time inside
+`local`. Its directory API is gated a second time inside
 `api/admin/mockidp.py` (404 whenever the active provider is not the mock),
 because the router is mounted unconditionally like every other one.
 
@@ -1751,7 +1886,7 @@ interesting ones:
 | `auth.local_admin_created` | `src/auth/local.py` |
 | `auth.setup_admin_created` | `src/api/auth.py` (first-run desktop setup) |
 | `auth.superadmin_granted` / `auth.superadmin_revoked` | `src/api/admin/vendor.py` |
-| `auth.superadmin_used` | `require_super_admin()` in `src/auth/dependency.py` |
+| `auth.superadmin_used` | `require_super_admin()` in `src/auth/dependency.py` — **a gate no router declares yet, so this event cannot fire in the running system; see §16.4** |
 | `auth.module_role_granted` / `_changed` / `_revoked` / `_lockout_refused` | `src/auth/roles.py`, exclusively |
 
 The first four predate this branch and are account-lifecycle events; the
@@ -2195,6 +2330,13 @@ export is admin-only, self-logging (every export writes `audit.exported`,
 naming format/redaction/row_count/head_hash), and offers a redacted variant
 (HMAC-pseudonymised identity, filenames dropped) for records that leave the
 IRB office. Full mode is unredacted and is the compliance record.
+
+**Which admin, since 2026-09-04: IRB Review's.** This same paragraph is why
+`require_install_admin()` was the wrong gate here — it means admin of *any*
+module, and "the payloads are not content-free" is exactly the reason a
+Consent-only admin should not have been able to export them. The whole
+router moved to `irb_router`; see §16.4 and the `OPEN-AUDIT-SCOPE` marker in
+`src/api/admin/audit.py`.
 
 ### 22.2 Query builder — `src/audit/query.py`
 
