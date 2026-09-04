@@ -64,6 +64,20 @@ export interface AdminUser {
   role: UserRole;
   created_at: string;
   last_login_at: string | null;
+  /** Real access, per module — what `PUT/DELETE
+   * /api/admin/users/{id}/modules/{module}` actually grant and revoke.
+   * `role` above is the retired column; this is the one the Users panel's
+   * grant/revoke controls read and write. */
+  module_roles: Partial<Record<Module, ModuleRole>>;
+}
+
+/** Mirrors `ModuleRoleResponse` — the body `PUT`/`DELETE
+ * /api/admin/users/{id}/modules/{module}` return. `role` is `null` on a
+ * successful revoke. */
+export interface ModuleRoleResponse {
+  user_id: string;
+  module: Module;
+  role: ModuleRole | null;
 }
 
 /** Mirrors `ProviderInfo` (`GET /api/auth/provider`) — what the sign-in

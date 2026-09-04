@@ -20,6 +20,9 @@ import type {
   Facets,
   LLMSettings,
   MlPackState,
+  Module,
+  ModuleRole,
+  ModuleRoleResponse,
   ProviderInfo,
   RetentionSettings,
   StorageSettings,
@@ -29,6 +32,7 @@ import type {
   VendorGrantRequest,
 } from "@/api/admin";
 import { isInstallAdmin } from "@/api/admin";
+import { readErrorDetail } from "@/api/client";
 
 const ADMIN = "/api/admin";
 const AUTH = "/api/auth";
@@ -37,6 +41,26 @@ async function jsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`${res.status}: ${text || res.statusText}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+/** Like `jsonOrThrow`, but reads a FastAPI error body's `detail` out first.
+ *
+ * The module-role grant/revoke endpoints refuse with 409 in a sentence meant
+ * for a human ("irb_review would be left with no administrator.") — that is
+ * the point of `LastAdminError`, an institution's one warning that it is
+ * about to lock itself out of its own install. `jsonOrThrow` above throws
+ * the raw response body, which for a JSON error is the literal string
+ * `{"detail":"..."}` — exactly what a screen must NOT show in place of the
+ * sentence. `readErrorDetail` is the same parser `BrandSetupPage` and
+ * `SignInPage` already use for the same FastAPI error shape.
+ */
+async function jsonOrThrowDetailed<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const detail = readErrorDetail(body);
+    throw new Error(detail ?? `${res.status}: ${res.statusText}`);
   }
   return res.json() as Promise<T>;
 }
@@ -200,6 +224,40 @@ export function useUsers() {
     queryKey: ["admin", "users"],
     queryFn: async () =>
       jsonOrThrow<AdminUser[]>(await fetch(`${ADMIN}/users`)),
+  });
+}
+
+/** `PUT /api/admin/users/{id}/modules/{module}` — grant, or change, a
+ * person's role in one module. Refuses with 409 (surfaced as the server's
+ * own sentence — see `jsonOrThrowDetailed`) when the change would leave the
+ * module with no administrator. */
+export function useGrantModuleRole() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { userId: string; module: Module; role: ModuleRole }) =>
+      jsonOrThrowDetailed<ModuleRoleResponse>(
+        await fetch(`${ADMIN}/users/${body.userId}/modules/${body.module}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: body.role }),
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "users"] }),
+  });
+}
+
+/** `DELETE /api/admin/users/{id}/modules/{module}` — take the role away.
+ * Same 409 lockout guard as the grant above. */
+export function useRevokeModuleRole() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { userId: string; module: Module }) =>
+      jsonOrThrowDetailed<ModuleRoleResponse>(
+        await fetch(`${ADMIN}/users/${body.userId}/modules/${body.module}`, {
+          method: "DELETE",
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "users"] }),
   });
 }
 
