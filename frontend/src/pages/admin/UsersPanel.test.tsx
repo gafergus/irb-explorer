@@ -4,10 +4,13 @@
  * /api/admin/users/{id}/modules/{module}`, refusing with 409 when a change
  * would leave a module with no administrator) with no screen calling it —
  * an admin could see only the retired "Legacy role" column, and could not
- * revoke anybody. These tests are about the three things that made that
- * true: real roles have to render, a grant/revoke has to call the right
- * endpoint with the right module and role (not a fixed one), and a 409 has
- * to reach the screen as the server's own sentence, not a generic failure.
+ * revoke anybody. These tests are about what made that true: real roles
+ * have to render for BOTH modules (not just whichever one every test
+ * happens to exercise), a grant/revoke has to call the right endpoint with
+ * the right module and role (not a fixed one), a 409 has to reach the
+ * screen — visibly, and staying there — as the server's own sentence, and
+ * a successful change has to invalidate the current-user query too, so nav
+ * cannot keep claiming access that was just revoked.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -41,10 +44,15 @@ function user(over: Partial<AdminUser> = {}): AdminUser {
   };
 }
 
+// Alice holds roles in BOTH modules, and they differ ("admin" vs
+// "analyst") — a component that reads `module_roles.irb_review` for every
+// column (hardcoding the module instead of using the one each `<td>` is
+// actually rendering) would show the same value twice and every test
+// touching only the IRB Review column would still pass.
 const ALICE = user({
   id: "u-alice",
   email: "alice@e.com",
-  module_roles: { irb_review: "admin" },
+  module_roles: { irb_review: "admin", consent: "analyst" },
 });
 const BOB = user({
   id: "u-bob",
@@ -74,6 +82,7 @@ function mockUsersApi(initialUsers: AdminUser[]) {
   }));
   const putCalls: { userId: string; module: string; role: string }[] = [];
   const deleteCalls: { userId: string; module: string }[] = [];
+  let meCalls = 0;
   let putFailure: { status: number; detail: string } | null = null;
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -81,6 +90,7 @@ function mockUsersApi(initialUsers: AdminUser[]) {
     const method = (init?.method ?? "GET").toUpperCase();
 
     if (method === "GET" && url.pathname === "/api/auth/me") {
+      meCalls += 1;
       return jsonResponse(200, ME);
     }
     if (method === "GET" && url.pathname === "/api/admin/users") {
@@ -116,6 +126,7 @@ function mockUsersApi(initialUsers: AdminUser[]) {
   return {
     putCalls,
     deleteCalls,
+    meCallCount: () => meCalls,
     failNextPut: (status: number, detail: string) => {
       putFailure = { status, detail };
     },
@@ -136,36 +147,45 @@ afterEach(() => {
 });
 
 describe("UsersPanel", () => {
-  it("renders each user's real module role, not just the legacy column", async () => {
+  it("renders each user's real module role, per module, not just the legacy column", async () => {
     mockUsersApi([ALICE, BOB]);
     renderPanel();
 
-    const aliceSelect = (await screen.findByRole("combobox", {
+    const aliceIrb = (await screen.findByRole("combobox", {
       name: /alice@e\.com role in IRB Review/i,
     })) as HTMLSelectElement;
-    const bobSelect = (await screen.findByRole("combobox", {
+    const aliceConsent = (await screen.findByRole("combobox", {
+      name: /alice@e\.com role in Consent/i,
+    })) as HTMLSelectElement;
+    const bobIrb = (await screen.findByRole("combobox", {
       name: /bob@e\.com role in IRB Review/i,
     })) as HTMLSelectElement;
+    const bobConsent = (await screen.findByRole("combobox", {
+      name: /bob@e\.com role in Consent/i,
+    })) as HTMLSelectElement;
 
-    // Alice holds "admin" in irb_review per module_roles; Bob holds none.
-    // A wrong implementation that always shows "No access" (ignoring
-    // module_roles entirely, e.g. rendering only the legacy `role` column)
-    // would fail this — Alice's select would read "" instead of "admin".
-    expect(aliceSelect.value).toBe("admin");
-    expect(bobSelect.value).toBe("");
+    // Alice holds a DIFFERENT role in each module; Bob holds none in
+    // either. A component that read `module_roles.irb_review` for every
+    // column (hardcoding the module) would show "admin" in both of Alice's
+    // selects instead of "admin" then "analyst" — this catches that
+    // specifically, not just "some role rendered somewhere".
+    expect(aliceIrb.value).toBe("admin");
+    expect(aliceConsent.value).toBe("analyst");
+    expect(bobIrb.value).toBe("");
+    expect(bobConsent.value).toBe("");
   });
 
-  it("grants a role via PUT naming the module and the role actually picked", async () => {
+  it("grants a role in IRB Review via PUT naming the role actually picked", async () => {
     const api = mockUsersApi([ALICE, BOB]);
     renderPanel();
 
-    const bobSelect = await screen.findByRole("combobox", {
+    const bobIrb = await screen.findByRole("combobox", {
       name: /bob@e\.com role in IRB Review/i,
     });
     // Deliberately "analyst", not "admin" — an implementation that always
     // grants admin regardless of the option picked would pass a test that
     // only checked *a* PUT happened, but fails this one on the role value.
-    fireEvent.change(bobSelect, { target: { value: "analyst" } });
+    fireEvent.change(bobIrb, { target: { value: "analyst" } });
 
     await waitFor(() => expect(api.putCalls).toHaveLength(1));
     expect(api.putCalls[0]).toEqual({
@@ -175,14 +195,35 @@ describe("UsersPanel", () => {
     });
   });
 
-  it("revokes via DELETE when set back to No access", async () => {
+  it("grants a role in Consent via PUT — the module is not hardcoded to IRB Review", async () => {
     const api = mockUsersApi([ALICE, BOB]);
     renderPanel();
 
-    const aliceSelect = await screen.findByRole("combobox", {
+    const bobConsent = await screen.findByRole("combobox", {
+      name: /bob@e\.com role in Consent/i,
+    });
+    fireEvent.change(bobConsent, { target: { value: "admin" } });
+
+    await waitFor(() => expect(api.putCalls).toHaveLength(1));
+    // If `handleChange` (or the cell it's wired from) hardcoded
+    // `module: "irb_review"`, this would fire the same PUT the IRB Review
+    // test above expects instead of one naming Consent, and this
+    // assertion would fail even though *a* PUT happened.
+    expect(api.putCalls[0]).toEqual({
+      userId: "u-bob",
+      module: "consent",
+      role: "admin",
+    });
+  });
+
+  it("revokes IRB Review access via DELETE when set back to No access", async () => {
+    const api = mockUsersApi([ALICE, BOB]);
+    renderPanel();
+
+    const aliceIrb = await screen.findByRole("combobox", {
       name: /alice@e\.com role in IRB Review/i,
     });
-    fireEvent.change(aliceSelect, { target: { value: "" } });
+    fireEvent.change(aliceIrb, { target: { value: "" } });
 
     await waitFor(() => expect(api.deleteCalls).toHaveLength(1));
     expect(api.deleteCalls[0]).toEqual({ userId: "u-alice", module: "irb_review" });
@@ -190,33 +231,83 @@ describe("UsersPanel", () => {
     expect(api.putCalls).toHaveLength(0);
   });
 
-  it("surfaces the server's own 409 explanation, not a generic failure", async () => {
+  it("revokes Consent access via DELETE — again, not the IRB Review module", async () => {
     const api = mockUsersApi([ALICE, BOB]);
-    api.failNextPut(
-      409,
-      "irb_review would be left with no administrator.",
-    );
     renderPanel();
 
-    const bobSelect = (await screen.findByRole("combobox", {
+    const aliceConsent = await screen.findByRole("combobox", {
+      name: /alice@e\.com role in Consent/i,
+    });
+    fireEvent.change(aliceConsent, { target: { value: "" } });
+
+    await waitFor(() => expect(api.deleteCalls).toHaveLength(1));
+    expect(api.deleteCalls[0]).toEqual({ userId: "u-alice", module: "consent" });
+  });
+
+  it("surfaces the server's own 409 explanation, visibly and persistently, in the alert region", async () => {
+    const api = mockUsersApi([ALICE, BOB]);
+    api.failNextPut(409, "irb_review would be left with no administrator.");
+    renderPanel();
+
+    const bobIrb = (await screen.findByRole("combobox", {
       name: /bob@e\.com role in IRB Review/i,
     })) as HTMLSelectElement;
-    fireEvent.change(bobSelect, { target: { value: "admin" } });
+    fireEvent.change(bobIrb, { target: { value: "admin" } });
 
-    // The exact sentence the server sent, not "an error occurred" or the
-    // raw status code — a UI that swallowed `detail` and showed a generic
-    // message would fail this assertion even though *some* error appeared.
-    await screen.findByText(
+    // `findByRole("alert")` excludes hidden/off-screen nodes by default —
+    // unlike `findByText`, which resolves on the text existing in the DOM
+    // at all, regardless of whether a CSS/`hidden`-attribute trick keeps it
+    // off screen. Querying by role is what actually proves an admin could
+    // SEE this, not merely that the string is present somewhere in markup.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
       /irb_review would be left with no administrator\./,
     );
 
-    // Nothing generic stands in for it either.
-    expect(screen.queryByText(/^Request failed$/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^409$/)).not.toBeInTheDocument();
+    // The refused change did not apply: Bob's select reverts to "No
+    // access" — proof this isn't an optimistic update that shows the
+    // picked value regardless of what the server actually did.
+    await waitFor(() => expect(bobIrb.value).toBe(""));
 
-    // The refused change did not apply: Bob's select still reads "No
-    // access", not "admin" — proof this isn't an optimistic update that
-    // shows the picked value regardless of what the server actually did.
-    await waitFor(() => expect(bobSelect.value).toBe(""));
+    // Force enough REAL time to pass that a short-lived `setTimeout(() =>
+    // setError(null), N)` clearing the alert a tick after it appeared would
+    // already have fired. The revert-value `waitFor` above resolves almost
+    // immediately (nothing in it is actually async once the mocked fetch
+    // settles), so without this delay a "clear the alert 30ms later" bug
+    // would go unnoticed — the assertion below would run before those 30ms
+    // had elapsed and see the alert still there by accident, not by proof.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // The explanation is STILL there after that wait — not a toast that
+    // already faded, and not state a timer quietly cleared once the
+    // immediate assertions above were satisfied. A UI has not "explained
+    // the refusal" if the sentence is gone by the time an admin has
+    // finished reading the screen.
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /irb_review would be left with no administrator\./,
+    );
+  });
+
+  it("invalidates the current-user query on a successful change, so nav cannot lie", async () => {
+    const api = mockUsersApi([ALICE, BOB]);
+    renderPanel();
+
+    // Let the initial /auth/me fetch (mount-time, via useCurrentUser) settle
+    // before counting — the assertion is about a SECOND fetch, triggered by
+    // the mutation's invalidation, not the first one every render does.
+    await screen.findByRole("combobox", { name: /bob@e\.com role in IRB Review/i });
+    const before = api.meCallCount();
+
+    const bobIrb = screen.getByRole("combobox", {
+      name: /bob@e\.com role in IRB Review/i,
+    });
+    fireEvent.change(bobIrb, { target: { value: "analyst" } });
+
+    await waitFor(() => expect(api.putCalls).toHaveLength(1));
+    // A grant/revoke that invalidates only `["admin", "users"]` (as this
+    // code did before this fix) would leave `meCallCount()` unchanged here
+    // — nav would keep reading the stale `/auth/me` response until some
+    // unrelated refetch happened.
+    await waitFor(() => expect(api.meCallCount()).toBeGreaterThan(before));
   });
 });

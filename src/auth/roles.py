@@ -46,6 +46,17 @@ from db.models import SuperAdminGrant, UserModuleRole
 from db.session import SessionLocal
 
 
+#: The 409's `detail` text, `.format(module=...)`-ready. Pulled out to a
+#: named constant — rather than left inline in the `raise` below — because
+#: it is no longer only an exception message: `src/api/admin/users.py`
+#: relays it verbatim into the HTTP response body, and
+#: `frontend/src/pages/admin/UsersPanel.tsx` shows it verbatim to the admin
+#: who tripped the lockout guard. A wording change made only at the `raise`
+#: site would drift from what `tests/auth/test_module_role_api.py` pins
+#: without this being the one place both agree to change.
+LAST_ADMIN_DETAIL = "{module} would be left with no administrator."
+
+
 class LastAdminError(Exception):
     """Raised when a change would leave a module with no administrator.
 
@@ -150,7 +161,7 @@ def _refuse_if_last_admin(
         },
         session=session,
     )
-    raise LastAdminError(f"{module.value} would be left with no administrator.")
+    raise LastAdminError(LAST_ADMIN_DETAIL.format(module=module.value))
 
 
 def grant_module_role(
@@ -358,6 +369,7 @@ __all__ = [
     "Module",
     "ModuleRole",
     "LastAdminError",
+    "LAST_ADMIN_DETAIL",
     "grant_module_role",
     "revoke_module_role",
     "roles_for",
