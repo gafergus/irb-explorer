@@ -12,6 +12,18 @@ This was not an edge case; it broke the recovery path for every install.
 These tests exercise `desktop.main._reset_admin` directly against a database
 seeded with exactly what the coordinator asked for: module roles AND a
 vendor grant.
+
+**What these tests do NOT cover, and it is a known defect, not an
+oversight.** They seed only the two tables migration 0028 added. On an
+install whose admin has actually used the app, `delete(User)` still raises
+`IntegrityError` — `Submission.analyst_user_id_fk`,
+`Finding.analyst_user_id`, `Determination.decided_by`,
+`KBDocument.uploaded_by`, `JurisdictionalCheck.analyst_user_id`,
+`TriageClassification.analyst_user_id` and `AuditEvent.user_id_fk` all FK to
+`users.id` and none cascade. A green run here means "0028 did not make it
+worse", not "the recovery path works". The fix requires a product decision
+about what happens to a submission whose analyst is deleted; see
+`_reset_admin`'s docstring and design.md §16.10.
 """
 
 from __future__ import annotations
