@@ -477,6 +477,7 @@ def require_super_admin():
         record_event(
             event_type="auth.superadmin_used",
             user_id=current_user.id,
+            user_id_fk=current_user.id,
             payload={"path": request.url.path, "method": request.method},
         )
         return current_user

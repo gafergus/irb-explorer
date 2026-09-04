@@ -144,6 +144,7 @@ def grant_vendor_access(
         record_event(
             event_type="auth.superadmin_granted",
             user_id=current_user.id,
+            user_id_fk=current_user.id,
             payload={
                 "grant_id": row.id,
                 "granted_to": body.user_id,
@@ -190,6 +191,7 @@ def revoke_vendor_access(
             record_event(
                 event_type="auth.superadmin_revoked",
                 user_id=current_user.id,
+                user_id_fk=current_user.id,
                 payload={"grant_id": row.id, "granted_to": row.user_id},
                 session=session,
             )

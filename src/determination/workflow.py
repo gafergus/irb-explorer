@@ -187,6 +187,7 @@ def record_decision(
         event_type="determination.outcome_chosen",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={"outcome": outcome},
         session=session,
     )
@@ -299,6 +300,7 @@ def mark_stipulation_adequacy(
         event_type="determination.stipulation_adequacy",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={"stipulation_seq": stip.seq, "adequacy": adequacy},
         session=session,
     )
@@ -352,6 +354,7 @@ def finalize_after_revision(
         event_type="determination.finalized",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={"outcome": outcome, "cycle": det.revision_cycle},
         session=session,
     )

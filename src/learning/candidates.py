@@ -99,6 +99,7 @@ def create_candidate(
     record_event(
         event_type="learning.candidate_proposed",
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "candidate_id": candidate.id,
             "check_id": check_id,
@@ -199,6 +200,7 @@ def approve_candidate(
         record_event(
             event_type="learning.candidate_phi_blocked",
             user_id=user_id,
+            user_id_fk=user_id_fk,
             payload={
                 "candidate_id": candidate.id,
                 "check_id": candidate.check_id,
@@ -223,6 +225,7 @@ def approve_candidate(
     record_event(
         event_type="learning.candidate_approved",
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "candidate_id": candidate.id,
             "check_id": candidate.check_id,
@@ -265,6 +268,7 @@ def reject_candidate(
     record_event(
         event_type="learning.candidate_rejected",
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "candidate_id": candidate.id,
             "check_id": candidate.check_id,

@@ -535,6 +535,7 @@ def renew_session(
             record_event(
                 event_type="auth.session_renewed",
                 user_id=current_user.id,
+                user_id_fk=current_user.id,
                 payload={
                     "session_id": session_id,
                     "expires_at": expires_at.isoformat(),

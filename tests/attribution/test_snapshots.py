@@ -117,8 +117,15 @@ def test_no_actor_column_foreign_keys_users():
     )
 
 
-def test_every_actor_column_has_its_name_column_on_the_model():
+def test_migration_0031_and_the_model_agree():
     """Migration 0031's list and the ORM say the same thing.
+
+    One direction only: everything the migration names must exist on the
+    model. The other direction — a model column the migration never heard of
+    — is normal and expected (a table created AFTER 0031 declares both halves
+    in its own migration), and is covered by
+    `test_every_actor_column_on_the_model_carries_a_name_snapshot` below,
+    which reads the model rather than any list.
 
     Mutation this catches: adding a `*_name` column to the migration but not
     to `db/models.py` (or the reverse) — the writer would then set an
@@ -130,6 +137,143 @@ def test_every_actor_column_has_its_name_column_on_the_model():
         assert name_col in table.columns, (
             f"{table_name}.{name_col} is in migration 0031 but not in models.py"
         )
+
+
+#: Columns the discovery below finds and that are NOT actor ids. Each needs a
+#: reason, because this set is the only way past the rule.
+#:
+#: - `audit_events.user_id` is the free-form actor STRING that rides every
+#:   audit row — an email on some call sites, a `users.id` on others,
+#:   `VARCHAR(64)` and continuous with pre-auth history. Its `users.id` half
+#:   is the sibling column `user_id_fk`, which the discovery finds and which
+#:   carries `user_name`. Requiring a snapshot for both would mean two names
+#:   for one actor.
+#: - `brand_kit_versions.extracted_by` / `confirmed_by` are `VARCHAR(128)`
+#:   from the pre-identity branding work and NOTHING in `src/` writes either
+#:   one. They never held a `users.id`, so there is no id to snapshot a name
+#:   beside. If the brand wizard ever starts recording who confirmed a kit,
+#:   the column it writes is an actor column and belongs to the rule — delete
+#:   the entry rather than widening it.
+_NOT_ACTOR_COLUMNS = {
+    ("audit_events", "user_id"),
+    ("brand_kit_versions", "extracted_by"),
+    ("brand_kit_versions", "confirmed_by"),
+}
+
+
+def _looks_like_an_actor_id(name: str) -> bool:
+    """Does this column name claim to hold the id of a person who acted?
+
+    Two shapes, which is every shape the schema actually uses: `<verb>_by`
+    (`decided_by`, `granted_by`, `uploaded_by`, `enabled_by`) and anything
+    carrying `user_id` (`analyst_user_id`, `removed_by_user_id`, `user_id_fk`,
+    `analyst_user_id_fk`).
+    """
+    return name.endswith("_by") or "user_id" in name
+
+
+def _snapshot_names(column: str) -> set[str]:
+    """The `*_name` column names that would satisfy `column`'s snapshot.
+
+    A set rather than one canonical spelling because the schema has three
+    live conventions and picking one would fail a column that is correct:
+    `decided_by` -> `decided_by_name`, `analyst_user_id` ->
+    `analyst_user_name`, `removed_by_user_id` -> `removed_by_name`.
+    """
+    base = column[:-3] if column.endswith("_fk") else column
+    candidates = {f"{column}_name", f"{base}_name"}
+    if base.endswith("user_id"):
+        stem = base[: -len("user_id")]
+        candidates |= {f"{stem}user_name", f"{stem.rstrip('_')}_name"}
+    if base.endswith("_id"):
+        candidates.add(f"{base[:-3]}_name")
+    return {c for c in candidates if c}
+
+
+def discover_actor_columns() -> set[tuple[str, str]]:
+    """Every actor id column on the mapped schema, found by reading it.
+
+    Access rows are excluded by :data:`ACCESS_FKS` and non-actors by
+    :data:`_NOT_ACTOR_COLUMNS`; everything else that looks like an actor id
+    IS one, and must carry a snapshot.
+    """
+    found = set()
+    for table in Base.metadata.tables.values():
+        for column in table.columns:
+            key = (table.name, column.name)
+            if key in ACCESS_FKS or key in _NOT_ACTOR_COLUMNS:
+                continue
+            if _looks_like_an_actor_id(column.name):
+                found.add(key)
+    return found
+
+
+def test_every_actor_column_on_the_model_carries_a_name_snapshot():
+    """DISCOVERED from the schema, never read off a list.
+
+    The list this replaced was migration 0031's `ACTOR_COLUMNS`, and a list
+    is exactly what a new column is not on. Since 0031 dropped the foreign
+    keys, the house style for an actor column is a bare `String(36)` — so the
+    safest-LOOKING declaration (no constraint, no relationship, nothing to
+    get wrong) was the one nothing checked: it got no name column, no entry
+    anywhere, and no failing test. Reading the mapper closes that, because a
+    column cannot be declared without the mapper seeing it.
+
+    Mutation: add `approved_by: Mapped[str | None] = mapped_column(String(36))`
+    to any model without an `approved_by_name` beside it. This fails naming
+    it. (Restoring the old list-driven test passes that mutation.)
+    """
+    missing = []
+    for table_name, column in sorted(discover_actor_columns()):
+        columns = set(Base.metadata.tables[table_name].columns.keys())
+        if not (_snapshot_names(column) & columns):
+            missing.append(f"{table_name}.{column}")
+    assert not missing, (
+        "Actor columns with no attribution snapshot beside them. An actor id "
+        "must travel with the display name it resolved to at write time, or "
+        "the record stops naming anyone the moment the account is deleted — "
+        "see attribution.py and migration 0031. Add a `*_name` column, or, "
+        f"if it is not an actor id, say so in _NOT_ACTOR_COLUMNS: {missing}"
+    )
+
+
+def test_the_actor_column_discovery_still_sees_the_known_columns():
+    """The test above is only as good as what it finds.
+
+    A predicate narrowed until it matches nothing would make that test pass
+    vacuously and silently, which is the same failure the list had. These are
+    the three naming shapes in the schema, one example each, plus a floor on
+    the count.
+
+    Mutation: drop either clause of `_looks_like_an_actor_id`. This fails.
+    """
+    found = discover_actor_columns()
+    for expected in (
+        ("determinations", "decided_by"),          # <verb>_by
+        ("findings", "analyst_user_id"),           # <role>_user_id
+        ("audit_events", "user_id_fk"),            # the FK half, no prefix
+        ("submissions", "analyst_user_id_fk"),     # both suffixes at once
+        ("documents", "removed_by_user_id"),       # _by AND _user_id
+    ):
+        assert expected in found, f"the discovery no longer sees {expected}"
+    assert len(found) >= 17, (
+        f"the discovery found only {len(found)} actor columns; migration "
+        "0031 alone named 17"
+    )
+
+
+def test_no_access_row_is_mistaken_for_an_actor_column():
+    """The four kept FKs are access, not attribution, and must stay out.
+
+    A `user_sessions.user_id` with a name snapshot beside it would be a
+    session claiming to remember who its owner used to be called — and,
+    worse, would suggest the row may outlive the account. It must not.
+
+    Mutation: remove the `ACCESS_FKS` exclusion from `discover_actor_columns`.
+    This fails; the snapshot test above would then demand a name column on
+    all four.
+    """
+    assert not (discover_actor_columns() & ACCESS_FKS)
 
 
 # ---------------------------------------------------------------------------

@@ -155,6 +155,7 @@ def publish_example_set(
     record_event(
         event_type="learning.example_set_published",
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "check_id": check_id,
             "example_set_version": str(example_set.version),

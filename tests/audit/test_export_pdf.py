@@ -184,3 +184,55 @@ def test_markup_in_a_payload_prints_literally():
     with SessionLocal() as s:
         text = _squash(_extract_text(render_pdf(s, AuditFilter(), redaction="full")))
     assert _squash("<b>literal</b>") in text
+
+
+def test_the_pdf_names_the_actor_and_not_only_their_uuid():
+    """The formatted chronology is what an auditor is handed, and a uuid
+    names nobody.
+
+    CSV and JSONL have carried `user_name` (migration 0031's attribution
+    snapshot) since it existed; the PDF's User column printed `user_id`
+    alone, so the one format built for a human to read was the one that
+    dropped the attribution — and it is also the format most likely to be
+    read after the account is gone, when the uuid can no longer be looked up.
+
+    Mutation: restore `_para(row.get("user_id") or "—", ...)` in `render_pdf`.
+    The first assertion fails.
+    """
+    from attribution import display_name_of
+    from db.models import User
+
+    with SessionLocal() as s:
+        actor = User(
+            subject_id="idp:pat",
+            email="pat@example.edu",
+            display_name="Pat Nakamura",
+            institution="Test University",
+        )
+        s.add(actor)
+        s.commit()
+        actor_id = actor.id
+        assert display_name_of(actor) == "Pat Nakamura"
+
+    record_event(
+        event_type="study.closed",
+        user_id="pat@example.edu",
+        user_id_fk=actor_id,
+        payload={"reason": "complete"},
+    )
+
+    with SessionLocal() as s:
+        full = _squash(_extract_text(render_pdf(s, AuditFilter(), redaction="full")))
+        redacted = _squash(
+            _extract_text(render_pdf(s, AuditFilter(), redaction="redacted"))
+        )
+
+    assert _squash("Pat Nakamura") in full
+    assert _squash("pat@example.edu") in full
+    # The name identifies a person more directly than the uuid does, so
+    # redaction pseudonymises it like the other identity columns. Mutation:
+    # drop `user_name` from `redact._IDENTITY_COLUMNS` — the redacted PDF
+    # would then print every actor it was pseudonymising.
+    assert _squash("Pat Nakamura") not in redacted
+    assert _squash("pat@example.edu") not in redacted
+    assert _squash("study.closed") in redacted

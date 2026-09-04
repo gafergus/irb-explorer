@@ -224,6 +224,7 @@ def upload_document(
     record_event(
         event_type="kb.uploaded",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"kb_document_id": doc.id, "kind": doc.kind},
         session=session,
     )
@@ -295,6 +296,7 @@ def supersede_document(
     record_event(
         event_type="kb.superseded",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"kb_document_id": doc.id, "superseded_by_id": replacement.id},
         session=session,
     )
@@ -315,6 +317,7 @@ def delete_document(
     record_event(
         event_type="kb.deleted",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"kb_document_id": document_id},
         session=session,
     )
@@ -605,6 +608,7 @@ def download_document(
     record_event(
         event_type="kb.downloaded",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={
             "kb_document_id": doc.id,
             "variant": variant,
@@ -741,6 +745,7 @@ def export_bundle(
     record_event(
         event_type="kb.bundle_exported",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={
             "kb_document_id": doc.id,
             "chunk_count": len(chunks),
@@ -894,6 +899,7 @@ def import_bundle(
     record_event(
         event_type="kb.bundle_imported",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={
             "kb_document_id": doc.id,
             "chunk_count": len(chunks),

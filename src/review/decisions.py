@@ -216,6 +216,7 @@ def decide_finding(
         event_type="review.finding_dispositioned",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "check_id": finding.check_id,
             "action": action.value,
@@ -308,6 +309,7 @@ def reopen_finding(
         event_type="review.finding_reopened",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "check_id": finding.check_id,
             "previous_status": previous_status,

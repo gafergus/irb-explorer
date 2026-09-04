@@ -605,6 +605,11 @@ def grant_module_role(
             else "auth.module_role_changed"
         ),
         user_id=user_id,
+        # The TARGET rides `user_id`; the ACTOR rides `user_id_fk`, the same
+        # split `revoke_module_role` uses. Null when `source` is "idp": the
+        # claims decided it and no person did, which is what `granted_by`
+        # already records on the row.
+        user_id_fk=granted_by,
         payload={
             "module": module.value,
             "role": role.value,

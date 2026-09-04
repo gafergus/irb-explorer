@@ -176,6 +176,7 @@ def decide_gate(
         event_type="juris.gate_decided",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "gate": gate.value,
             "action": action.value,
@@ -192,6 +193,7 @@ def decide_gate(
             event_type="stage.applicability_override",
             submission_id=submission_id,
             user_id=user_id,
+            user_id_fk=user_id_fk,
             payload={
                 "gate": gate.value,
                 "llm_result": check.result,
