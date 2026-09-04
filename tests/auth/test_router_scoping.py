@@ -35,8 +35,9 @@ def test_the_bare_require_admin_is_gone():
         if "require_admin" in text
     ]
     assert offenders == [], (
-        "require_admin no longer exists; use require_module_admin(Module.X) "
-        f"or require_install_admin(). Still referenced in: {offenders}"
+        "require_admin no longer exists; use require_module_admin(Module.X), "
+        f"require_system_admin() or require_any_module_admin(). Still "
+        f"referenced in: {offenders}"
     )
 
 
@@ -53,7 +54,20 @@ def test_require_content_reviewer_is_gone():
 #: The gate factories that actually restrict something. `require_module_member`
 #: is deliberately absent: membership is not administration, and a router that
 #: only asked for membership would be a hole, not a scope.
-ADMIN_GATES = ("require_install_admin", "require_module_admin")
+#:
+#: `require_install_admin` was here until 2026-09-04 and is gone, not renamed
+#: in place: it meant "admin of ANY module", so it was the weakest of these
+#: three and sat on every install-wide router. Its two replacements are named
+#: for what they ask. `require_any_module_admin` is still the weakest and is
+#: right for exactly one router (`api/admin/users.py`) — it is listed because
+#: a router carrying it IS scoped, which is all this file claims; whether it
+#: is scoped *correctly* is `tests/auth/test_system_admin_scope.py`'s
+#: question, endpoint by endpoint.
+ADMIN_GATES = (
+    "require_system_admin",
+    "require_any_module_admin",
+    "require_module_admin",
+)
 
 
 def _routers_with_admin_dependencies(text: str) -> list[str]:
@@ -80,6 +94,7 @@ def _routers_with_admin_dependencies(text: str) -> list[str]:
     "module_path",
     [
         "api/admin/settings.py",
+        "api/admin/system_admins.py",
         "api/admin/users.py",
         "api/admin/vendor.py",
         "api/admin/retention.py",
@@ -135,7 +150,7 @@ _UNGATED_BY_DESIGN = {
         "public: the theme has to render before sign-in"
     ),
     "api/admin/mockidp.py:router": (
-        "mounted on the install-wide router; its own dependency is the "
+        "mounted on the system-admin router; its own dependency is the "
         "not-the-mock-provider 404, not an admin gate"
     ),
 }
@@ -231,8 +246,8 @@ def test_each_ungated_router_that_is_mounted_is_mounted_under_a_gated_parent():
     `_UNGATED_BY_DESIGN`'s reason for `mockidp.py:router` is "mounted on the
     install-wide router". A comment cannot keep that true, so this reads
     `api/admin/__init__.py`, resolves the import alias the router was bound
-    to, and requires an `include_router` of exactly that alias on `router` or
-    `irb_router`.
+    to, and requires an `include_router` of exactly that alias on `router`,
+    `staffing_router` or `irb_router`.
 
     Mutations, both of which must fail this:
       - comment out `router.include_router(mockidp_router)` — an ungated
@@ -267,9 +282,10 @@ def test_each_ungated_router_that_is_mounted_is_mounted_under_a_gated_parent():
             f"api/admin/__init__.py does not import `{name}` from `{module}`."
         )
         parents = mounts.get(alias, set())
-        assert parents and parents <= {"router", "irb_router"}, (
+        assert parents and parents <= {"router", "staffing_router", "irb_router"}, (
             f"{key} declares no admin gate of its own, so it must be mounted "
-            f"on `router` or `irb_router` in api/admin/__init__.py. "
+            f"on `router`, `staffing_router` or `irb_router` in "
+            f"api/admin/__init__.py. "
             f"Found parents for `{alias}`: {parents or 'none'}"
         )
 

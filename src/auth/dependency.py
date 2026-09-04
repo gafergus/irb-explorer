@@ -7,9 +7,19 @@ handlers should accept as `Annotated[AuthUser, Depends(...)]`.
 
 The gates build on `get_current_user` and are *factories* — call them at the
 use site: `Depends(require_module_admin(Module.IRB_REVIEW))`,
-`Depends(require_install_admin())`. Mount them on the router, not on each
+`Depends(require_system_admin())`. Mount them on the router, not on each
 route: a router is where a scope is stated once and cannot be forgotten by
 the next route somebody adds (`tests/auth/test_router_scoping.py`).
+
+**`require_install_admin` is gone (2026-09-04), not redefined.** It meant
+"admin of any module", which made administering one product authority over
+the whole install; three privilege escalations arrived through it. It split
+in two, and every one of its call sites had to choose: install-wide surfaces
+take `require_system_admin()`, and the one surface that genuinely wanted
+"admin of something" — the Users screen, where a module admin staffs their
+own module — takes `require_any_module_admin()`. Renaming rather than
+redefining is the point: a redefinition would have let 36 call sites inherit
+a new meaning without anyone reading them.
 
 `AuthSettings.provider` decides how identity ARRIVES (which login flow);
 `get_current_user` only decides how an already-established identity is
@@ -44,7 +54,7 @@ from . import local as local_auth
 from .bootstrap import maybe_grant_bootstrap_admin
 from .mapping import apply_group_map
 from .oidc import AuthError, validate_token
-from .roles import Module, ModuleRole, is_super_admin, roles_for
+from .roles import Module, ModuleRole, is_super_admin, is_system_admin, roles_for
 
 
 class AuthUser(BaseModel):
@@ -57,36 +67,58 @@ class AuthUser(BaseModel):
     display_name: str | None = None
     institution: str | None = None
     module_roles: dict[Module, ModuleRole] = Field(default_factory=dict)
+    #: The whole install. A field, not a property derived from
+    #: `module_roles`, because that derivation IS the bug this tier replaced:
+    #: `is_install_admin` used to read `ADMIN in module_roles.values()`, so
+    #: administering one product conferred authority over everything. It is
+    #: read from `system_admins` by `to_auth_user`, per request.
+    is_system_admin: bool = False
+    #: Vendor elevation. A separate axis from `is_system_admin`, not a higher
+    #: rung of it: time-limited, install setup and diagnostics only, and it
+    #: does NOT waterfall into the module gates below. Merging the two would
+    #: hand a vendor subject data.
     is_super_admin: bool = False
 
     def has_module(self, module: Module) -> bool:
-        """Any role at all in this module."""
-        return module in self.module_roles
+        """Any role at all in this module — or the system tier, which has
+        every role in every module.
+
+        **This is the waterfall, and it is deliberately here rather than in
+        the gates.** `require_module_member` and `require_module_admin` are
+        not the only readers: `api/admin/users.py::_must_administer` and
+        `api/admin/settings.py::_authorize_group_map_change` ask the same two
+        questions inside route bodies. A waterfall written into the two gate
+        factories would have left those two answering "no" to a system admin,
+        which is precisely the shape of bug that arrives when one concept has
+        two implementations.
+        """
+        return self.is_system_admin or module in self.module_roles
 
     def is_module_admin(self, module: Module) -> bool:
-        return self.module_roles.get(module) is ModuleRole.ADMIN
+        """Admin of this module, or of the install.
 
-    @property
-    def is_install_admin(self) -> bool:
-        """Admin of *something*, which is what install-wide surfaces need.
-
-        Settings, components, retention and vendor access are not owned by one
-        module, and requiring admin of a specific module would lock out an
-        institution that only bought the other one.
-
-        **Read the "of something" literally.** This is the weakest admin claim
-        in the system: an admin of Consent alone satisfies it in full. It is
-        therefore only ever the right gate for a surface whose *content* is
-        install-wide too — configuration, not protocol records. A surface that
-        reads or exports one module's data must ask for
-        :func:`require_module_admin` of that module, however install-wide the
-        surface's URL looks. The audit trail was gated on this property until
-        2026-09-04 and is the worked example of getting that wrong; see
-        `api/admin/audit.py`'s docstring and
-        `tests/auth/test_install_admin_scope.py`, which pins both halves of
-        what a Consent-only admin can and cannot reach.
+        See :meth:`has_module` for why the waterfall lives here. Note what
+        this means for the 404-vs-403 rule: a system admin never gets the
+        404 that hides a module from someone with no role in it, because
+        there is no module they cannot administer, and hiding a module from
+        the person who administers it would be a lie rather than discretion.
         """
-        return ModuleRole.ADMIN in self.module_roles.values()
+        return (
+            self.is_system_admin
+            or self.module_roles.get(module) is ModuleRole.ADMIN
+        )
+
+    def is_any_module_admin(self) -> bool:
+        """Admin of *something* — the weakest admin claim in the system.
+
+        This is what `is_install_admin` used to mean, under a name that says
+        so. It is the right question for exactly one surface: the Users
+        screen, where a module admin has to be able to staff their own module
+        and `api/admin/users.py::_must_administer` decides per module which
+        rows they may touch. It is NOT authority over the install; anything
+        install-wide asks :func:`require_system_admin` instead.
+        """
+        return self.is_system_admin or ModuleRole.ADMIN in self.module_roles.values()
 
 
 def to_auth_user(row: User) -> AuthUser:
@@ -97,6 +129,7 @@ def to_auth_user(row: User) -> AuthUser:
         display_name=row.display_name,
         institution=row.institution,
         module_roles=roles_for(row.id),
+        is_system_admin=is_system_admin(row.id),
         is_super_admin=is_super_admin(row.id),
     )
 
@@ -262,6 +295,12 @@ def require_module_member(module: Module):
 
     404 because a 403 tells a caller the feature exists. An institution that
     did not buy Consent should not learn about it from an error code.
+
+    A system admin passes without holding a role, because `has_module` says
+    so — the waterfall. They therefore never see the 404, which is right: the
+    rule protects a fact about what an institution bought from people who
+    should not learn it, and the person who administers the install already
+    knows.
     """
 
     def _dep(
@@ -277,7 +316,12 @@ def require_module_member(module: Module):
 def require_module_admin(module: Module):
     """Admin of `module`. 404 when the caller is not in the module at all,
     403 when they are in it but only as an analyst — an analyst already knows
-    the module exists, so hiding it from them buys nothing and confuses."""
+    the module exists, so hiding it from them buys nothing and confuses.
+
+    A system admin passes both checks via `is_module_admin`'s waterfall, so
+    neither answer is ever theirs. See `require_module_member` for why that
+    is the right reading of the 404 rule rather than a hole in it.
+    """
 
     def _dep(
         current_user: Annotated[AuthUser, Depends(get_current_user)],
@@ -294,22 +338,62 @@ def require_module_admin(module: Module):
     return _dep
 
 
-def require_install_admin():
-    """Admin of any module, for surfaces no module owns.
+def require_system_admin():
+    """Administrator of the whole install. The gate for anything no module owns.
 
-    Settings, retention, components and vendor access are install-wide.
-    Requiring admin of a *specific* module here would lock out an institution
-    that bought only the other one.
+    Settings (including how identity is established), retention policy,
+    components, signal, environment and vendor access are all install-wide,
+    and each is equivalent to authority over every module's records: whoever
+    can repoint the IdP can arrive as anyone. So the question is not "do you
+    administer something" — it is "do you administer this install", and only
+    a `system_admins` row answers yes.
 
-    Not for surfaces that read a module's records — see
-    :attr:`AuthUser.is_install_admin` for why, and for the one that was
-    mis-gated on it.
+    **403, not 404, and deliberately so.** `require_module_admin` hides a
+    module behind 404 from someone with no role in it, because an institution
+    that did not buy Consent should not learn it exists from an error code.
+    There is no equivalent secret here: `/api/admin` is one install's own
+    configuration surface, its existence is not a fact about what was bought,
+    and the caller is by construction somebody with an account on this
+    install. An unexplained 404 would only leave a module admin unable to
+    tell whether they need help or have found a bug.
+
+    Not to be confused with :func:`require_super_admin`, one screen down:
+    that is the VENDOR axis — time-limited, setup and diagnostics only, never
+    subject data — and neither tier implies the other.
     """
 
     def _dep(
         current_user: Annotated[AuthUser, Depends(get_current_user)],
     ) -> AuthUser:
-        if not current_user.is_install_admin:
+        if not current_user.is_system_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="System administrator required",
+            )
+        return current_user
+
+    return _dep
+
+
+def require_any_module_admin():
+    """Admin of *something*, plus the system tier above it.
+
+    The old `require_install_admin`, kept for the one surface it was actually
+    right for and renamed so it can never again be mistaken for install-wide
+    authority: `GET /api/admin/users` and the module-role grant/revoke routes
+    beside it. A module admin has to be able to staff their own module, and
+    `api/admin/users.py::_must_administer` is what decides, per module, which
+    rows they may touch — this only gets them through the door.
+
+    A gate this weak belongs on nothing else. If a surface's *content* is
+    install-wide, or reads one module's records, it wants
+    :func:`require_system_admin` or :func:`require_module_admin` instead.
+    """
+
+    def _dep(
+        current_user: Annotated[AuthUser, Depends(get_current_user)],
+    ) -> AuthUser:
+        if not current_user.is_any_module_admin():
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Admin role required",
@@ -321,6 +405,11 @@ def require_install_admin():
 
 def require_super_admin():
     """Live vendor elevation. Records that the privilege was *used*.
+
+    The VENDOR axis, not a rung above :func:`require_system_admin` despite
+    the neighbouring name. It is time-limited, covers install setup and
+    diagnostics, and reaches no subject data; a system admin does not satisfy
+    it and it does not satisfy a system admin's gates.
 
     The `_used` event is the one a security reviewer cares about: it says
     vendor access was not merely available but exercised, and on what.

@@ -54,7 +54,7 @@ branch):
   migration 0028 replaces the global `users.role` with `user_module_roles`
   (one role per person per module) and adds time-limited
   `super_admin_grants`; access is gated once per router rather than once per
-  route (20 per-route gates deleted; 2 router declarations now cover 64
+  route (20 per-route gates deleted; 3 router declarations now cover 67
   admin routes — counting method pinned in design.md §16.4 and enforced by
   `tests/auth/test_route_count.py`, because this figure has been wrong four
   times); identity arrives through an `AuthProvider` seam with a real
@@ -184,7 +184,8 @@ Migrations chain `0001 → 0007 → 0009 (branding) →
 → 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop
 → 0017_local_auth → 0018_audit_chain → … → 0023_example_sets → 0024_study_archive
 → 0025_finding_clarification → 0026_document_removal
-→ 0027_clarification_letters → 0028_identity_and_module_roles`
+→ 0027_clarification_letters → 0028_identity_and_module_roles
+→ 0029_system_admin`
 (the numerically-odd ordering is intentional — `0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
@@ -450,37 +451,57 @@ not become an accident six months from now. Existing reviewers mapped to
 `irb_review:admin` in migration 0028 — retired *upward*, so nobody lost
 access mid-upgrade.
 
-**Access is gated at the router, not the route.** Four factories in
+**Access is gated at the router, not the route.** Five factories in
 [`src/auth/dependency.py`](src/auth/dependency.py), all called with
 parentheses:
 
 | Gate | Means | Applied to |
 |---|---|---|
-| `require_module_member(Module)` | any role in that module | **no router yet** |
-| `require_module_admin(Module)` | admin of that module | IRB Review's own content: KB, learning, removed documents, **the audit trail** |
-| `require_install_admin()` | admin of *any* module | install-wide: settings, users, retention, signal, components, environment, vendor |
+| `require_module_member(Module)` | any role in that module, or the system tier | **no router yet** |
+| `require_module_admin(Module)` | admin of that module, or the system tier | IRB Review's own content: KB, learning, removed documents, **the audit trail** |
+| `require_any_module_admin()` | admin of *any* module | the Users screen, and nothing else |
+| `require_system_admin()` | a `system_admins` row | install-wide: settings, retention, signal, components, environment, vendor, the mock-IdP directory, `system-admins`, the brand wizard |
 | `require_super_admin()` | a live vendor grant | **no router yet** — so `auth.superadmin_used` cannot fire; see design.md §16.4 |
 
-**`require_install_admin()` means admin of *something*, which is the weakest
-admin claim here** — a Consent-only admin satisfies it in full. Use it only
-where the *content* is install-wide too. The audit trail was gated on it and
+**`require_install_admin()` is gone (2026-09-04) — renamed, not redefined.**
+It meant admin of *any* module, so administering one product silently
+conferred authority over the whole install, and three privilege escalations
+arrived through it. Renaming forced all 36 call sites to be re-read rather
+than inherit a new meaning. Its replacements are named for what they ask:
+`require_system_admin()` for install-wide surfaces, `require_any_module_admin()`
+for the one surface where "admin of something" was genuinely right (staffing).
+The defining property of the new tier — **holding `irb_review:admin` AND
+`consent:admin` is still not a system admin** — is pinned at three layers by
+`tests/auth/test_module_roles.py`, `test_system_admin_grants.py` and
+`test_system_admin_scope.py`. See design.md §16.2a.
+
+**The waterfall lives on `AuthUser`, not in the gate factories.** A system
+admin passes `has_module` and `is_module_admin` for every module, which is
+what makes `_must_administer` (users.py) and `_authorize_group_map_change`
+(settings.py) answer correctly too — both ask those methods directly from
+inside route bodies. They therefore never see the 404 that hides a module
+from someone with no role in it, which is right: that rule hides what an
+institution bought from people who should not learn it, and the install's own
+administrator is not one of them.
+
+The audit trail was gated on the old install-wide gate and
 moved to `require_module_admin(Module.IRB_REVIEW)` on 2026-09-04: its payloads
 are protocol content, and admin of any module was enough to export IRB
 Review's whole trail. See design.md §16.4 and
-`tests/auth/test_install_admin_scope.py`, which pins what a Consent-only admin
-can and cannot reach.
+`tests/auth/test_system_admin_scope.py`, which pins what an admin of every
+module can and cannot reach.
 
 The per-route `Depends(require_admin)` parameters were deleted for this —
-**20** of them across `src/api/admin/`, replaced by **two** router-level
-declarations now covering **64** route decorators there. (Count them from
+**20** of them across `src/api/admin/`, replaced by **three** router-level
+declarations now covering **67** route decorators there. (Count them from
 the diff and you may get 24 or 42; those are the lines that *contain*
 `Depends(require_admin)` and the lines that merely *mention* `require_admin`
 — imports, prose, the alias and the old router-level declaration included.
-20 is the number of actual route parameters. For the 64, the counting method
+20 is the number of actual route parameters. For the 67, the counting method
 is pinned in design.md §16.4 and enforced by
 `tests/auth/test_route_count.py`: the pattern must allow a prefix before
 `router`, because `kb.py` decorates one route `@_context_router.get(...)` and
-every pattern that misses it yields 63.) The rule is stated once on
+every pattern that misses it yields 66.) The rule is stated once on
 the router in
 [`src/api/admin/__init__.py`](src/api/admin/__init__.py), so a route added
 to one of those files inherits its file's rule without anybody remembering
@@ -554,16 +575,19 @@ unlocked on the refusing path and the write lock is taken only when a demotion
 is about to be ALLOWED — refusing on a stale count is fail-closed, allowing is
 not.
 
-**Writing `AuthSettings.group_map` is granting module roles, so it is gated
-per module.** `PUT /api/admin/settings/auth` stays install-wide for issuer,
-client id, mode and provider — a Consent-only institution still has to point
-this install at its IdP — but a change to a `group_map` entry naming a module
-requires admin *of that module*, both when adding one and when removing one
-(`_authorize_group_map_change`). Without it, an admin of any module could map
-a group they already hold to `irb_review:admin` and hold IRB Review admin on
-their next *request*. Same class as the audit-trail re-gating below, by a
-different door; both directions are pinned in
-`tests/auth/test_install_admin_scope.py`.
+**`PUT /api/admin/settings/auth` needs a system admin, and still runs two
+field-level gates underneath.** Everything in the group except `group_map`
+decides who someone IS — identity is keyed on the OIDC `sub` alone, so
+repointing `oidc_issuer` at a directory you control is equivalent to granting
+yourself every role in the install — and `group_map` is a standing grant that
+`apply_group_map` turns into `user_module_roles` rows on every request. Both
+were reachable by an admin of any module until the system tier landed; the
+router now refuses a module admin before either gate runs. The gates stay
+because neither is the router's to state: `_authorize_group_map_change` is per
+module (a system admin satisfies it by the waterfall) and
+`_authorize_identity_change` is the rule written where the fields are. Pinned
+in `tests/auth/test_system_admin_scope.py`, HTTP for the reachable directions
+and at the function for the one the router now hides.
 
 **Sessions renew by sliding, on an authenticated request.** `POST
 /api/auth/session/renew` extends `user_sessions.expires_at` when the caller's
@@ -576,7 +600,13 @@ unauthenticated and minted a fresh session from any cookie it was handed.
 
 **`BOOTSTRAP_ADMIN_EMAIL` after install is an operator decision.** While it is
 set, whoever controls that address becomes an administrator on sign-in if the
-install has none. The product cannot reach that state (the last-admin guard),
+install has none — since 2026-09-04 that promotion grants the system tier as
+well as `irb_review:admin`, because a module admin who cannot configure the
+install has not been let back in. The door was deliberately NOT widened to
+fire when the install has module admins but no system admin: that would make
+control of one email address control of any install, a larger hole than the
+lockout it would fix. Recovery from a lost system tier is the vendor grant or
+direct database access. The product cannot reach that state (the last-admin guard),
 but a restored database or a hand-run DELETE can — which is why it is also the
 only lockout recovery left: there is no per-user delete, `POST /api/auth/setup`
 404s forever once any user exists, and vendor super-admin is granted by the
@@ -843,7 +873,7 @@ file. Active markers:
   visible only to an IRB Review admin. Both need one migration — tag each
   event with its producing module, null for install-wide, and filter
   per-module. Until then the fail-closed reading ships, pinned both ways by
-  `tests/auth/test_install_admin_scope.py`.
+  `tests/auth/test_system_admin_scope.py`.
 - `OPEN-B1` in `src/web/brand_routes.py` and `src/config.py` — replace
   the `BRAND_ADMIN_ENABLED` env-flag with a real gate. The gate to reach
   for is now `require_module_admin(Module.IRB_REVIEW)` on the router, not

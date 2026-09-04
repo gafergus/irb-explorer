@@ -20,14 +20,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import AuthUser, get_current_user, require_any_module_admin
 from auth.roles import LastAdminError, Module, ModuleRole, grant_module_role, revoke_module_role
 from db.models import User, UserModuleRole, UserRole
 from db.session import SessionLocal
 
 router = APIRouter(
     prefix="/users",
-    dependencies=[Depends(require_install_admin())],
+    dependencies=[Depends(require_any_module_admin())],
 )
 
 
@@ -136,14 +136,20 @@ class ModuleRoleResponse(BaseModel):
 
 
 def _must_administer(module: Module, current_user: AuthUser) -> None:
-    """Install admin is admin of *something*; this asks for admin of THIS.
+    """The router gate is admin of *something*; this asks for admin of THIS.
 
-    The router gate (`require_install_admin`) is what an install-wide surface
-    needs, and staffing a module is not one: an institution running both
-    products has two administrations, and letting a Consent admin hand out
-    IRB Review admin would erase the distinction per-module roles exist to
-    draw. 403 rather than 404 — the caller is an admin here, they simply are
-    not an admin of that.
+    `require_any_module_admin` is what gets somebody through the door of the
+    Users screen, and staffing a module needs more than that: an institution
+    running both products has two administrations, and letting a Consent
+    admin hand out IRB Review admin would erase the distinction per-module
+    roles exist to draw. 403 rather than 404 — the caller is an admin here,
+    they simply are not an admin of that.
+
+    A system admin passes for every module, because `is_module_admin`
+    waterfalls (see `auth/dependency.py::AuthUser.has_module` for why the
+    waterfall lives there rather than in the gate factories). That is the
+    tier's whole point: somebody has to be able to staff a module whose last
+    admin left.
     """
     if not current_user.is_module_admin(module):
         raise HTTPException(

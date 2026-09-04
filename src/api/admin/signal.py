@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from audit.log import record_event
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import AuthUser, get_current_user, require_system_admin
 from db.session import SessionLocal
 from settings.models import TelemetrySettings
 from settings.store import SettingsGroup, get_group, set_group
@@ -29,7 +29,7 @@ from telemetry.export import ExportBundle, build_export_bundle
 
 router = APIRouter(
     prefix="/signal",
-    dependencies=[Depends(require_install_admin())],
+    dependencies=[Depends(require_system_admin())],
 )
 
 

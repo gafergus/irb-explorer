@@ -65,6 +65,13 @@ PII_KEYS = frozenset(
         # only place a revocation's actor survived (`UserModuleRole.
         # granted_by`) is deleted the instant the revoke happens.
         "revoked_by",
+        # `granted_by` (src/auth/roles.py, `auth.system_admin_granted`) is
+        # the same class one more time: the raw `users.id` of the system
+        # administrator who made another one. It rides `user_id_fk` on the
+        # same event as well, and the payload copy exists because deleting
+        # the `system_admins` row on revocation deletes the only other place
+        # the granter was recorded.
+        "granted_by",
         "recorded_by",
         # `mockidp.user_added` (src/api/admin/mockidp.py). The optional
         # display name an admin types when adding someone to the mock IdP's

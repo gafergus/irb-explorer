@@ -54,7 +54,12 @@ from auth.bootstrap import maybe_grant_bootstrap_admin
 from auth.dependency import AuthUser, get_current_user, to_auth_user
 from auth.mapping import apply_group_map
 from auth.providers import ExternalIdentity, active_provider
-from auth.roles import Module, ModuleRole, grant_module_role
+from auth.roles import (
+    Module,
+    ModuleRole,
+    grant_module_role,
+    grant_system_admin,
+)
 from db.models import User, UserRole
 from db.session import SessionLocal
 
@@ -378,7 +383,7 @@ def _claim_first_admin(body: SetupRequest, provider_name: str) -> None:
         # `user_module_roles` is what the request-layer gates actually read.
         # Only irb_review is granted: whether a module is installed is
         # `module_entitlements`' question and that table does not exist yet,
-        # so "admin of every installed module" is, today, admin of the one.
+        # so the module half of first run is admin of the one module.
         grant_module_role(
             user.id,
             Module.IRB_REVIEW,
@@ -386,6 +391,11 @@ def _claim_first_admin(body: SetupRequest, provider_name: str) -> None:
             session=session,
             source="setup",
         )
+        # The install-wide half, and the reason it is a separate call: system
+        # admin is granted, never derived from module roles. First run is
+        # where system admin #1 comes from; after this, only an existing
+        # system admin can make another.
+        grant_system_admin(user.id, session=session, source="setup")
         record_event(
             event_type="auth.setup_admin_created",
             user_id=user.id,

@@ -1,8 +1,23 @@
-"""Who a person is *in a module*, and who is temporarily a vendor.
+"""Who a person is *in a module*, who runs the whole install, and who is
+temporarily a vendor.
 
 Role used to be a property of a person (`users.role`). At an institution that
 buys two products it is not: an analyst on IRB Review has no business in
 Consent unless someone granted it.
+
+Three tiers live here, and only the first is module-scoped:
+
+- **module role** (`user_module_roles`) — admin or analyst, in ONE module.
+- **system admin** (`system_admins`) — the whole install, every privilege,
+  waterfalling down through every module gate. Granted, never derived:
+  holding `irb_review:admin` AND `consent:admin` is still not this. That
+  sentence is the product owner's (2026-09-04) and is the property the
+  tier exists to make true — `is_install_admin` used to mean "admin of any
+  module", which made administering one product a way to administer the
+  install, and three privilege escalations arrived through it.
+- **vendor super-admin** (`super_admin_grants`) — a SEPARATE axis, not a
+  higher rung: time-limited, install setup and diagnostics, never subject
+  data. It is not implied by the system tier and does not imply it.
 """
 
 from __future__ import annotations
@@ -42,7 +57,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from db.models import AuditEvent, SuperAdminGrant, UserModuleRole
+from db.models import AuditEvent, SuperAdminGrant, SystemAdmin, UserModuleRole
 from db.session import SessionLocal
 
 
@@ -55,6 +70,15 @@ from db.session import SessionLocal
 #: site would drift from what `tests/auth/test_module_role_api.py` pins
 #: without this being the one place both agree to change.
 LAST_ADMIN_DETAIL = "{module} would be left with no administrator."
+
+
+#: The 409's `detail` for the system tier's version of the same refusal.
+#: Named for `LAST_ADMIN_DETAIL`'s reason: `api/admin/system_admins.py` relays
+#: it verbatim into the HTTP body and a screen shows it verbatim to whoever
+#: tripped it.
+LAST_SYSTEM_ADMIN_DETAIL = (
+    "The install would be left with no system administrator."
+)
 
 
 class LastAdminError(Exception):
@@ -81,6 +105,209 @@ class LastAdminError(Exception):
     sign-in — a directory edit must not fail someone's login, only fail to
     demote them.
     """
+
+
+class LastSystemAdminError(LastAdminError):
+    """Raised when a change would leave the install with no system administrator.
+
+    A subclass rather than a sibling so that every `except LastAdminError`
+    already written — `api/admin/users.py`'s 409 mapping, and the `idp` login
+    path that swallows a demotion refusal rather than failing a sign-in —
+    keeps working if a system-admin change ever reaches one of them. It is a
+    distinct class so a caller that must tell the two apart still can.
+
+    **Recovery when every system admin is gone is deliberately outside the
+    product.** This guard means the last one cannot be removed through any
+    endpoint, including by themselves. If the rows are lost anyway — a
+    restored database, a hand-run DELETE — the two ways back in are the vendor
+    tier (`super_admin_grants`, granted by the institution) and direct
+    database access. There is no self-service escalation, on purpose: one
+    would be a standing path from module admin to system admin, which is the
+    exact escalation this tier exists to close.
+    """
+
+
+def _lock_system_admin_rows(session: Session) -> None:
+    """Serialize concurrent system-admin-count decisions.
+
+    `_lock_module_admin_rows`, one table over and with no module to scope to;
+    see that function for why an unlocked `SELECT count(...)` does not close
+    the window where two revocations each see the other's row and both
+    succeed.
+    """
+    dialect = session.get_bind().dialect.name
+    if dialect == "sqlite":
+        session.execute(
+            # No-op write: takes SQLite's whole-database write lock.
+            update(SystemAdmin).values(granted_at=SystemAdmin.granted_at)
+        )
+    else:
+        session.execute(select(SystemAdmin.id).with_for_update())
+
+
+def _other_system_admins(session: Session, *, exclude_user_id: str) -> int:
+    """How many system admins the install has, not counting `exclude_user_id`.
+
+    Only as good as the lock taken ahead of it — same rule as
+    `_other_admins`: sound unlocked when the answer is used to REFUSE, which
+    writes nothing, and locked before it is used to ALLOW.
+    """
+    return session.scalar(
+        select(func.count())
+        .select_from(SystemAdmin)
+        .where(SystemAdmin.user_id != exclude_user_id)
+    )
+
+
+def _refuse_if_last_system_admin(
+    session: Session, *, user_id: str, actor_id: str | None, source: str
+) -> None:
+    """Raise `LastSystemAdminError`, having audited the refusal, if removing
+    `user_id` would leave the install with nobody who can administer it.
+
+    Same shape and same lock ordering as `_refuse_if_last_admin`: refuse on
+    an unlocked count (fail-closed — the worst case is refusing a removal
+    that a moment later would have been legal, which changes nothing), allow
+    only after taking the lock and re-counting behind it.
+
+    No `_refusal_is_news` deduplication here, unlike the module guard. That
+    exists because `apply_group_map` re-derives module roles from a directory
+    on every request, so one bad map entry writes a refusal per request. The
+    system tier has no automatic source: only an existing system admin can
+    change it, so every refusal has a person behind it and every one is worth
+    a row.
+    """
+    if _other_system_admins(session, exclude_user_id=user_id) > 0:
+        _lock_system_admin_rows(session)
+        if _other_system_admins(session, exclude_user_id=user_id) > 0:
+            return
+    record_event(
+        event_type=SYSTEM_ADMIN_LOCKOUT_REFUSED_EVENT,
+        user_id=user_id,
+        user_id_fk=actor_id,
+        payload={"source": source, "attempted": "revoke"},
+        session=session,
+    )
+    raise LastSystemAdminError(LAST_SYSTEM_ADMIN_DETAIL)
+
+
+def grant_system_admin(
+    user_id: str,
+    *,
+    session: Session,
+    granted_by: str | None = None,
+    source: str = "admin",
+) -> SystemAdmin:
+    """Make this person an administrator of the whole install.
+
+    Takes the caller's session for `grant_module_role`'s reason: first-run
+    setup calls this mid-transaction, while the `users` row it points at is
+    still uncommitted, and a grant that committed while that row rolled back
+    would point at nobody.
+
+    **Silent when nothing changed**, again like `grant_module_role`: a
+    re-grant returns the existing row and writes no event, so `granted_by`
+    and `granted_at` keep naming the change that actually happened rather
+    than the last time somebody re-asserted it.
+
+    `granted_by` is None only for the three first-run paths (`setup`,
+    `bootstrap`, and the desktop's local admin): system admin #1 has nobody
+    above them. Every other grant names its granter, because
+    `auth.system_admin_granted` is the answer to "who decided this person
+    runs the install".
+    """
+    existing = session.scalar(
+        select(SystemAdmin).where(SystemAdmin.user_id == user_id)
+    )
+    if existing is not None:
+        return existing
+
+    row = SystemAdmin(user_id=user_id, granted_by=granted_by)
+    session.add(row)
+    session.flush()
+    record_event(
+        event_type="auth.system_admin_granted",
+        user_id=user_id,
+        user_id_fk=granted_by,
+        payload={"source": source, "granted_by": granted_by},
+        session=session,
+    )
+    return row
+
+
+def revoke_system_admin(
+    user_id: str,
+    *,
+    session: Session,
+    revoked_by: str | None = None,
+    source: str = "admin",
+) -> None:
+    """Take the install-wide tier away. Module roles are untouched.
+
+    Raises `LookupError` if this person is not a system admin, or
+    `LastSystemAdminError` — changing nothing — if they are the last one.
+    That guard applies to everyone, including the caller removing themselves:
+    an install whose last system admin resigns has no in-product way back
+    (see `LastSystemAdminError`), so the refusal is the feature.
+
+    The row is deleted rather than flagged, for `revoke_module_role`'s
+    reason: the row IS the privilege, and a revocation that leaves it behind
+    is not one. `revoked_by` rides both `user_id_fk` (a real FK) and the
+    payload, because deleting the row deletes the only other place a
+    revocation's actor could have been read from.
+    """
+    _lock_system_admin_rows(session)
+    row = session.scalar(select(SystemAdmin).where(SystemAdmin.user_id == user_id))
+    if row is None:
+        raise LookupError("Not a system administrator")
+
+    _refuse_if_last_system_admin(
+        session, user_id=user_id, actor_id=revoked_by, source=source
+    )
+
+    session.delete(row)
+    session.flush()
+    record_event(
+        event_type="auth.system_admin_revoked",
+        user_id=user_id,
+        user_id_fk=revoked_by,
+        payload={"source": source, "revoked_by": revoked_by},
+        session=session,
+    )
+
+
+def system_admin_ids(*, session: Session | None = None) -> set[str]:
+    """Every `users.id` holding the system tier. Used by the Users screen to
+    show who runs the install, and by `bootstrap` to ask whether anyone does."""
+    if session is not None:
+        return set(session.scalars(select(SystemAdmin.user_id)).all())
+    with SessionLocal() as s:
+        return set(s.scalars(select(SystemAdmin.user_id)).all())
+
+
+def is_system_admin(user_id: str, *, session: Session | None = None) -> bool:
+    """Whether this person administers the whole install.
+
+    Queried per request (via `to_auth_user`) rather than carried in a token,
+    for `active_grant`'s reason: a revocation has to take effect on the next
+    request, not at next login.
+
+    **Holding `irb_review:admin` AND `consent:admin` does not make this
+    True.** That is the whole point of the table: the tier is granted, never
+    derived, so no amount of module administration adds up to it.
+    """
+    if session is not None:
+        return (
+            session.scalar(
+                select(SystemAdmin.id).where(SystemAdmin.user_id == user_id)
+            )
+            is not None
+        )
+    with SessionLocal() as s:
+        return (
+            s.scalar(select(SystemAdmin.id).where(SystemAdmin.user_id == user_id))
+            is not None
+        )
 
 
 def _lock_module_admin_rows(session: Session, module: Module) -> None:
@@ -141,6 +368,12 @@ def _other_admins(session: Session, *, module: Module, exclude_user_id: str) -> 
 #: writer below, the "is this news" reader above it, and `audit/redact.py`'s
 #: note on `revoked_by`.
 LOCKOUT_REFUSED_EVENT = "auth.module_role_lockout_refused"
+
+#: The system tier's equivalent. Separate event type, not a `scope` field on
+#: the module one: a reviewer filtering the trail for "who tried to remove the
+#: last administrator of this install" should not have to know that a null
+#: module means the install.
+SYSTEM_ADMIN_LOCKOUT_REFUSED_EVENT = "auth.system_admin_lockout_refused"
 
 #: Sources with nobody at a keyboard behind them, whose refusals therefore
 #: repeat by themselves. Only `idp`: `apply_group_map` is re-evaluated on
@@ -444,40 +677,6 @@ def revoke_module_role(
     )
 
 
-def installed_modules() -> set[Module]:
-    """Which modules this install actually has — not which ones exist.
-
-    :class:`Module` is the vocabulary of every module the code knows how to
-    name; this is the subset an institution is running. Derived from
-    `user_module_roles`, because that is the only table today that says a
-    module is present: `module_entitlements` (see :class:`Module`'s docstring)
-    does not exist yet, and inventing a second source of truth ahead of it
-    would just be one more thing to reconcile when it lands. When it does,
-    this function is the one place to re-point.
-
-    **Why grants, and why ANY role rather than admin.** A module nobody holds
-    a role in is a module nobody is using, and requiring authority over it
-    would lock an IRB-only institution out of its own IdP for a Consent
-    product it never bought. Conversely, counting only modules with an *admin*
-    would let a module staffed entirely by analysts drop out of the set — and
-    their records are exactly as reachable by a forged identity as an admin's.
-
-    **This set is not writable by the person it constrains.** Shrinking it
-    means removing every grant in a module, and `api/admin/users.py`'s
-    `_must_administer` refuses a Consent-only admin any change to an
-    IRB Review grant, while `LastAdminError` refuses the removal of the last
-    admin to anyone. So a caller cannot narrow the set of modules they must
-    administer in order to satisfy the gate this feeds.
-    """
-    with SessionLocal() as s:
-        raw = s.execute(select(UserModuleRole.module).distinct()).scalars().all()
-    # `Module(value)` on an unrecognised string raises, which is the intended
-    # direction of failure: a module this code cannot name is one nobody can
-    # be an admin of, and a caller must not pass an "admin of every installed
-    # module" check by way of a row we quietly dropped.
-    return {Module(value) for value in raw}
-
-
 def roles_for(user_id: str) -> dict[Module, ModuleRole]:
     """Every module role this person holds, keyed by module."""
     with SessionLocal() as s:
@@ -527,11 +726,17 @@ __all__ = [
     "Module",
     "ModuleRole",
     "LastAdminError",
+    "LastSystemAdminError",
     "LAST_ADMIN_DETAIL",
+    "LAST_SYSTEM_ADMIN_DETAIL",
     "LOCKOUT_REFUSED_EVENT",
+    "SYSTEM_ADMIN_LOCKOUT_REFUSED_EVENT",
     "grant_module_role",
     "revoke_module_role",
-    "installed_modules",
+    "grant_system_admin",
+    "revoke_system_admin",
+    "system_admin_ids",
+    "is_system_admin",
     "roles_for",
     "active_grant",
     "is_super_admin",
