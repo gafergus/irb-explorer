@@ -12,6 +12,18 @@ Drift is only acceptable while nothing *decides* anything from it. That is a
 claim about the whole of `src/`, and a claim about the whole of `src/` needs a
 structural test — `auth/bootstrap.py` read the column until 2026-09-04 and
 nothing said so.
+
+What the structural test below actually holds, stated exactly: **every `.role`
+attribute read anywhere in `src/` is one of a short list somebody traced by
+hand**, and today exactly one of them touches `users.role` at all (the Users
+list rendering it for display). "Nothing decides access from the column" is
+therefore not inferred by the test — no test can tell an access decision from
+any other expression — it is a human judgement, made once per listed read, and
+the test is what forces the judgement to be made again whenever the list would
+change. The version this replaced claimed the same thing while matching
+nothing: it filtered on the literal string `"User.role"`, which appears nowhere
+in `src/`, and could not see an instance read like `user.role` even in
+principle.
 """
 
 from __future__ import annotations
@@ -26,65 +38,119 @@ from db.session import SessionLocal
 
 SRC = pathlib.Path(__file__).resolve().parents[2] / "src"
 
-#: Where writing or displaying `User.role` is expected, with the reason.
-#: A file appearing here does NOT mean it may decide access from the column —
-#: `test_no_module_decides_access_from_the_legacy_column` checks that
-#: separately, by looking at what the reads are used FOR.
-_KNOWN_WRITERS = {
-    "auth/bootstrap.py": "sets it alongside the module grant, for continuity",
-    "auth/local.py": "desktop first-run admin; grants the module role too",
-    "api/auth.py": "POST /api/auth/setup; grants the module role too",
-    "api/admin/users.py": "shows it in the Users list beside module_roles",
+#: Every `.role` attribute READ under `src/`, file by file and expression by
+#: expression, each one traced by hand to what it is reading and why that is
+#: not an access decision. The set IS the assertion — see the test below.
+#:
+#: The expressions are deliberately verbatim rather than a per-file allowance.
+#: A file-level allowlist is what this test used to be, and it could not fail:
+#: the `auth/bootstrap.py` read that had to be deleted lived in an allowed
+#: file, so listing the file forgave exactly the line the whole test exists
+#: to catch.
+_ALLOWED_ROLE_READS: dict[str, dict[str, str]] = {
+    "api/admin/users.py": {
+        "body.role": "the ModuleRole in a PUT body — the request, not a user row",
+        "r.role": (
+            "THE legacy column, read on a `users` row to DISPLAY it in the "
+            "Users list beside module_roles. The one read of users.role left "
+            "in src/, and it decides nothing"
+        ),
+        "rr.role": "a UserModuleRole row's role, building the real access map",
+    },
+    "auth/bootstrap.py": {
+        "UserModuleRole.role": (
+            "the column that confers access, in `_an_admin_already_exists`. "
+            "`User.role` was read here too until 2026-09-04"
+        ),
+    },
+    "auth/roles.py": {
+        "UserModuleRole.role": "the module-role column, in the grant/revoke queries",
+        "r.role": "a UserModuleRole row, in `roles_for`",
+        "row.role": "a UserModuleRole row, in grant/revoke",
+    },
 }
 
 
-def _reads_of_user_role() -> dict[str, list[str]]:
-    """Every `X.role` attribute access under `src/`, by file, rendered back to
-    source. Deliberately syntactic and over-broad: it catches `row.role` on a
-    `UserModuleRole` too, which is why the assertion below is about the set of
-    FILES rather than about each expression."""
-    found: dict[str, list[str]] = {}
+def _reads_of_role() -> dict[str, set[str]]:
+    """Every `X.role` attribute read under `src/`, by file, rendered back to
+    source.
+
+    Deliberately syntactic and over-broad: it catches `row.role` on a
+    `UserModuleRole` as readily as `user.role` on a `User`, because "which
+    class is this attribute on" is not something a syntactic scan can decide.
+    Over-breadth is the point — a human decides, once, per expression, and
+    writes the answer into `_ALLOWED_ROLE_READS`.
+
+    Reads only (`ctx=Load`). Writing the column is expected and documented on
+    three paths; deciding from it is what must not happen, and a decision is a
+    read. `getattr(user, "role")` would slip past this, which is noted rather
+    than defended: nothing in `src/` reaches an ORM attribute that way, and a
+    scan that tried to would be guessing at strings.
+    """
+    found: dict[str, set[str]] = {}
     for path in SRC.rglob("*.py"):
         try:
             tree = ast.parse(path.read_text())
         except SyntaxError:  # pragma: no cover - src must parse
             continue
-        hits = [
+        hits = {
             ast.unparse(node)
             for node in ast.walk(tree)
             if isinstance(node, ast.Attribute)
             and node.attr == "role"
-            and "User.role" in ast.unparse(node)
-        ]
+            and isinstance(node.ctx, ast.Load)
+        }
         if hits:
             found[str(path.relative_to(SRC))] = hits
     return found
 
 
 def test_no_module_decides_access_from_the_legacy_column():
-    """`User.role` may be written and shown; it may not gate anything.
+    """Every `.role` read in `src/` is one somebody traced.
 
-    The check is deliberately over-strict: ANY `User.role` reference outside
-    the four known files fails, whether or not it is an access decision,
-    because "is this expression an access decision" is not something a test
-    can judge and a reviewer reading a new hit can.
+    Not "every read outside four known files", which is what this asserted
+    until 2026-09-04 and which was vacuous twice over: the matcher required
+    the literal string `User.role`, so it could not see `user.role` or
+    `row.role` at all and in fact matched NOTHING in `src/`; and the four-file
+    allowlist forgave whole files, including the one file whose read had just
+    been deleted.
 
-    Mutation: put `select(User.id).where(User.role == UserRole.ADMIN)` back
-    into `auth/bootstrap.py` — it is a known file, so this passes, and
-    `test_a_stale_admin_column_does_not_block_the_bootstrap_promotion` below
-    is the one that fails. Add the same line to any other module and this one
-    fails. Both halves are needed: this test is about spread, that one about
-    behaviour.
+    Both directions are asserted, the same way `test_router_scoping.py`
+    asserts `_UNGATED_BY_DESIGN`: an unlisted read fails, and a listed read
+    that no longer exists fails too — otherwise the allowlist is consulted
+    rather than checked, and stale entries accumulate as silent permission.
+
+    Mutations, each of which must fail this:
+      - put `if user.role == UserRole.ADMIN: return True` back into
+        `maybe_grant_bootstrap_admin` — `user.role` is a new expression in an
+        already-listed file, which the old file-level allowlist forgave;
+      - put `select(User.id).where(User.role == UserRole.ADMIN)` into ANY
+        module, listed or not;
+      - delete an entry from `_ALLOWED_ROLE_READS` while its read still exists.
+    Verified 2026-09-04 by running all three.
     """
-    offenders = {
-        path: hits
-        for path, hits in _reads_of_user_role().items()
-        if path not in _KNOWN_WRITERS
+    actual = _reads_of_role()
+    expected = {path: set(reads) for path, reads in _ALLOWED_ROLE_READS.items()}
+    unlisted = {
+        path: sorted(reads - expected.get(path, set()))
+        for path, reads in actual.items()
+        if reads - expected.get(path, set())
     }
-    assert offenders == {}, (
-        "users.role no longer confers access and is not kept in sync with "
-        "user_module_roles (see auth/bootstrap.py). New references: "
-        f"{offenders}"
+    vanished = {
+        path: sorted(reads - actual.get(path, set()))
+        for path, reads in expected.items()
+        if reads - actual.get(path, set())
+    }
+    assert not unlisted, (
+        "New `.role` read(s) in src/. users.role no longer confers access and "
+        "is not kept in sync with user_module_roles (see auth/bootstrap.py). "
+        "Trace each one and add it to _ALLOWED_ROLE_READS with what it reads, "
+        f"or stop reading it: {unlisted}"
+    )
+    assert not vanished, (
+        "_ALLOWED_ROLE_READS lists `.role` read(s) that no longer exist. "
+        "Delete them, so the allowlist keeps saying something: "
+        f"{vanished}"
     )
 
 

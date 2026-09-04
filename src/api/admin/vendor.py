@@ -14,6 +14,16 @@ holding live access cannot extend it; only the institution can.
 install-wide setup and diagnostics, not submissions, findings, determinations
 or letters. Vendor access to human-subjects data should be a louder and
 separate decision than this one, and it is not this endpoint's to make.
+
+**Where the record of a grant goes, and who can read it.** Every grant and
+revocation here writes an `auth.superadmin_granted` / `_revoked` event, and
+since 2026-09-04 the audit trail is readable only by an **IRB Review** admin
+(`api/admin/audit.py`). So an install admin who is not one can grant vendor
+access and cannot then read the log of having done so. That is the
+``OPEN-AUDIT-SCOPE`` marker in `api/admin/audit.py` — the fix (tagging each
+event with the module that produced it, install-wide rows readable by any
+install admin) needs a migration. Noted here rather than only there, because
+this is where somebody first hits it.
 """
 
 from __future__ import annotations

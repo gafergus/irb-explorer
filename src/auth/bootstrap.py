@@ -11,6 +11,37 @@ is what makes someone an install admin (`AuthUser.is_install_admin`), so this
 one row is what lets the first person through the door — without it a fresh
 install has a user table with nobody who can configure anything.
 
+**Operator note: unset `BOOTSTRAP_ADMIN_EMAIL` once the first admin exists —
+or keep it deliberately, as your lockout recovery.**
+
+While it is set, this module is a standing self-promotion path for whoever
+controls that address: sign in, and if the install has no working
+administrator, become one. Today the window is shut, because
+`_an_admin_already_exists` refuses the promotion the moment ANY
+`user_module_roles` admin row exists, and `revoke_module_role` /
+`grant_module_role` refuse to remove the last one (`LastAdminError`). So the
+"no working administrator" state is not reachable through the product.
+
+It is reachable outside the product — a restored database, a hand-run DELETE,
+a migration that goes wrong — and that is exactly the situation in which
+somebody needs a way back in. This variable is the ONLY remaining one: there
+is no per-user delete, no standing admin-creation endpoint (`POST
+/api/auth/setup` 404s forever once any user row exists), and no super-admin
+self-grant (`api/admin/vendor.py` is gated on institution admin on purpose).
+
+So it is a real decision with two defensible answers, and it should be made
+rather than defaulted into:
+
+- **Unset it** after first run, and accept that recovery means direct
+  database access.
+- **Leave it set**, and treat the address like a credential: an account
+  nobody else can receive mail at or authenticate as, because control of it
+  is control of the install in any state where the admin rows are gone.
+
+What is not defensible is leaving it set by accident, which is why this is
+written down here, in `CLAUDE.md`, and in design.md §16.2 rather than living
+in one operator's memory.
+
 **"An admin" means `user_module_roles`, and only that (changed 2026-09-04).**
 This module used to ask `users.role` as well. That column is written on three
 paths and read for no access decision anywhere, and nothing keeps it in step

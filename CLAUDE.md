@@ -543,14 +543,63 @@ keyboard to refuse it. On the `idp` path the refusal is caught and logged
 inside `apply_group_map` — a directory edit must not fail someone's login,
 only fail to demote them.
 
+**A refusal is audited when it is news.** `apply_group_map` runs on every
+bearer request (not once per login), so a directory that calls a module's last
+administrator an analyst re-decides the same refusal on every request that
+person makes. `auth.module_role_lockout_refused` is therefore written once per
+standing misconfiguration for the `idp` source and every single time for a
+source with a person behind it (`auth.roles._refusal_is_news` /
+`_AUTOMATIC_SOURCES`). For the same reason the last-admin count is read
+unlocked on the refusing path and the write lock is taken only when a demotion
+is about to be ALLOWED — refusing on a stale count is fail-closed, allowing is
+not.
+
+**Writing `AuthSettings.group_map` is granting module roles, so it is gated
+per module.** `PUT /api/admin/settings/auth` stays install-wide for issuer,
+client id, mode and provider — a Consent-only institution still has to point
+this install at its IdP — but a change to a `group_map` entry naming a module
+requires admin *of that module*, both when adding one and when removing one
+(`_authorize_group_map_change`). Without it, an admin of any module could map
+a group they already hold to `irb_review:admin` and hold IRB Review admin on
+their next *request*. Same class as the audit-trail re-gating below, by a
+different door; both directions are pinned in
+`tests/auth/test_install_admin_scope.py`.
+
+**Sessions renew by sliding, on an authenticated request.** `POST
+/api/auth/session/renew` extends `user_sessions.expires_at` when the caller's
+live session is within `SESSION_RENEW_WITHIN` (7 of the 30 days) of expiring.
+It requires a valid session — expired and revoked ones answer 401 and are
+never resurrected — and the threshold is what keeps it from being a write per
+request. `/api/auth/callback` stays **501** under `local`: it is the OIDC
+redirect handler, and the renewal that used to fall out of it was
+unauthenticated and minted a fresh session from any cookie it was handed.
+
+**`BOOTSTRAP_ADMIN_EMAIL` after install is an operator decision.** While it is
+set, whoever controls that address becomes an administrator on sign-in if the
+install has none. The product cannot reach that state (the last-admin guard),
+but a restored database or a hand-run DELETE can — which is why it is also the
+only lockout recovery left: there is no per-user delete, `POST /api/auth/setup`
+404s forever once any user exists, and vendor super-admin is granted by the
+institution, never self-granted. Unset it and accept that recovery means
+database access, or leave it set and treat the address as a credential. See
+`src/auth/bootstrap.py`'s docstring; what is not defensible is leaving it set
+by accident.
+
 **`users.role` is written, shown, and read by nothing.** Migration 0028
 replaced it with `user_module_roles` but did not drop it, and
 `grant_module_role` / `revoke_module_role` never mirror into it — so demote
 an administrator and the column says `admin` forever. `auth/bootstrap.py`
 stopped consulting it on 2026-09-04 (a column conferring nothing must not
 answer "does this install have an administrator"), and
-`tests/auth/test_legacy_role_column.py` asserts structurally that no module
-in `src/` decides access from it.
+`tests/auth/test_legacy_role_column.py` holds the structural half: **every
+`.role` attribute read in `src/` is one of a short list traced by hand**, and
+exactly one of them touches `users.role` at all (the Users list rendering it).
+No test can tell an access decision from any other expression — the judgement
+is a human one, made per listed read, and the test is what forces it to be
+made again whenever the list would change. It said "no module decides access
+from it" before 2026-09-04 while matching literally nothing: the old matcher
+required the string `User.role`, which appears nowhere in `src/`, and could
+not see `user.role` even in principle.
 
 `OPEN-B1` markers in `src/web/brand_routes.py` and `src/config.py` are
 the temporary `BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard
