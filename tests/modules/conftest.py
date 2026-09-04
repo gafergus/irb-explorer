@@ -85,3 +85,161 @@ def install_fake_module(modules_root: Path) -> Callable[..., Path]:
 def fake_installed_module(install_fake_module: Callable[..., Path]) -> Path:
     """Consent, installed but bundled nowhere — the desktop pack case."""
     return install_fake_module("consent")
+
+
+#: The one-revision chain a module pack ships. `created_by` carries a
+#: `users.id` and deliberately carries NO foreign key to it: migration 0031
+#: dropped every actor FK in the schema and put an attribution snapshot
+#: (`*_name`) beside each actor id instead, so deleting a person stops meaning
+#: "destroy the record of what they did". A module table added after 0031
+#: follows 0031 — resolve the name through `src/attribution.py`.
+_C001 = '''
+"""consent_documents — the first revision of a module's own chain.
+
+Revision ID: c001
+Revises:
+"""
+
+import sqlalchemy as sa
+
+from alembic import op
+
+revision = "c001"
+down_revision = None
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "consent_documents",
+        sa.Column("id", sa.String(), primary_key=True),
+        sa.Column("title", sa.String(), nullable=False),
+        sa.Column("created_by", sa.String(), nullable=True),
+        sa.Column("created_by_name", sa.String(), nullable=True),
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("consent_documents")
+'''
+
+#: A second revision that cannot apply. Paired with `_C001` so the failure
+#: lands *after* a revision that succeeded — the only arrangement in which
+#: "records nothing" says anything at all, since a one-revision chain leaves
+#: the version table empty whether or not the upgrade ran under a transaction.
+_C002_FAILING = '''
+"""A revision that raises.
+
+Revision ID: c002
+Revises: c001
+"""
+
+revision = "c002"
+down_revision = "c001"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    raise RuntimeError("this module migration cannot apply")
+
+
+def downgrade() -> None:
+    pass
+'''
+
+
+def _write_chain(directory: Path, scripts: dict[str, str]) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, body in scripts.items():
+        (directory / f"{name}.py").write_text(body.lstrip())
+    return directory
+
+
+def _descriptor(module_id: str, migrations_dir: Path | None):
+    from auth.roles import Module
+    from modules import ModuleDescriptor
+
+    return ModuleDescriptor(
+        id=Module(module_id),
+        display_name=module_id,
+        migrations_dir=migrations_dir,
+    )
+
+
+@pytest.fixture
+def db_engine():
+    """The engine the app itself uses, pointed at this test's database.
+
+    `db.session.get_engine()` rather than a fresh `create_engine`: a module's
+    chain has to run against the same pool as everything else, or a SQLite
+    assertion would be about a second handle on the same file.
+    """
+    from db.session import get_engine
+
+    return get_engine()
+
+
+@pytest.fixture
+def fake_module_descriptor(tmp_path: Path):
+    """A module that owns one table, with its version scripts on disk."""
+    return _descriptor(
+        "consent", _write_chain(tmp_path / "consent-migrations", {"c001": _C001})
+    )
+
+
+@pytest.fixture
+def spaced_module_descriptor(tmp_path: Path):
+    """The same module, installed where a real desktop pack actually lands.
+
+    `~/Library/Application Support/IRB Explorer/modules/...` has spaces in it,
+    and alembic's legacy `version_locations` parsing splits on them.
+    """
+    return _descriptor(
+        "consent",
+        _write_chain(
+            tmp_path / "Application Support" / "IRB Explorer" / "migrations",
+            {"c001": _C001},
+        ),
+    )
+
+
+@pytest.fixture
+def fake_bundled_descriptor():
+    """A bundled module whose tables live in the CORE chain — `migrations_dir`
+    is None, exactly as `modules/irb_review.py` declares it."""
+    return _descriptor("irb_review", None)
+
+
+@pytest.fixture
+def failing_descriptor(tmp_path: Path):
+    return _descriptor(
+        "consent",
+        _write_chain(
+            tmp_path / "failing-migrations", {"c001": _C001, "c002": _C002_FAILING}
+        ),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _drop_module_tables():
+    """Take a module's chain back off the database between tests.
+
+    Only Postgres needs this — `isolated_database` gives SQLite a fresh file
+    per test but keeps ONE Postgres database and truncates it, and truncation
+    does not drop a table a module migration created. Without it the second
+    test to call `upgrade_module` would find `alembic_version_consent` already
+    at head and silently skip the work it was written to observe.
+    """
+    yield
+    import sqlalchemy as sa
+
+    from db.session import get_engine
+
+    engine = get_engine()
+    present = set(sa.inspect(engine).get_table_names())
+    with engine.begin() as conn:
+        for table in ("consent_documents", "alembic_version_consent"):
+            if table in present:
+                conn.execute(sa.text(f'DROP TABLE "{table}"'))
