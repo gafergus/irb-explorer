@@ -56,6 +56,12 @@ datas = [
     # `resource_root()` and expects it here. Without this line a module pack
     # installs fine in dev and fails to migrate only inside the signed .app.
     ("src/modules/_alembic", "src/modules/_alembic"),
+    # Consent's own version scripts, for the same reason one line up: alembic
+    # reads them off the filesystem, `modules/consent/__init__.py` resolves
+    # `MIGRATIONS_DIR` through `resource_root()`, and without this line
+    # enabling Consent works in dev and fails only in the notarized build.
+    # A bundled module that owns a chain needs one of these lines each.
+    ("src/modules/consent/migrations", "src/modules/consent/migrations"),
     # Usage docs served by the in-app /docs viewer. Keep in step with
     # `_DOCS` in src/api/docs.py — a file listed there but not bundled here
     # silently vanishes from the viewer in the packaged app, and one bundled
