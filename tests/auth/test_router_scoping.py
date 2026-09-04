@@ -74,6 +74,7 @@ def _routers_with_admin_dependencies(text: str) -> list[str]:
     [
         "api/admin/settings.py",
         "api/admin/users.py",
+        "api/admin/vendor.py",
         "api/admin/retention.py",
         "api/admin/signal.py",
         "api/admin/mlpacks.py",

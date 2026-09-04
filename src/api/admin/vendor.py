@@ -1,0 +1,179 @@
+"""Grant and revoke time-limited vendor access.
+
+The durations are a bounded set, not a free-text field, for the same reason
+`expires_at` is NOT NULL: an unbounded option is the one that gets chosen
+under time pressure and never revisited.
+
+**Who may use this is the whole design.** The gate is institution admin
+(:func:`require_install_admin`, declared once on the parent router), and
+super-admin is deliberately not an alternative to it — an elevation able to
+renew itself has no expiry in practice, whatever the column says. So a vendor
+holding live access cannot extend it; only the institution can.
+
+**What the grant buys is deliberately narrow.** Super-admin reaches
+install-wide setup and diagnostics, not submissions, findings, determinations
+or letters. Vendor access to human-subjects data should be a louder and
+separate decision than this one, and it is not this endpoint's to make.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, field_validator
+from sqlalchemy import select
+
+from audit.log import record_event
+from auth.dependency import AuthUser, get_current_user, require_install_admin
+from db.models import SuperAdminGrant, User
+from db.session import SessionLocal
+
+router = APIRouter(
+    prefix="/vendor",
+    dependencies=[Depends(require_install_admin())],
+)
+
+#: The only lengths a grant may have. Not a number of hours the caller
+#: supplies: "how long" is then an argument every time, and the argument is
+#: always won by whoever is in a hurry.
+_DURATIONS: dict[str, timedelta] = {
+    "1h": timedelta(hours=1),
+    "8h": timedelta(hours=8),
+    "7d": timedelta(days=7),
+}
+
+Duration = Literal["1h", "8h", "7d"]
+
+
+class GrantRequest(BaseModel):
+    user_id: str
+    reason: str
+    duration: Duration
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_must_say_something(cls, value: str) -> str:
+        """Non-empty means non-empty after stripping.
+
+        A `min_length=1` alone accepts a single space, and " " in the audit
+        trail is indistinguishable from no reason at all — which is the exact
+        thing a reviewer is looking for.
+        """
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("a reason is required")
+        return stripped
+
+
+class GrantResponse(BaseModel):
+    id: str
+    user_id: str
+    reason: str
+    granted_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = None
+    active: bool
+
+
+def _to_response(row: SuperAdminGrant, *, now: datetime) -> GrantResponse:
+    return GrantResponse(
+        id=row.id,
+        user_id=row.user_id,
+        reason=row.reason,
+        granted_at=row.granted_at,
+        expires_at=row.expires_at,
+        revoked_at=row.revoked_at,
+        active=row.revoked_at is None and row.expires_at > now,
+    )
+
+
+@router.post(
+    "/grant", status_code=status.HTTP_201_CREATED, response_model=GrantResponse
+)
+def grant_vendor_access(
+    body: GrantRequest,
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
+) -> GrantResponse:
+    """Create the row that IS the privilege. No boolean to drift from it."""
+    now = datetime.utcnow()
+    with SessionLocal() as session:
+        if session.get(User, body.user_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="No such user"
+            )
+        row = SuperAdminGrant(
+            user_id=body.user_id,
+            granted_by=current_user.id,
+            reason=body.reason,
+            granted_at=now,
+            expires_at=now + _DURATIONS[body.duration],
+        )
+        session.add(row)
+        session.flush()
+        response = _to_response(row, now=now)
+        # In the same transaction as the grant: an elevation that committed
+        # without its audit event would be exactly the silent one.
+        record_event(
+            event_type="auth.superadmin_granted",
+            user_id=current_user.id,
+            payload={
+                "grant_id": row.id,
+                "granted_to": body.user_id,
+                "reason": body.reason,
+                "duration": body.duration,
+            },
+            session=session,
+        )
+        session.commit()
+    return response
+
+
+@router.post("/revoke/{grant_id}", response_model=GrantResponse)
+def revoke_vendor_access(
+    grant_id: str,
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
+) -> GrantResponse:
+    """Take it back now, not at the vendor's next login.
+
+    `active_grant` is queried per request rather than cached into the session,
+    so this takes effect on the vendor's very next call — including one made
+    from a page they already have open.
+    """
+    now = datetime.utcnow()
+    with SessionLocal() as session:
+        row = session.get(SuperAdminGrant, grant_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="No such grant"
+            )
+        # Revoked, never deleted: the audit trail keeps the fact that vendor
+        # access once existed, which is the question an auditor will ask.
+        if row.revoked_at is None:
+            row.revoked_at = now
+        response = _to_response(row, now=now)
+        record_event(
+            event_type="auth.superadmin_revoked",
+            user_id=current_user.id,
+            payload={"grant_id": row.id, "granted_to": row.user_id},
+            session=session,
+        )
+        session.commit()
+    return response
+
+
+@router.get("/grants", response_model=list[GrantResponse])
+def list_vendor_grants() -> list[GrantResponse]:
+    """Every grant ever made, live or not.
+
+    Expired and revoked rows stay in the list on purpose: "who has vendor
+    access" and "who has had it" are both questions an institution asks, and
+    only the second one survives the grant expiring.
+    """
+    now = datetime.utcnow()
+    with SessionLocal() as session:
+        rows = session.scalars(
+            select(SuperAdminGrant).order_by(SuperAdminGrant.granted_at.desc())
+        ).all()
+        return [_to_response(r, now=now) for r in rows]
