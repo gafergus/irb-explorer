@@ -459,3 +459,63 @@ def oidc_client(tmp_path, monkeypatch, settings_store):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AUTH_ENABLED", "True")
     return TestClient(create_app())
+
+
+def _as_irb_review_admin(client):
+    """Override `get_current_user` on an already-wired `TestClient`'s app so
+    every request it makes is authenticated as an IRB Review admin.
+
+    Composes rather than duplicating: `mock_idp_client` and `oidc_client`
+    already do the real work of lining up the provider, the group map and
+    the data dir, and the tests this backs (the mock-IdP admin screen) are
+    about that gate, not about signing in — the same reasoning
+    `client_factory` documents for role tests generally. `TestClient.app` is
+    the app instance the fixture built `create_app()` around, so overriding
+    it here reaches the same app the client already talks to.
+
+    Also seeds a real `users` row under the same id, the same reason
+    `seeded_users` seeds one under `client_factory`'s default id: overriding
+    the dependency authenticates a caller who need not exist in the
+    database, but `audit_events.user_id_fk` is a real FK, and a route that
+    writes it (as the mock-IdP admin routes do) needs a row to point at.
+    """
+    from auth.dependency import AuthUser, get_current_user
+    from auth.roles import Module, ModuleRole
+    from db.models import User
+    from db.session import SessionLocal
+
+    with SessionLocal() as session:
+        session.add(
+            User(
+                id="test-admin",
+                subject_id="test:test-admin",
+                email="test-admin@example.test",
+                role="user",
+            )
+        )
+        session.commit()
+
+    user = AuthUser(
+        id="test-admin",
+        subject_id="test:test-admin",
+        email="test-admin@example.test",
+        module_roles={Module.IRB_REVIEW: ModuleRole.ADMIN},
+    )
+    client.app.dependency_overrides[get_current_user] = lambda: user
+    return client
+
+
+@pytest.fixture
+def mock_idp_client_as_admin(mock_idp_client):
+    """`mock_idp_client`, with the caller already holding IRB Review admin —
+    for the mock-IdP directory admin screen, which lives behind
+    `require_install_admin()` on top of `active_provider() == "mock"`."""
+    return _as_irb_review_admin(mock_idp_client)
+
+
+@pytest.fixture
+def oidc_client_as_admin(oidc_client):
+    """`oidc_client`, with the caller already holding IRB Review admin — used
+    to prove the mock-IdP admin screen is absent (404) under a real
+    provider, not merely gated (403)."""
+    return _as_irb_review_admin(oidc_client)

@@ -66,6 +66,10 @@ PII_KEYS = frozenset(
         # granted_by`) is deleted the instant the revoke happens.
         "revoked_by",
         "recorded_by",
+        # `mockidp.user_added` (src/api/admin/mockidp.py). The optional
+        # display name an admin types when adding someone to the mock IdP's
+        # directory -- a person name, same class as `pi_name` above.
+        "display_name",
         "error",
         "error_message",
         "reason",
@@ -312,6 +316,13 @@ REVIEWED_SAFE_KEYS = frozenset(
         "url",
         "version_id",
         "was_removed_at",
+        # `mockidp.user_added` / `mockidp.user_removed` (src/api/admin/
+        # mockidp.py). `groups` is the directory-group list an admin assigns
+        # in the mock's `/mock-idp/users` screen -- the claim `group_map`
+        # later turns into a module role. Like `role`/`module` above, it
+        # describes what access was granted, never who: the email and any
+        # display name on the same event are already PII above.
+        "groups",
     }
 )
 

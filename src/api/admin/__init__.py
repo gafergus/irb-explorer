@@ -40,6 +40,7 @@ from .kb import context_router as kb_context_router
 from .kb import router as kb_router
 from .learning import router as learning_router
 from .mlpacks import router as mlpacks_router
+from .mockidp import router as mockidp_router
 from .retention import router as retention_router
 from .settings import router as settings_router
 from .signal import router as signal_router
@@ -64,6 +65,13 @@ router.include_router(audit_router)
 #: surface, not a super-admin one: an elevation that can renew itself has no
 #: expiry in practice.
 router.include_router(vendor_router)
+#: The mock IdP's own directory admin screen. Gated a second time inside
+#: `mockidp.py` (404 whenever the active provider is not the mock) — a
+#: customer deployment must not ship a way to mint directory identities, and
+#: this router being mounted unconditionally (like every other file here) is
+#: exactly why that second gate lives on the router itself rather than on
+#: whether it gets included.
+router.include_router(mockidp_router)
 
 #: IRB Review's own admin surfaces. Same `/api/admin` prefix — the URL an
 #: operator types does not change, only who may reach it. A sibling router
