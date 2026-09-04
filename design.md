@@ -5,6 +5,40 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.8.2 — The audit trail is scoped by module (2026-09-04, branch
+`feat/identity-and-module-roles`).** §22.9 is new; §16.4 and §22.1 amended.
+Closes `OPEN-AUDIT-SCOPE`.
+
+Migration 0030 adds **`audit_events.scope`**: a `Module` value, or the literal
+`install` for rows no module owns. `audit/log.py::record_event` — the one
+sanctioned writer — derives it from the event-type prefix, so it is never a
+parameter and never a per-call-site decision. `audit/scope.py` holds the
+table; a structural test scans `src/` by AST and fails on any event type with
+no entry, in the same shape as `audit/redact.py`'s payload-key classification
+and for the same reason: an unclassified event fails *closed*, and silent
+over-restriction is as invisible as silent over-exposure.
+
+Reads filter on it, in `audit/query.py`'s single builder, so browse, summary,
+facets and all three export formats inherit the rule by construction. The
+router moved off `require_module_admin(Module.IRB_REVIEW)` — where it had been
+parked, fail-closed, that same day — back onto `require_any_module_admin()`,
+because with the rows tagged the question is no longer who may open the screen
+but which rows are theirs. `visible_scopes` never returns `install` for any
+combination of module admin roles; only the system tier reaches install-wide
+events.
+
+**The chain is untouched.** `scope` is not in `compute_row_hash`'s material,
+so 0030 invalidated nothing, and `build_manifest` still verifies the whole
+table for every caller — every export shows only permitted rows while
+witnessing that the entire log is intact.
+
+**Accepted cost** (product owner, 2026-09-04): a module admin cannot see
+install-wide events, including `llm.*` — not even the record of the calls
+their own module's reviews made, since the same gateway serves branding vision
+calls and the prefix cannot be split without abandoning "scope is the prefix".
+If that becomes a real complaint the fix is a third scope (install-config vs
+install-identity), not a widening of this one.
+
 **v0.8.1 — A system administrator tier, distinct from module admin
 (2026-09-04, branch `feat/identity-and-module-roles`).** §16.2a is new; §16.4
 amended.
@@ -85,13 +119,15 @@ act, and that is a deliberate deviation from the identity spec §6.
 **Whole-branch review, 2026-09-04.** Four things only a view across the whole
 branch exposed, all fixed here:
 
-- **The audit trail is module-owned, not install-wide** (§16.4). Gated on
+- **The audit trail is scoped by module** (§16.4, §22.9). Gated on
   `require_install_admin()` — admin of *any* module — it let a Consent-only
-  admin take a full, un-redacted export of IRB Review's entire trail. Moved to
-  `require_module_admin(Module.IRB_REVIEW)` and onto `irb_router`;
-  `AdminPage.tsx` filters the tab to match. What a Consent launch still has to
-  decide is marked `OPEN-AUDIT-SCOPE` in `api/admin/audit.py`, because
-  `audit_events` carries no module tag.
+  admin take a full, un-redacted export of IRB Review's entire trail. It moved
+  first to `require_module_admin(Module.IRB_REVIEW)`, which was fail-closed and
+  right and left `OPEN-AUDIT-SCOPE`; migration 0030 then gave every row a
+  scope, and the surface returned to `require_any_module_admin()` with the rows
+  filtered per caller. Both moves are in this revision because the second is
+  only safe because of the first — a scope column with the old gate above it
+  would have been a column nothing read.
 - **One group map, both doors** (§16.5). `auth.dependency._get_or_create_user`
   (bearer) never applied `map_groups`; only the callback did. "A federated
   login is a second door" was therefore true for `mock` and false for `oidc`.
@@ -129,7 +165,7 @@ branch exposed, all fixed here:
 
 Also corrected: `tests/auth/test_legacy_role_column.py`'s structural claim,
 which matched nothing in `src/` (§16.2); and two notes placed where the cost
-is paid rather than only where the code is — `OPEN-AUDIT-SCOPE` in
+is paid rather than only where the code is — the audit-scope residue in
 `api/admin/settings.py` and `api/admin/vendor.py`, and an operator note on
 `BOOTSTRAP_ADMIN_EMAIL` in `auth/bootstrap.py` (§16.10).
 
@@ -1919,24 +1955,27 @@ Reading is the privilege, not downloading: `/audit/events` returns the same
 payloads a page at a time, so gating only the export would have moved the
 hole. The whole router moved to `irb_router`.
 
-**What this does not solve — `OPEN-AUDIT-SCOPE`, in `api/admin/audit.py`.**
-`audit_events` has no module column, so "IRB Review's trail" is a statement
-about the only module with a surface, not a filter. Two things a Consent
-launch has to answer, neither of them purely engineering's:
+**And then it moved again the same day — `OPEN-AUDIT-SCOPE`, closed.** The
+module gate was fail-closed and right, and it was still wrong in two
+directions: a Consent-only install would have had a trail of Consent events
+and no administrator able to read it, and install-wide events
+(`settings.changed`, `auth.superadmin_granted`, `retention.purged`) belong to
+no module and were visible only to an IRB Review admin — so the person who
+changed the LLM provider could not read the log of having done so.
 
-1. A Consent-only install would have a trail of Consent events and no
-   administrator able to read it.
-2. Install-wide events (`settings.updated`, `auth.superadmin_granted`,
-   `retention.swept`) belong to no module and are now visible only to an IRB
-   Review admin — so an install admin can change the LLM provider and cannot
-   read the log of having done so.
+Both needed the same thing, and it was a migration rather than a gate. **0030
+tags every row with its scope** (§22.9) and the reads filter on it, so the
+router asks `require_any_module_admin()` again and what a caller sees is
+decided by `visible_scopes`, not by the door. A module admin sees their
+module's events and nothing else; install-wide rows are the system
+administrator's. Pinned in both directions by
+`tests/auth/test_audit_scope_visibility.py` — what a Consent-only admin does
+see, and that an admin of *every* module still sees nothing install-wide.
 
-The answer to both is the same and needs a migration: tag each event with the
-module that produced it (null for install-wide) and filter per-module. Until
-then the fail-closed reading ships, pinned in both directions by
-`tests/auth/test_install_admin_scope.py`. `AdminPage.tsx` filters the Audit,
-Knowledge Base, Calibration and Documents tabs to match, so a Consent-only
-admin is not offered four tabs that 404.
+`AdminPage.tsx` matches: Knowledge Base, Calibration and Documents stay
+IRB-Review-gated; Audit moved to the ungated bucket with Users, because
+hiding it would have re-created in the UI the exact complaint the server had
+just stopped making.
 
 ### 16.5 The last-administrator invariant
 
@@ -2028,7 +2067,7 @@ identical on both sides is not a change, which is what lets the admin screen
 GET the whole group and PUT it back while editing only the issuer. Targets
 `map_groups` itself ignores (no colon, unknown module, unknown role) confer
 nothing and are not gated; the two parsers are written to agree, and
-`tests/auth/test_install_admin_scope.py` pins that they do.
+`tests/auth/test_system_admin_scope.py` pins that they do.
 
 Reading the group stays install-wide. Seeing which groups mean what grants
 nobody anything, and an admin who cannot read the group cannot round-trip the
@@ -2598,12 +2637,14 @@ naming format/redaction/row_count/head_hash), and offers a redacted variant
 (HMAC-pseudonymised identity, filenames dropped) for records that leave the
 IRB office. Full mode is unredacted and is the compliance record.
 
-**Which admin, since 2026-09-04: IRB Review's.** This same paragraph is why
-`require_install_admin()` was the wrong gate here — it means admin of *any*
-module, and "the payloads are not content-free" is exactly the reason a
-Consent-only admin should not have been able to export them. The whole
-router moved to `irb_router`; see §16.4 and the `OPEN-AUDIT-SCOPE` marker in
-`src/api/admin/audit.py`.
+**Which admin, since 2026-09-04: any of them, seeing only their own rows.**
+This same paragraph is why `require_install_admin()` was the wrong gate — it
+means admin of *any* module, and "the payloads are not content-free" is
+exactly why a Consent-only admin should not have been able to export IRB
+Review's. The answer was not a stricter door but a tagged row: migration 0030
+scopes every event, and `require_any_module_admin()` plus a per-caller filter
+gives each admin their own module's trail and the system administrator the
+install's. See §22.9 and §16.4.
 
 ### 22.2 Query builder — `src/audit/query.py`
 
@@ -2825,6 +2866,56 @@ and how to generate one. Full-mode export needs no salt and is unaffected.
 click via the same helper (§22.6), since a link-triggered 503 is not
 catchable in the browser. See README.md's Configuration table and
 `.env.example`.
+
+### 22.9 Scope — `src/audit/scope.py` + migration 0030
+
+One table holds three different things: IRB Review's protocol work,
+install-wide configuration, and (once Consent ships) a second module's
+records. `audit_events.scope` says which — a `Module` value, or the literal
+`install` for rows no module owns. `String(32)`, `NOT NULL`, indexed,
+`server_default='install'`.
+
+**Not an FK and not an enum.** `install` is not a module and has no row to
+point at, and the set grows with the modules; the structural test is what
+keeps the values honest (each must be a real `Module` value or `install`).
+
+**Assigned at the chokepoint, from the event-type prefix.**
+`record_event` stamps `scope_for_event_type(event_type)` and takes no `scope=`
+parameter: over a hundred call sites are over a hundred chances to be wrong,
+and the failure mode — a row visible to people who should not see it — is one
+nobody reports. `audit/scope.py::EVENT_SCOPES` maps the 21 prefixes in use;
+`tests/audit/test_scope.py` scans `src/` by AST and asserts BOTH directions
+(a prefix with no entry fails; an entry no prefix emits fails), plus that
+every `record_event(event_type=...)` resolves to a literal the scan can see —
+two of them are built dynamically and a grep misses both.
+
+**Unknown prefixes fall to `install`**, which is fail-closed: an
+install-scoped row is readable by the system administrator only, so a
+classification somebody forgot hides a row rather than exposing one.
+
+**Reads filter, writes chain — and the two do not meet.** `scope` is not in
+`compute_row_hash`'s material, so 0030 invalidated nothing and the migration's
+backfill (which rewrites the column on every pre-existing IRB Review row)
+leaves the chain verifying clean. `build_manifest` still calls
+`verify_chain(session)` over the whole table whatever the filter, so a scoped
+export shows only permitted rows while witnessing that the entire log is
+intact. `scopes` is in `MANIFEST_SAFE_FILTER_FIELDS` — a closed vocabulary the
+server sets — so a scoped export says on its face that it is scoped rather
+than looking like a full one with rows missing.
+
+**Who sees what.** `auth/dependency.py::visible_scopes` returns `None` (all
+rows) for a system admin, and otherwise the modules the caller
+*administers* — never `install`, for any combination. An analyst contributes
+nothing (membership is not administration; reading every study's record is a
+different privilege from working on one), and the vendor axis does not
+waterfall in. `AuditFilter.scopes` distinguishes `None` (unrestricted) from
+`[]` (nothing): `build_query` tests `is not None`, because `if filt.scopes:`
+would hand the whole table to exactly the caller entitled to none of it.
+
+**The backfill is tested directly** (`tests/audit/test_scope_backfill.py`),
+because the suite migrates an empty database and the loop would otherwise
+never run anywhere. On a live install it is the difference between an upgrade
+and every module admin opening a blank trail.
 
 ### 22.8 Open dependencies
 
