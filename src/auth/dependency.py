@@ -121,6 +121,43 @@ class AuthUser(BaseModel):
         return self.is_system_admin or ModuleRole.ADMIN in self.module_roles.values()
 
 
+def visible_scopes(user: AuthUser) -> list[str] | None:
+    """The `audit_events.scope` values `user` may read. `None` means all.
+
+    This lives beside the gates rather than in `audit/scope.py` because it is
+    an access rule, and because `audit/scope.py` must not import `auth.roles`
+    (which imports `audit.log`, which imports `audit.scope` — see that file's
+    docstring). A reader comparing the door with the filter finds both here.
+
+    Three properties, each of which was a privilege path somebody found:
+
+    - **A system admin gets `None`**, the only route to install-wide rows.
+      `install` is never appended to the list below, so an admin of every
+      module in the enum still cannot reach settings, identity or vendor
+      events. That is the sentence the system tier exists to make true, and
+      asserting it at the row layer is what keeps it true when a second
+      module ships.
+    - **ADMIN, not membership.** An analyst holds a role in the module and
+      must not read its trail: working on one study is a different privilege
+      from reading every study's record. `require_any_module_admin` refuses
+      them at the door too, so this is the second of two.
+    - **An empty list is returned, never `None`.** A caller with no
+      administered module sees no rows rather than every row — see
+      `build_query`, which tests `is not None` for exactly this reason.
+
+    Vendor super-admin is absent on purpose: it is a separate axis that does
+    not waterfall into the module gates, and a vendor holding no module role
+    gets `[]` here as well as a 403 at the door.
+    """
+    if user.is_system_admin:
+        return None
+    return sorted(
+        module.value
+        for module, role in user.module_roles.items()
+        if role is ModuleRole.ADMIN
+    )
+
+
 def to_auth_user(row: User) -> AuthUser:
     return AuthUser(
         id=row.id,

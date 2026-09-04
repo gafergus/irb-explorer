@@ -1,47 +1,47 @@
 """Admin API for the audit trail — browse, aggregate, verify, export.
 
-**Module-owned, not install-wide (decided 2026-09-04).** This router asks for
-admin of IRB Review, and it is mounted on `api/admin/__init__.py`'s
-`irb_router` for that reason rather than on the install-wide `router`.
+**Any admin may reach this surface; the ROWS decide what they see.** The
+router asks for `require_any_module_admin` — deliberately the weakest admin
+claim in the system — and `_filter` sets `AuditFilter.scopes` from
+`visible_scopes(current_user)`, read off the authenticated user and never off
+the query string. The door is not the answer here; the filter is.
 
-It used to ask for `require_install_admin()` — admin of *any* module — on the
-reasoning that the audit trail belongs to no one module. That reasoning is
-sound for *settings*: an institution that bought only Consent still has to
-configure the install's LLM provider and storage. It was never re-examined for
-this surface, and it does not hold here, because what the audit trail contains
-is not configuration. It is protocol content: event payloads carry submission
-ids, document filenames, PI names, finding text and letter ids, and a
-full-mode export hands all of it over in one file. Under the old gate a
-Consent-only admin could take a complete, un-redacted export of IRB Review's
-entire trail — every study the institution has ever reviewed — without
-holding a single role in IRB Review. `_must_administer` in
-`api/admin/users.py` already refuses the same person the much smaller
-privilege of naming an IRB Review analyst; the export was the larger
-privilege behind the weaker gate.
+That is a return, not a widening. Before the scope column this router sat on
+`require_module_admin(Module.IRB_REVIEW)`, because with every event in one
+untagged table "IRB Review's trail" was a statement about the only module with
+a surface rather than a filter a database could apply — and admin of *any*
+module was otherwise enough to export every study the institution had ever
+reviewed. That was fail-closed and right, and it left `OPEN-AUDIT-SCOPE`: a
+system administrator could change the LLM provider and then not read the log
+of having done so. Migration 0030 tagged the rows, so the question moved from
+"who may open this screen" to "which rows are theirs", which is where it
+belonged.
 
-Reading is the privilege here, not just downloading. Browse returns the same
-payloads the export does, one page at a time, so gating only `/export` would
-have moved the hole rather than closed it. The whole router moves.
+**Why the weak gate cannot escalate.** `visible_scopes` returns a list of
+`Module` values the caller ADMINISTERS, and never `install`; only
+`is_system_admin` short-circuits to `None` (unrestricted). So a Consent-only
+admin reaching `/events` gets `scope IN ('consent')` — no IRB Review row is
+reachable through any parameter they control — and an admin of BOTH modules
+still gets no install-wide row, which is the property the system tier exists
+to protect. Because the bound rides the shared `AuditFilter`, browse,
+summary, facets and all three export formats inherit it by construction;
+gating only `/export` would have moved the hole rather than closed it, since
+browse returns the same payloads one page at a time.
 
-**OPEN-AUDIT-SCOPE — what this deliberately does NOT solve, and who owns it.**
-`audit_events` rows carry no module tag, so "IRB Review's trail" is today a
-statement about the only module with a surface, not a filter the database can
-apply. Two consequences a Consent launch has to answer, and neither is
-engineering's call alone:
+**The manifest still witnesses the whole chain.** `build_manifest` calls
+`verify_chain(session)` over the entire table for every caller, whatever the
+filter. An export therefore shows only permitted rows while carrying a
+witness asserting the whole log is intact — integrity and visibility were
+already separate here, and scope is a read concern only. `scopes` is in
+`MANIFEST_SAFE_FILTER_FIELDS`, so a scoped export says on its face that it is
+scoped; otherwise the gap between `row_count` and `chain_rows_checked` reads
+as missing data.
 
-1. A Consent-only install would have an audit trail full of Consent's own
-   events and nobody able to read it — this gate would lock out the only
-   admin it has.
-2. Install-wide events (`settings.updated`, `auth.superadmin_granted`,
-   `retention.swept`) belong to no module and are now visible only to an IRB
-   Review admin. An install admin can change the LLM provider and cannot read
-   the log of having done so.
-
-The fix for both is the same and needs a migration: tag each event with the
-module that produced it (null for install-wide), and filter per-module —
-install-wide rows to any install admin, module rows to that module's admins.
-Until that exists, the fail-closed reading is the one that ships; pinning it
-in both directions is `tests/auth/test_install_admin_scope.py`.
+**The accepted cost, stated so nobody rediscovers it as a bug** (product
+owner, 2026-09-04): a module admin cannot see install-wide events — including
+`llm.*`, so not even the record of the calls their own module's reviews made.
+If that becomes a real complaint the fix is a third scope, not a widening of
+this one. See `audit/scope.py`.
 """
 
 from __future__ import annotations
@@ -68,15 +68,18 @@ from audit.export import (
 from audit.log import record_event
 from audit.query import AuditFilter, build_query, count_events, fetch_page
 from audit.redact import get_or_create_salt
-from auth.dependency import AuthUser, get_current_user, require_module_admin
-from auth.roles import Module
-from db.models import AuditEvent
+from auth.dependency import (
+    AuthUser,
+    get_current_user,
+    require_any_module_admin,
+    visible_scopes,
+)
 from db.session import SessionLocal
 from settings.store import encryption_key_available
 
 router = APIRouter(
     prefix="/audit",
-    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+    dependencies=[Depends(require_any_module_admin())],
 )
 
 # One copy of the operator-facing explanation, quoted by both the pre-flight
@@ -111,6 +114,7 @@ def _redaction_unavailable_reason() -> str | None:
 
 
 def _filter(
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
     start: datetime | None = None,
     end: datetime | None = None,
     event_types: Annotated[list[str] | None, Query()] = None,
@@ -118,7 +122,17 @@ def _filter(
     user: str | None = None,
     payload_contains: str | None = None,
 ) -> AuditFilter:
-    """One dependency so every filtered route binds the filter identically."""
+    """One dependency so every filtered route binds the filter identically.
+
+    **`scopes` is the access rule and is the one field not read from the
+    request.** It comes from `visible_scopes(current_user)`, so no query
+    parameter can widen it; there is no `scopes=` in the signature above, and
+    adding one would be adding a way to ask for somebody else's module.
+
+    Every filtered route binds THIS dependency, which is what makes browse,
+    summary, facets and export agree — the same reason `audit/query.py` has
+    one builder. A route that built its own filter would be outside the rule.
+    """
     return AuditFilter(
         start=start,
         end=end,
@@ -126,6 +140,7 @@ def _filter(
         submission_id=submission_id,
         user=user,
         payload_contains=payload_contains,
+        scopes=visible_scopes(current_user),
     )
 
 
@@ -281,13 +296,25 @@ class Facets(BaseModel):
 
 
 @router.get("/facets", response_model=Facets)
-def facets() -> Facets:
+def facets(filt: _Filter) -> Facets:
+    """The filter dropdowns — read off the SAME query the rows come from.
+
+    This used to select `distinct(event_type)` and `distinct(user_id)` from
+    the whole table, and scoping the rows while leaving these global would
+    have been a leak with the payloads removed: a Consent-only admin would be
+    handed every event type IRB Review emits and the email address of every
+    analyst working there. The facts about who does what, minus the content.
+
+    Taking `_Filter` also means the dropdowns narrow with the current filter,
+    which is what an analyst expects of a facet list anyway.
+    """
     with SessionLocal() as s:
+        base = build_query(filt).subquery()
         types = sorted(
-            r[0] for r in s.execute(select(distinct(AuditEvent.event_type))) if r[0]
+            r[0] for r in s.execute(select(distinct(base.c.event_type))) if r[0]
         )
         users = sorted(
-            r[0] for r in s.execute(select(distinct(AuditEvent.user_id))) if r[0]
+            r[0] for r in s.execute(select(distinct(base.c.user_id))) if r[0]
         )
     return Facets(event_types=types, users=users)
 
