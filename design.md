@@ -33,7 +33,7 @@ It goes back to the SMEs as a decision to revisit, not a bug;
 Access is gated **once per router** rather than once per route: two
 declarations (`require_module_member` / `require_module_admin` /
 `require_install_admin` / `require_super_admin`, all factories) now cover
-63 admin routes, replacing 24 per-route decorations. 404 vs 403 divides on
+63 route decorators, replacing 20 per-route gates. 404 vs 403 divides on
 knowledge — no role in a module hides the module, analyst-in-the-module
 gets a 403.
 Identity arrives through an **`AuthProvider` seam** yielding one
@@ -52,7 +52,7 @@ act, and that is a deliberate deviation from the identity spec §6.
 Also corrected here: the `OPEN-PG` marker's "has never executed" claim,
 stale since 2026-08-04 (§22.8), and a known defect recorded rather than
 fixed — `--reset-admin` still raises `IntegrityError` on any install whose
-admin has actually used the app, because six pre-0028 tables FK to
+admin has actually used the app, because seven pre-0028 tables FK to
 `users.id` and none cascade (§16.10).
 
 **v0.7.0 — Final SME answer packet applied; review cycle closed
@@ -1620,9 +1620,22 @@ Consent should not learn it exists from an error code, so no role in a
 module is a 404. An analyst already knows their own module exists, so
 hiding it from them buys nothing and only confuses — that is a 403.
 
-24 per-route `Depends(require_admin)` parameters were deleted from `src/`
-for this, replaced by **two** router-level declarations that now cover 63
-admin routes between them. The rule lives on the router
+**20** per-route `Depends(require_admin)` parameters were deleted from
+`src/api/admin/` for this, replaced by **two** router-level declarations
+that now cover **63** route decorators between them.
+`src/web/brand_routes.py` made the same move separately: 6 routes that took
+an `_Admin = Annotated[AuthUser, Depends(require_admin)]` alias now inherit
+one router-level `require_install_admin()`.
+
+A note on that first number, because counting it wrong is easy and the wrong
+answers are all plausible. 42 removed lines in `src/` *mention*
+`require_admin`; 24 contain the literal `Depends(require_admin)`; **20** are
+actual route parameters. The other four are two prose lines, the old
+router-level `dependencies=[Depends(require_admin)]`, and the `_Admin` alias
+— and the alias's own six call sites contain neither string. Prefer the
+figure that answers the question asked.
+
+The rule lives on the router
 (`src/api/admin/__init__.py`), so a route added
 to one of those files inherits its file's rule without anybody remembering
 to decorate it — the difference between a rule and a habit.
@@ -1727,13 +1740,25 @@ Pre-auth audit rows keep the legacy string `user_id` field for
 grep-friendly continuity. Every event written under an authenticated
 session populates both columns.
 
-Identity events are namespaced under `auth.`:
+Identity events are namespaced under `auth.`. **All eleven of them**, so
+this table can be used as the list rather than as a sample of the
+interesting ones:
 
 | Event | Written by |
 |---|---|
+| `auth.user_created` | `src/auth/dependency.py` and `src/api/auth.py` — the two upsert paths |
+| `auth.bootstrap_admin_granted` | `src/auth/bootstrap.py` |
+| `auth.local_admin_created` | `src/auth/local.py` |
+| `auth.setup_admin_created` | `src/api/auth.py` (first-run desktop setup) |
 | `auth.superadmin_granted` / `auth.superadmin_revoked` | `src/api/admin/vendor.py` |
 | `auth.superadmin_used` | `require_super_admin()` in `src/auth/dependency.py` |
 | `auth.module_role_granted` / `_changed` / `_revoked` / `_lockout_refused` | `src/auth/roles.py`, exclusively |
+
+The first four predate this branch and are account-lifecycle events; the
+`superadmin_*` and `module_role_*` rows are what it added. Only the
+`module_role_*` family has a single writer — `auth.user_created` is emitted
+from both places a user row can first appear, which is worth knowing before
+grepping for one of them and concluding the other path is unaudited.
 
 `_granted` vs `_changed` divides on whether a role already existed.
 Re-granting a role someone already holds writes **nothing** and does not
