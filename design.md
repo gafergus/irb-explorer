@@ -72,6 +72,34 @@ branch exposed, all fixed here:
   conferring nothing, and that was enough to keep the bootstrap promotion shut
   on an install with no working administrator.
 
+**Re-review of that fix wave, 2026-09-04.** Three residuals, all closed here:
+
+- **`PUT /api/admin/settings/auth` was the same escalation by another door**
+  (§16.5a). Moving the audit trail narrowed the privilege an admin of any
+  module holds; it did not close it. `AuthSettings.group_map` is the table
+  `apply_group_map` obeys, so an install-wide write to it grants module roles
+  wholesale — and since the bearer door now applies the map, on the writer's
+  next *request*. The field is now gated per module, both for adding a mapping
+  and for removing one; the rest of the group stays install-wide.
+- **Applying the group map per request made the last-admin refusal a per-request
+  audit write** (§16.5). One wrong `group_map` entry wrote an
+  `auth.module_role_lockout_refused` row — each contending on the single
+  `audit_chain_head` — on every request that user made. The refusal is now
+  recorded when it is news for the `idp` source and every time for a source
+  with a person behind it, and the module write lock is taken only on the path
+  that actually writes.
+- **Session renewal is back, on an honest footing** (§16.8). `POST
+  /api/auth/session/renew`: authenticated, sliding `user_sessions.expires_at`
+  on a session that is live *now*, thresholded at 7 of the 30 days.
+  `/api/auth/callback` stays 501 under `local` — restoring the capability, not
+  the accidental mechanism.
+
+Also corrected: `tests/auth/test_legacy_role_column.py`'s structural claim,
+which matched nothing in `src/` (§16.2); and two notes placed where the cost
+is paid rather than only where the code is — `OPEN-AUDIT-SCOPE` in
+`api/admin/settings.py` and `api/admin/vendor.py`, and an operator note on
+`BOOTSTRAP_ADMIN_EMAIL` in `auth/bootstrap.py` (§16.10).
+
 Also corrected here: the `OPEN-PG` marker's "has never executed" claim,
 stale since 2026-08-04 (§22.8); the admin route count, wrong four times and
 now enforced by `tests/auth/test_route_count.py` with its counting method
@@ -1595,8 +1623,17 @@ login.
 written (bootstrap, `auth.local.create_local_admin`, `POST /api/auth/setup`)
 and still shown in the Users list, and **since 2026-09-04 it is read by
 nothing that decides anything** — `auth/bootstrap.py` was the last reader and
-stopped. `tests/auth/test_legacy_role_column.py` asserts that structurally
-across `src/`, rather than leaving it as a claim.
+stopped. `tests/auth/test_legacy_role_column.py` holds the structural half,
+stated exactly: **every `.role` attribute read anywhere in `src/` is one of a
+short list traced by hand**, and exactly one entry on that list touches
+`users.role` at all (`api/admin/users.py` rendering it in the Users response).
+No test can distinguish an access decision from any other expression — the
+judgement is human, made once per listed read — so what the test enforces is
+that the judgement is re-made whenever the list would change, in either
+direction (a new read fails; a listed read that no longer exists fails too).
+Before 2026-09-04 it claimed the same thing while matching nothing at all: it
+filtered on the literal string `User.role`, which appears nowhere in `src/`,
+and could not see an instance read like `user.role` even in principle.
 
 It had to stop, because the column **drifts and cannot be trusted**:
 `grant_module_role` and `revoke_module_role` never mirror into it, so demote
@@ -1810,6 +1847,63 @@ other admins" answer and both succeed, leaving zero. SQLite takes the
 whole-database write lock with a no-op write first; Postgres uses
 `SELECT ... FOR UPDATE` on the module's admin rows.
 
+**The lock is taken only on the path that writes (2026-09-04).** Making the
+bearer door apply the group map made `_refuse_if_last_admin` a *per-request*
+code path, and taking SQLite's whole-database write lock on every request one
+misconfigured user makes would serialize the install behind one bad
+`group_map` entry. So the "how many other admins" count is read unlocked
+first, and the lock is acquired (and the count re-read behind it) only when
+that first read says a demotion would be ALLOWED — the branch that then
+changes a row. Refusing on a stale count is fail-closed: the worst it can do
+is refuse a demotion that a moment later would have been legal, which changes
+nothing and locks nobody out. Allowing on a stale count is the unsafe
+direction, and allowing still happens only under the lock, so
+`tests/auth/test_lockout_concurrency.py`'s two races are decided exactly as
+before.
+
+**The refusal is audited when it is news, not once per request.** Same cause.
+A directory that calls a module's last administrator an analyst produces the
+same refusal on every request that person makes, and each `record_event`
+contends on the single `audit_chain_head` row — one wrong `group_map` entry
+was unbounded audit growth. `auth.module_role_lockout_refused` is now written
+once per standing misconfiguration for the `idp` source (suppressed while the
+identical refusal is still the latest `auth.module_role_*` event for that
+person and module) and **every time** for a source with a person behind it:
+an admin who tries twice was refused twice, and how many times somebody tried
+is the question this event exists to answer. `_AUTOMATIC_SOURCES` in
+`src/auth/roles.py` is the whole list, and it holds one entry. Knowingly
+lossy in one case: a map fixed and later broken the same way is suppressed,
+because repairing it emits no event of its own.
+
+### 16.5a `AuthSettings.group_map` is a grant, and is gated per module
+
+`PUT /api/admin/settings/auth` is mounted on the install-wide router, and for
+issuer, client id, mode and provider that is right — an institution that
+bought only Consent still has to point this install at its own IdP. It is
+wrong for one field. `group_map` is the table `auth.mapping.apply_group_map`
+obeys, so writing it grants module roles *wholesale*: an admin of any module
+could map a directory group they already belong to onto `irb_review:admin`
+and, because the bearer door now applies the map, hold IRB Review admin on
+their next **request** rather than their next login. That is the same class as
+the audit-trail escalation §16.4 closed, arriving by a different door — and it
+is strictly larger than the privilege `api/admin/users.py::_must_administer`
+already refuses the same person, which is naming one IRB Review analyst.
+
+So the *field* is gated, not the endpoint: `_authorize_group_map_change`
+requires admin of every module whose access the write would change. Both
+sides of each differing entry count — adding `"x" -> "irb_review:admin"`
+grants and removing it revokes, and a check reading only the incoming map
+would let a Consent-only admin delete IRB Review's entire mapping. An entry
+identical on both sides is not a change, which is what lets the admin screen
+GET the whole group and PUT it back while editing only the issuer. Targets
+`map_groups` itself ignores (no colon, unknown module, unknown role) confer
+nothing and are not gated; the two parsers are written to agree, and
+`tests/auth/test_install_admin_scope.py` pins that they do.
+
+Reading the group stays install-wide. Seeing which groups mean what grants
+nobody anything, and an admin who cannot read the group cannot round-trip the
+form.
+
 ### 16.6 `PATCH /api/admin/users/{id}/role` → 501
 
 The endpoint wrote a column that no longer affects access, so demoting
@@ -1868,6 +1962,31 @@ Module roles are resolved into the request-scoped `AuthUser`; the vendor
 grant deliberately is not — see §16.2. Future R8 work: opaque session tokens
 with server-side revocation.
 
+**Renewal: a sliding expiry on an authenticated request (2026-09-04).**
+Whichever provider someone signed in through, the result is a `user_sessions`
+row — a real server-side table with `expires_at` and `revoked_at` — so
+extending a session is a row update, and `POST /api/auth/session/renew` is
+that update. Three properties, each of which the thing it replaces lacked:
+
+- **Authenticated.** `get_current_user` runs first. It also requires the
+  `irb_session` cookie specifically: a bearer client holds no session row, and
+  its token's lifetime is its IdP's to manage.
+- **Extends, never resurrects.** `auth.local.live_session` — one definition of
+  "live", shared with the request-time lookup — re-checks `revoked_at` and
+  `expires_at`. An expired or revoked session answers 401 and stays dead.
+- **Thresholded.** `SESSION_RENEW_WITHIN` is 7 of the 30 `SESSION_TTL` days,
+  so a continuously-used session is rewritten (and audited,
+  `auth.session_renewed`) at most once every 23 days rather than once per
+  call. Below the threshold the endpoint answers 200 with `renewed: false`.
+
+What this replaced: `/api/auth/callback` under `local` accepted the caller's
+existing `irb_session` cookie and minted a fresh 30-day one from it. That
+route is unauthenticated and provider-agnostic, so it was unlimited session
+renewal without re-authentication, from an expired token as readily as a live
+one. It stays **501** under `local` — it is the OIDC redirect handler and
+`local` has no OIDC dance to finish. The capability was wanted; that was never
+the way to provide it. `tests/auth/test_session_renewal.py`.
+
 ### 16.9 Audit log integration
 
 `audit_events.user_id_fk` (nullable, migration 0010) joins to `users`.
@@ -1925,7 +2044,25 @@ both hold admin, with no finer roles. That answer survives the move to
 module-scoped roles; it now reads as "both hold `irb_review:admin`".)*
 
 - Which institutional IdP, with which discovery URL?
-- Session lifetime + revocation policy.
+- Session lifetime + revocation policy. *(Partly settled 2026-09-04: 30-day
+  `SESSION_TTL`, sliding at 7 days remaining, revocation server-side on
+  `user_sessions` — §16.8. What is still open is whether the institution wants
+  those numbers.)*
+- **`BOOTSTRAP_ADMIN_EMAIL` after install: unset it, or keep it as recovery?**
+  An operator decision with two defensible answers, and it should be made
+  rather than defaulted into. While it is set, whoever controls that address
+  becomes an administrator on sign-in **if the install has no working
+  administrator**. The product cannot reach that state — `grant_module_role`
+  and `revoke_module_role` refuse to remove a module's last admin — but a
+  restored database, a hand-run DELETE or a bad migration can, and that is
+  precisely when somebody needs a way back in. It is the only one left: there
+  is no per-user delete (see `--reset-admin` below), `POST /api/auth/setup`
+  404s forever once any user row exists, and vendor super-admin is granted by
+  the institution and never self-granted (`api/admin/vendor.py`). Either unset
+  it and accept that recovery means direct database access, or leave it set
+  and treat the address as a credential — an account nobody else can receive
+  mail at or authenticate as. `src/auth/bootstrap.py`'s docstring carries the
+  same note where an engineer will meet it.
 - **SAML**, when a counterparty exists to build it against (§16.7).
 - **Whether the reviewer/admin distinction returns.** Reversed by the
   product owner 2026-09-03 (§16.3); it is the SMEs' question, and it goes
