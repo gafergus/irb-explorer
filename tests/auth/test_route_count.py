@@ -1,6 +1,6 @@
 """The admin route count in the docs is a fact, so a test owns it.
 
-design.md §16.4 and CLAUDE.md both state how many route decorators the two
+design.md §16.4 and CLAUDE.md both state how many route decorators the three
 router-level gates cover. That figure has been wrong four times. Each wrong
 answer was plausible — the near-miss is 63, which is what you get from any
 pattern anchored on the literal `@router.`, because `kb.py`'s second router is
@@ -20,7 +20,7 @@ SRC = ROOT / "src"
 
 #: The count design.md §16.4 and CLAUDE.md both state. Change this only
 #: together with those two files — that is the point of the test.
-DOCUMENTED_ADMIN_ROUTES = 64
+DOCUMENTED_ADMIN_ROUTES = 67
 
 #: The counting method, in one place. `[A-Za-z_0-9]*` before `router` is
 #: load-bearing: it matches `@router.`, `@admin_router.` and
@@ -83,4 +83,4 @@ def test_both_documents_state_the_same_number():
     n = str(DOCUMENTED_ADMIN_ROUTES)
     assert f"**{n}** route decorators, replacing" in design
     assert f"now cover **{n}** route decorators between them" in design
-    assert f"2 router declarations now cover {n}" in claude
+    assert f"3 router declarations now cover {n}" in claude

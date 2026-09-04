@@ -31,7 +31,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from desktop.main import _reset_admin
-from db.models import SuperAdminGrant, User, UserModuleRole, UserSession
+from db.models import (
+    SuperAdminGrant,
+    SystemAdmin,
+    User,
+    UserModuleRole,
+    UserSession,
+)
 from db.session import SessionLocal
 
 
@@ -66,6 +72,7 @@ def _counts() -> dict[str, int]:
             "sessions": s.query(UserSession).count(),
             "module_roles": s.query(UserModuleRole).count(),
             "grants": s.query(SuperAdminGrant).count(),
+            "system_admins": s.query(SystemAdmin).count(),
         }
 
 
@@ -73,12 +80,25 @@ def test_reset_admin_does_not_raise_with_a_module_role_present(tmp_path):
     """The guaranteed case: every desktop admin holds one the instant they
     exist, so this alone reproduces the regression migration 0028 caused."""
     _seed(with_vendor_grant=False)
-    assert _counts()["module_roles"] == 1  # precondition: the regression is live
+    counts_before = _counts()
+    assert counts_before["module_roles"] == 1  # precondition: the regression is live
+    # And migration 0029's row, which `create_local_admin` writes in the same
+    # transaction. Mutation: drop `delete(SystemAdmin)` from `_reset_admin` —
+    # `system_admins.user_id` FKs `users.id` and does not cascade, so the
+    # reset raises IntegrityError on every desktop install, exactly as it did
+    # for `user_module_roles` after 0028.
+    assert counts_before["system_admins"] == 1
 
     rc = _reset_admin(tmp_path)
 
     assert rc == 0
-    assert _counts() == {"users": 0, "sessions": 0, "module_roles": 0, "grants": 0}
+    assert _counts() == {
+        "users": 0,
+        "sessions": 0,
+        "module_roles": 0,
+        "grants": 0,
+        "system_admins": 0,
+    }
 
 
 def test_reset_admin_does_not_raise_with_a_vendor_grant_present(tmp_path):
@@ -91,7 +111,13 @@ def test_reset_admin_does_not_raise_with_a_vendor_grant_present(tmp_path):
     rc = _reset_admin(tmp_path)
 
     assert rc == 0
-    assert _counts() == {"users": 0, "sessions": 0, "module_roles": 0, "grants": 0}
+    assert _counts() == {
+        "users": 0,
+        "sessions": 0,
+        "module_roles": 0,
+        "grants": 0,
+        "system_admins": 0,
+    }
 
 
 def test_reset_admin_reopens_setup_through_the_real_app(monkeypatch, tmp_path):

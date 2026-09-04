@@ -290,19 +290,35 @@ def client_factory():
 
     Overrides `get_current_user` rather than performing a login, so a role
     test is about the gate and not about the provider.
+
+    `is_system_admin` is a separate keyword from `module_roles` on purpose,
+    and defaults to False. It is the install-wide tier (`system_admins`), and
+    it is not derivable from any set of module roles — a caller named here as
+    `{IRB_REVIEW: ADMIN, CONSENT: ADMIN}` is NOT a system admin, which is the
+    exact property `tests/auth/test_system_admin_scope.py` exists to hold.
+    Because the override bypasses `to_auth_user`, this flag is what the
+    request layer sees; a test that needs a real `system_admins` row (the
+    grant/revoke endpoints, the last-admin guard) must write one as well.
     """
     from fastapi.testclient import TestClient
 
     from app import create_app
     from auth.dependency import AuthUser, get_current_user
 
-    def _make(*, module_roles=None, is_super_admin=False, user_id="test-user"):
+    def _make(
+        *,
+        module_roles=None,
+        is_system_admin=False,
+        is_super_admin=False,
+        user_id="test-user",
+    ):
         app = create_app()
         user = AuthUser(
             id=user_id,
             subject_id=f"test:{user_id}",
             email=f"{user_id}@example.test",
             module_roles=module_roles or {},
+            is_system_admin=is_system_admin,
             is_super_admin=is_super_admin,
         )
         app.dependency_overrides[get_current_user] = lambda: user
@@ -461,9 +477,9 @@ def oidc_client(tmp_path, monkeypatch, settings_store):
     return TestClient(create_app())
 
 
-def _as_irb_review_admin(client):
+def _as_system_admin(client):
     """Override `get_current_user` on an already-wired `TestClient`'s app so
-    every request it makes is authenticated as an IRB Review admin.
+    every request it makes is authenticated as the install's administrator.
 
     Composes rather than duplicating: `mock_idp_client` and `oidc_client`
     already do the real work of lining up the provider, the group map and
@@ -480,7 +496,6 @@ def _as_irb_review_admin(client):
     writes it (as the mock-IdP admin routes do) needs a row to point at.
     """
     from auth.dependency import AuthUser, get_current_user
-    from auth.roles import Module, ModuleRole
     from db.models import User
     from db.session import SessionLocal
 
@@ -499,7 +514,8 @@ def _as_irb_review_admin(client):
         id="test-admin",
         subject_id="test:test-admin",
         email="test-admin@example.test",
-        module_roles={Module.IRB_REVIEW: ModuleRole.ADMIN},
+        module_roles={},
+        is_system_admin=True,
     )
     client.app.dependency_overrides[get_current_user] = lambda: user
     return client
@@ -507,16 +523,17 @@ def _as_irb_review_admin(client):
 
 @pytest.fixture
 def mock_idp_client_as_admin(mock_idp_client):
-    """`mock_idp_client`, with the caller already holding IRB Review admin —
-    for the mock-IdP directory API (operator/curl; there is no screen, see
-    `src/api/admin/mockidp.py`), which lives behind `require_install_admin()`
+    """`mock_idp_client`, with the caller already a system admin — for the
+    mock-IdP directory API (operator/curl; there is no screen, see
+    `src/api/admin/mockidp.py`), which lives behind `require_system_admin()`
     on top of `active_provider() == "mock"`."""
-    return _as_irb_review_admin(mock_idp_client)
+    return _as_system_admin(mock_idp_client)
 
 
 @pytest.fixture
 def oidc_client_as_admin(oidc_client):
-    """`oidc_client`, with the caller already holding IRB Review admin — used
-    to prove the mock-IdP directory API is absent (404) under a real
-    provider, not merely gated (403)."""
-    return _as_irb_review_admin(oidc_client)
+    """`oidc_client`, with the caller already a system admin — used to prove
+    the mock-IdP directory API is absent (404) under a real provider, not
+    merely gated (403). The strongest caller in the system, deliberately: a
+    404 for them cannot be mistaken for a permissions answer."""
+    return _as_system_admin(oidc_client)

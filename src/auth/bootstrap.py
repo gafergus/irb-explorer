@@ -5,11 +5,12 @@ On every sign-in, check whether the signed-in user matches the configured
 admin role and emit an `auth.bootstrap_admin_granted` audit event. Once any
 admin exists the bootstrap email is ignored forever.
 
-The grant is written to `user_module_roles` as `irb_review:admin`, the same
-mapping migration 0028 used to carry existing admins across. Admin of a module
-is what makes someone an install admin (`AuthUser.is_install_admin`), so this
-one row is what lets the first person through the door — without it a fresh
-install has a user table with nobody who can configure anything.
+Two rows are written, not one: `irb_review:admin` in `user_module_roles` (the
+mapping migration 0028 used to carry existing admins across) and a
+`system_admins` row. Since 2026-09-04 those are different privileges — a
+module admin runs one product, a system admin runs the install — and a
+recovery path that handed back only the first would leave somebody able to
+review protocols on an install nobody can configure.
 
 **Operator note: unset `BOOTSTRAP_ADMIN_EMAIL` once the first admin exists —
 or keep it deliberately, as your lockout recovery.**
@@ -21,6 +22,15 @@ administrator, become one. Today the window is shut, because
 `user_module_roles` admin row exists, and `revoke_module_role` /
 `grant_module_role` refuse to remove the last one (`LastAdminError`). So the
 "no working administrator" state is not reachable through the product.
+
+**The door was deliberately NOT widened when the system tier landed.** One
+module admin and no system admin is now a real kind of lockout — nobody can
+configure that install — and `_an_admin_already_exists` still answers "an
+admin exists" about it, so bootstrap stays shut. Opening it would turn every
+install with a module admin into one where control of an email address is
+control of the whole install, which is a larger hole than the one it would
+fix. Recovery from a lost system tier is the vendor grant or direct database
+access, as recorded in `roles.LastSystemAdminError`.
 
 It is reachable outside the product — a restored database, a hand-run DELETE,
 a migration that goes wrong — and that is exactly the situation in which
@@ -73,7 +83,7 @@ from audit.log import record_event
 from config import get_settings
 from db.models import User, UserModuleRole, UserRole
 
-from .roles import Module, ModuleRole, grant_module_role
+from .roles import Module, ModuleRole, grant_module_role, grant_system_admin
 
 
 def _an_admin_already_exists(session: Session) -> bool:
@@ -128,6 +138,12 @@ def maybe_grant_bootstrap_admin(user: User, session: Session) -> bool:
     grant_module_role(
         user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session, source="bootstrap"
     )
+    # The install-wide tier too. This path exists to get somebody back INTO
+    # an install that has no working administrator, and a module admin who
+    # cannot reach settings, identity configuration or vendor access has not
+    # been let back in -- they have been handed one product on an install
+    # nobody can configure.
+    grant_system_admin(user.id, session=session, source="bootstrap")
     record_event(
         event_type="auth.bootstrap_admin_granted",
         user_id=user.id,

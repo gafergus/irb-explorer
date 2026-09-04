@@ -1,7 +1,7 @@
 """HTTP routes for institution branding (read-only + admin).
 
 **Two routers, because this file is genuinely two scopes.** The wizard is
-install-wide admin (:func:`require_install_admin`) *and* gated on the
+install-wide admin (:func:`require_system_admin`) *and* gated on the
 BRAND_ADMIN_ENABLED flag — the flag controls whether the wizard is present at
 all, the role check controls who can use it once present. The two read routes
 (`get_asset`, `get_active_brand`) stay public: the active theme renders on
@@ -20,7 +20,7 @@ from pydantic import BaseModel, HttpUrl, field_validator
 from sqlalchemy import select
 
 from audit.log import record_event
-from auth.dependency import require_install_admin
+from auth.dependency import require_system_admin
 from branding.contrast import evaluate_kit_against_surface
 from branding.css import render_css_variables
 from branding.models import BrandKit
@@ -60,7 +60,7 @@ def _require_wizard_enabled() -> None:
 admin_router = APIRouter(
     dependencies=[
         Depends(_require_wizard_enabled),
-        Depends(require_install_admin()),
+        Depends(require_system_admin()),
     ],
 )
 

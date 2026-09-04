@@ -4,12 +4,24 @@ import pytest
 
 from auth.roles import Module, ModuleRole
 
+#: Vendor access moved behind `require_system_admin` on 2026-09-04. Granting
+#: an outsider standing access to the install is not a module decision, and it
+#: was reachable by an admin of any single module before the tier existed.
+#: These tests are about the durations, the reason and the audit trail, so
+#: they authenticate as the tier rather than re-litigating the gate — that is
+#: `tests/auth/test_system_admin_scope.py`'s job, and
+#: `test_a_module_admin_cannot_grant_vendor_access` below is the one line of
+#: it that belongs here.
 ADMIN = {Module.IRB_REVIEW: ModuleRole.ADMIN}
+
+
+def _system(client_factory, **kw):
+    return client_factory(module_roles={}, is_system_admin=True, **kw)
 
 
 @pytest.mark.parametrize("duration", ["1h", "8h", "7d"])
 def test_the_allowed_durations_are_granted(client_factory, seeded_users, duration):
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     resp = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "setup", "duration": duration},
@@ -19,7 +31,7 @@ def test_the_allowed_durations_are_granted(client_factory, seeded_users, duratio
 
 def test_an_unbounded_duration_is_refused(client_factory, seeded_users):
     """There is no "never expires" option, at the API as well as the schema."""
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     resp = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "setup", "duration": "forever"},
@@ -28,7 +40,7 @@ def test_an_unbounded_duration_is_refused(client_factory, seeded_users):
 
 
 def test_a_reason_is_required(client_factory, seeded_users):
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     resp = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "", "duration": "1h"},
@@ -38,7 +50,7 @@ def test_a_reason_is_required(client_factory, seeded_users):
 
 def test_a_whitespace_reason_is_not_a_reason(client_factory, seeded_users):
     """"Required and non-empty" is about the text, not about the byte count."""
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     resp = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "   ", "duration": "1h"},
@@ -76,7 +88,7 @@ def test_granting_and_revoking_are_both_audited(client_factory, seeded_users):
     from db.models import AuditEvent
     from db.session import SessionLocal
 
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     grant_id = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "why", "duration": "1h"},
@@ -99,7 +111,7 @@ def test_the_reason_reaches_the_audit_payload(client_factory, seeded_users):
     from db.models import AuditEvent
     from db.session import SessionLocal
 
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     c.post(
         "/api/admin/vendor/grant",
         json={
@@ -119,7 +131,7 @@ def test_the_grant_is_what_makes_someone_a_super_admin(client_factory, seeded_us
     """The row IS the privilege — there is no second flag to set."""
     from auth.roles import is_super_admin
 
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "setup", "duration": "1h"},
@@ -135,7 +147,7 @@ def test_revoking_takes_the_privilege_away_without_deleting_the_row(
     from db.models import SuperAdminGrant
     from db.session import SessionLocal
 
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     grant_id = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "setup", "duration": "7d"},
@@ -158,7 +170,7 @@ def test_revoking_twice_is_idempotent(client_factory, seeded_users):
     from db.models import AuditEvent
     from db.session import SessionLocal
 
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     grant_id = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "setup", "duration": "7d"},
@@ -182,12 +194,12 @@ def test_revoking_twice_is_idempotent(client_factory, seeded_users):
 
 
 def test_revoking_an_unknown_grant_is_a_404(client_factory, seeded_users):
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     assert c.post("/api/admin/vendor/revoke/no-such-grant").status_code == 404
 
 
 def test_granting_to_an_unknown_user_is_a_404(client_factory, seeded_users):
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     resp = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": "no-such-user", "reason": "setup", "duration": "1h"},
@@ -196,7 +208,7 @@ def test_granting_to_an_unknown_user_is_a_404(client_factory, seeded_users):
 
 
 def test_the_grant_list_says_which_grants_are_live(client_factory, seeded_users):
-    c = client_factory(module_roles=ADMIN)
+    c = _system(client_factory)
     live = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "live one", "duration": "7d"},
@@ -219,7 +231,7 @@ def test_the_response_names_who_granted_it(client_factory, seeded_users):
     `_to_response` — or the field from `GrantResponse` — would leave the
     suite green everywhere else while the frontend's elevation banner
     silently lost the one thing design.md §6 requires it to say."""
-    c = client_factory(module_roles=ADMIN, user_id=seeded_users["admin"])
+    c = _system(client_factory, user_id=seeded_users["admin"])
     body = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "audit", "duration": "1h"},
@@ -228,3 +240,34 @@ def test_the_response_names_who_granted_it(client_factory, seeded_users):
 
     listed = c.get("/api/admin/vendor/grants").json()
     assert listed[0]["granted_by"] == seeded_users["admin"]
+
+
+def test_a_module_admin_cannot_grant_vendor_access(client_factory, seeded_users):
+    """The gate this file's caller used to satisfy.
+
+    An admin of every module is still not the institution for this purpose:
+    standing outside access is an install decision. Mutation: mount
+    `vendor_router` on `staffing_router` in `api/admin/__init__.py`, or gate
+    it on `require_any_module_admin`. This answers 201 and no grant row check
+    below would notice.
+    """
+    from db.session import SessionLocal
+    from db.models import SuperAdminGrant
+
+    c = client_factory(
+        module_roles={
+            Module.IRB_REVIEW: ModuleRole.ADMIN,
+            Module.CONSENT: ModuleRole.ADMIN,
+        }
+    )
+    resp = c.post(
+        "/api/admin/vendor/grant",
+        json={
+            "user_id": seeded_users["vendor"],
+            "reason": "setup",
+            "duration": "1h",
+        },
+    )
+    assert resp.status_code == 403
+    with SessionLocal() as session:
+        assert session.query(SuperAdminGrant).count() == 0

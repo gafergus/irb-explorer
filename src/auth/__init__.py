@@ -7,11 +7,13 @@ Layers:
 - src/auth/dependency.py exposes `Depends(get_current_user)` for any
   /api/* route, plus the scoped gate factories a router declares once:
   `require_module_member(m)`, `require_module_admin(m)`,
-  `require_install_admin()` and `require_super_admin()`. When
+  `require_any_module_admin()`, `require_system_admin()` and
+  `require_super_admin()`. When
   `Settings.auth_enabled` is False (only `make dev`), the deps short-
   circuit to a stub dev user.
 - src/auth/roles.py holds `Module` / `ModuleRole` and answers which roles a
-  person holds in which module, and whether a live vendor grant exists.
+  person holds in which module, whether they administer the whole install
+  (`system_admins`), and whether a live vendor grant exists.
 - src/auth/bootstrap.py grants the first matching `BOOTSTRAP_ADMIN_EMAIL`
   sign-in the admin role, once.
 
@@ -23,10 +25,11 @@ directly in the Authorization header.
 from .dependency import (
     AuthUser,
     get_current_user,
-    require_install_admin,
+    require_any_module_admin,
     require_module_admin,
     require_module_member,
     require_super_admin,
+    require_system_admin,
 )
 from .roles import Module, ModuleRole
 from .oidc import AuthError, validate_token
@@ -37,9 +40,10 @@ __all__ = [
     "Module",
     "ModuleRole",
     "get_current_user",
-    "require_install_admin",
+    "require_any_module_admin",
     "require_module_admin",
     "require_module_member",
     "require_super_admin",
+    "require_system_admin",
     "validate_token",
 ]

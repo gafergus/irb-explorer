@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from api.admin import router as admin_router
+from api.admin import staffing_router
 from auth.roles import Module, ModuleRole, grant_module_role
 from db.models import AuditEvent, User, UserRole
 from db.session import SessionLocal
@@ -28,8 +29,17 @@ def _admin_dev_user(monkeypatch):
 
 @pytest.fixture
 def app() -> FastAPI:
+    """Both admin routers, because `/api/admin/users` now lives on the
+    staffing one.
+
+    A module admin has to be able to name their own module's analysts, so the
+    Users routes moved off the system-admin router
+    (`api/admin/__init__.py`); mounting only `admin_router` here answers 404
+    for every path in this file.
+    """
     a = FastAPI()
     a.include_router(admin_router)
+    a.include_router(staffing_router)
     return a
 
 

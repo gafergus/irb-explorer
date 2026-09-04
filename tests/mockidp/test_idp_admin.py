@@ -7,7 +7,12 @@ import pytest
 
 from auth.roles import Module, ModuleRole
 
-ADMIN = {Module.IRB_REVIEW: ModuleRole.ADMIN}
+# The directory API moved behind `require_system_admin` on 2026-09-04:
+# minting an identity in an `irb_review:admin` group is how a module admin
+# would have escalated past `_must_administer`, so "admin of some module" was
+# exactly the wrong gate for it. The module-role fixtures this file used to
+# authenticate with are gone with it -- `mock_idp_client_as_admin` and
+# `oidc_client_as_admin` (tests/conftest.py) now hold the system tier.
 
 
 def _sign_in(client, email: str, password: str) -> None:
@@ -65,8 +70,24 @@ def test_the_screen_is_absent_when_the_provider_is_not_mock(oidc_client_as_admin
     assert oidc_client_as_admin.get("/api/admin/mock-idp/users").status_code == 404
 
 
-def test_an_analyst_cannot_reach_it(client_factory):
-    c = client_factory(module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST})
+@pytest.mark.parametrize(
+    "roles",
+    [
+        {Module.IRB_REVIEW: ModuleRole.ANALYST},
+        {Module.IRB_REVIEW: ModuleRole.ADMIN},
+        {Module.IRB_REVIEW: ModuleRole.ADMIN, Module.CONSENT: ModuleRole.ADMIN},
+    ],
+    ids=["analyst", "one-module-admin", "admin-of-every-module"],
+)
+def test_nobody_short_of_the_system_tier_can_reach_it(client_factory, roles):
+    """Admin of every module is refused too, not just an analyst.
+
+    Mutation: mount `mockidp_router` on `staffing_router`, or give it a
+    `require_any_module_admin` gate of its own. The two admin cases stop
+    answering 403 — and a module admin regains a way to mint themselves into
+    an `irb_review:admin` directory group.
+    """
+    c = client_factory(module_roles=roles)
     assert c.get("/api/admin/mock-idp/users").status_code == 403
 
 
@@ -127,7 +148,11 @@ def test_the_screen_404s_on_an_unconfigured_install(
     """
     monkeypatch.setenv("MOCK_IDP_ENABLED", "false")
     settings_store.put_auth_provider("mock")
-    c = client_factory(module_roles=ADMIN)
+    # A SYSTEM admin, deliberately: the point is that the 404 comes from
+    # `_require_mock_provider` and not from the tier gate in front of it. A
+    # module admin would answer 403 here and prove nothing about the provider
+    # check, which is the gate this test exists to pin.
+    c = client_factory(module_roles={}, is_system_admin=True)
 
     assert c.get("/api/admin/mock-idp/users").status_code == 404
     assert (

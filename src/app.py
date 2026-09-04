@@ -7,6 +7,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.admin import irb_router as admin_irb_router
 from api.admin import router as admin_router
+from api.admin import staffing_router as admin_staffing_router
 from api.auth import router as auth_router
 from api.determination import router as determination_router
 from api.desktop import router as desktop_router
@@ -118,6 +119,9 @@ def create_app() -> FastAPI:
     app.include_router(admin_router)
     # Same /api/admin prefix, IRB-Review-admin gate — see api/admin/__init__.
     app.include_router(admin_irb_router)
+    # Same prefix again, any-module-admin gate: the Users screen, which a
+    # module admin must reach to staff their own module.
+    app.include_router(admin_staffing_router)
     app.include_router(submissions_router)
     app.include_router(jurisdictional_router)
     app.include_router(triage_router)

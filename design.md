@@ -30,12 +30,14 @@ learning loop and example sets are all `require_module_admin(irb_review)`.
 It goes back to the SMEs as a decision to revisit, not a bug;
 `tests/auth/test_reviewer_role_retired.py` is the record. §16.3.
 
-Access is gated **once per router** rather than once per route: two
+Access is gated **once per router** rather than once per route: three
 declarations (`require_module_member` / `require_module_admin` /
-`require_install_admin` / `require_super_admin`, all factories) now cover
-**64** route decorators, replacing 20 per-route gates. 404 vs 403 divides on
-knowledge — no role in a module hides the module, analyst-in-the-module
-gets a 403.
+`require_any_module_admin` / `require_system_admin` / `require_super_admin`,
+all factories) now cover **67** route decorators, replacing 20 per-route
+gates. 404 vs 403 divides on knowledge — no role in a module hides the
+module, analyst-in-the-module gets a 403; a **system admin** (§16.6) sees
+neither, because the waterfall means there is no module they cannot
+administer.
 Identity arrives through an **`AuthProvider` seam** yielding one
 `ExternalIdentity`, with group→role mapping outside every provider;
 `mock` (a real in-process OIDC IdP with its own database, fail-closed behind
@@ -1658,6 +1660,99 @@ recoverable while the failure mode of locking an institution out of its own
 install is not. Verified against a populated database before merge, not only
 against a fresh one.
 
+### 16.2a The system administrator tier (migration 0029)
+
+**`is_install_admin` meant "admin of ANY module".** Three reviews found three
+privilege escalations with that one cause — a Consent-only admin could export
+IRB Review's entire audit trail, map a directory group to `irb_review:admin`,
+or repoint the install's `oidc_issuer` and sign in as the IRB admin. Each was
+patched where it surfaced; patching instances did not stop instances arriving,
+because the gate's *name* said install and its *meaning* said module.
+
+The product owner named the missing concept (2026-09-04):
+
+> "Internally there are admins who run the ENTIRE module and ADMINS who run
+> the ENTIRE system. They should be different and a waterfall. The overall
+> admins have ALL the privileges while the subadmins do not. One person can be
+> [admin of] more than one module WITHOUT being an overall admin."
+
+**`system_admins`** (migration 0029) — install-scoped, one row per person, the
+row **is** the tier. Not a `ModuleRole` value, for the same reason super-admin
+is not one: it is not scoped to a module. Not a boolean on `users`, because a
+boolean drifts from what it describes and row presence cannot. Modelled on
+`super_admin_grants` minus the expiry and minus `revoked_at`: a vendor grant's
+history is the point, while this is a standing privilege whose revocation is a
+delete plus `auth.system_admin_revoked`.
+
+**The tier is granted, never derived.** Holding `irb_review:admin` AND
+`consent:admin` is still not a system admin — that sentence is the defining
+property, and it is asserted at three layers:
+`tests/auth/test_module_roles.py` (the type), `test_system_admin_grants.py`
+(the table), `test_system_admin_scope.py` (every install-wide endpoint).
+
+**The waterfall lives on `AuthUser`, not in the gate factories.**
+`has_module` and `is_module_admin` both return True for a system admin, so
+`require_module_member` and `require_module_admin` pass — and so do
+`api/admin/users.py::_must_administer` and
+`api/admin/settings.py::_authorize_group_map_change`, which ask the same two
+questions inside route bodies. A waterfall written into the two factories
+would have left those two answering "no" to the install's own administrator.
+
+**404-vs-403 under the waterfall.** The 404 rule (§16.4) protects a fact about
+what an institution bought from people who should not learn it. A system
+admin is not one of those people and there is no module they cannot
+administer, so they never see it; a 404 there would be the install lying to
+its own administrator. The system-admin gate itself answers **403**, not 404:
+`/api/admin` is this install's configuration surface, its existence is not a
+fact about what was bought, and an unexplained 404 would leave a module admin
+unable to tell whether they need help or have found a bug.
+
+**Where the gate went, endpoint by endpoint.** `require_install_admin` was
+renamed rather than redefined — 36 call sites across 15 files, so every one
+had to be re-read instead of silently inheriting a new meaning — and split in
+two:
+
+| Router | Gate | Why |
+|---|---|---|
+| settings, retention, signal, mlpacks, environment, vendor, mock-IdP directory, `system-admins` | `require_system_admin` | install-wide; each is authority over every module's records in disguise |
+| users | `require_any_module_admin` | a module admin must be able to staff their own module; `_must_administer` decides per module inside |
+| kb, learning, documents, audit | `require_module_admin(IRB_REVIEW)` | IRB Review's own content (unchanged) |
+| `/admin/brand` wizard | `require_system_admin` | institution-wide branding |
+
+`require_any_module_admin` is `is_install_admin`'s old predicate under a name
+that says what it asks. It is right for exactly one router.
+
+**Granting.** First run creates system admin #1 — all three first-run paths
+(`POST /api/auth/setup`, `auth.local.create_local_admin`, the
+`BOOTSTRAP_ADMIN_EMAIL` promotion) grant it alongside `irb_review:admin`.
+After that, only an existing system admin may grant it: `PUT`/`DELETE
+/api/admin/system-admins/{user_id}`, on a router gated by the tier itself.
+
+**The last-system-admin guard** mirrors §16.5's, including the lock ordering
+(refuse on an unlocked count — fail-closed; allow only after locking and
+re-counting). It applies to a caller removing themselves, which is the case it
+is for. There is deliberately no self-service recovery: if every row is lost
+outside the product, the ways back are the vendor tier and direct database
+access. `BOOTSTRAP_ADMIN_EMAIL` was NOT widened to cover it — doing so would
+make control of one email address control of any install that has a module
+admin, a larger hole than the one it would close.
+
+**`_authorize_identity_change` collapsed into this.** Added 2026-09-04, it
+asked for "admin of every module `installed_modules()` reports" — a stand-in
+for a tier that did not exist, and wrong in both directions: on the
+single-module install every institution actually runs it was satisfied by the
+module's own admin, and its answer moved whenever a module gained or lost its
+last grant (an install-wide permission that changed because somebody was
+hired). It is now a system-admin check and `installed_modules()` is deleted.
+
+**Migration behaviour.** The backfill can only preserve authority, never
+create it: everyone it writes a row for already satisfied "admin of any
+module" the moment before. Admins of *every* module with grants are carried
+across (precisely who satisfied the stand-in gate); if that set is empty and
+module admins exist, all of them are, because leaving an institution unable to
+configure its own install is the worse of the two failures. No install today
+can reach the second branch.
+
 ### 16.3 The `reviewer` role was retired — a reversal, and its consequence
 
 **SME ask 4.3 Q2 (2026-08-15)** asked whether the software should grow a
@@ -1718,14 +1813,18 @@ below:
 **404 versus 403 divides on knowledge.** An institution that did not buy
 Consent should not learn it exists from an error code, so no role in a
 module is a 404. An analyst already knows their own module exists, so
-hiding it from them buys nothing and only confuses — that is a 403.
+hiding it from them buys nothing and only confuses — that is a 403. A system
+admin (§16.2a) sees neither: the waterfall means there is no module they
+cannot administer, and the install-wide gate answers 403 because `/api/admin`
+is not a secret from somebody who has an account here.
 
 **20** per-route `Depends(require_admin)` parameters were deleted from
-`src/api/admin/` for this, replaced by **two** router-level declarations
-that now cover **64** route decorators between them.
+`src/api/admin/` for this, replaced by **three** router-level declarations
+that now cover **67** route decorators between them (two declarations and 64
+routes until the system-admin tier landed — see §16.6).
 
-*How that 64 is counted*, because it has been wrong four times — the
-near-miss is 63, and the reason is below:
+*How that 67 is counted*, because it has been wrong four times — the
+near-miss is 66, and the reason is below:
 
 ```
 grep -hcE '^@[A-Za-z_0-9]*router\.(get|post|put|patch|delete)\(' \
@@ -1735,13 +1834,13 @@ grep -hcE '^@[A-Za-z_0-9]*router\.(get|post|put|patch|delete)\(' \
 The character class is the whole trick. `kb.py` declares its second router as
 `_context_router` and decorates one route with `@_context_router.get(...)`, so
 a pattern written `@router\.` or `@(router|context_router)\.` — both of which
-look obviously right — misses exactly one route and yields 63.
+look obviously right — misses exactly one route and yields 66.
 `tests/auth/test_route_count.py` runs this count and fails if it and this
 number disagree, so a fifth wrong figure is a test failure rather than a
 document nobody re-derives.
 `src/web/brand_routes.py` made the same move separately: 6 routes that took
 an `_Admin = Annotated[AuthUser, Depends(require_admin)]` alias now inherit
-one router-level `require_install_admin()`.
+one router-level `require_system_admin()`.
 
 A note on that first number, because counting it wrong is easy and the wrong
 answers are all plausible. 42 removed lines in `src/` *mention*

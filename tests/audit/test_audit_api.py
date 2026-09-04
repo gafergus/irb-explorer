@@ -528,10 +528,10 @@ def test_an_irb_review_analyst_gets_a_403(path):
     express at all: an analyst already knows IRB Review exists, so hiding it
     from them buys nothing. They are refused, and told so.
 
-    Mutation: swap the router's gate for `require_install_admin()` — an
-    analyst holds no admin role anywhere, so that answers 403 as well and
-    this passes, which is why the 404 test above is the one that pins the
-    move. Both are needed.
+    Mutation: swap the router's gate for `require_any_module_admin()` (the
+    old `require_install_admin`) — an analyst holds no admin role anywhere,
+    so that answers 403 as well and this passes, which is why the 404 test
+    above is the one that pins the move. Both are needed.
     """
     from auth.dependency import AuthUser, get_current_user
     from auth.roles import Module, ModuleRole

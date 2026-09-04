@@ -13,12 +13,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import AuthUser, get_current_user, require_system_admin
 from retention.sweeper import run_retention_sweep
 
 router = APIRouter(
     prefix="/retention",
-    dependencies=[Depends(require_install_admin())],
+    dependencies=[Depends(require_system_admin())],
 )
 
 

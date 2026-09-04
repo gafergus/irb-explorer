@@ -28,7 +28,7 @@ already provisioned from an earlier sign-in: the two tables share nothing
 but a subject id, and the app never re-reads the directory after login.
 
 **Gated twice, on purpose.** The router mounts on the install-wide admin
-router (`require_install_admin()`, declared once on `api/admin/__init__.py`'s
+router (`require_system_admin()`, declared once on `api/admin/__init__.py`'s
 `router`) -- an analyst gets 403 from that alone, and
 `tests/auth/test_router_scoping.py` is what keeps that true without anyone
 re-declaring it here. On top of that, every route here depends on

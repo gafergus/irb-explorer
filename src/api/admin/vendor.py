@@ -5,7 +5,7 @@ The durations are a bounded set, not a free-text field, for the same reason
 under time pressure and never revisited.
 
 **Who may use this is the whole design.** The gate is institution admin
-(:func:`require_install_admin`, declared once on the parent router), and
+(:func:`require_system_admin`, declared once on the parent router), and
 super-admin is deliberately not an alternative to it — an elevation able to
 renew itself has no expiry in practice, whatever the column says. So a vendor
 holding live access cannot extend it; only the institution can.
@@ -36,13 +36,13 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 
 from audit.log import record_event
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import AuthUser, get_current_user, require_system_admin
 from db.models import SuperAdminGrant, User
 from db.session import SessionLocal
 
 router = APIRouter(
     prefix="/vendor",
-    dependencies=[Depends(require_install_admin())],
+    dependencies=[Depends(require_system_admin())],
 )
 
 #: The only lengths a grant may have. Not a number of hours the caller

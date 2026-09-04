@@ -9,15 +9,20 @@ All writes flow through src/settings/store.set_group, which emits
 `settings.changed` audit events with field-name deltas only.
 
 Governance note (auth): PUT /settings/auth has TWO gates on top of the
-router's install-wide one, because the group holds two different kinds of
-power and neither gate implies the other.
+router's system-admin one, because the group holds two different kinds of
+power and neither gate implies the other.  The router gate makes both
+academic for a module admin today — they cannot reach this endpoint at all —
+and both stay because neither is the router's to state: `group_map` is per
+module, and a system admin passing `_authorize_group_map_change` by way of
+`is_module_admin`'s waterfall is a fact about the tier, not about the route.
 
 **``group_map`` is a standing grant**, not configuration:
 `auth.mapping.apply_group_map` turns it into `user_module_roles` rows on every
 federated login and — since 2026-09-04 — on every bearer request.  Writing it
 therefore hands out module roles wholesale, and an install-wide gate would let
 an admin of ANY module map a group they hold to ``irb_review:admin`` and hold
-IRB Review admin on their next request.  So the field is gated per module:
+IRB Review admin on their next request.  (`require_install_admin` was that
+gate; it is gone.)  So the field is gated per module:
 :func:`_authorize_group_map_change` asks for admin of each module whose access
 the change touches, and of no others.
 
@@ -33,20 +38,21 @@ granting every role in the install at once.
 
 So the principle, stated once and implemented in
 :func:`_authorize_identity_change`: **anything that can change who someone is,
-or how identity is established, needs authority over the whole install** —
-admin of every module `auth.roles.installed_modules` says is here.  Not admin
-of one, and deliberately not the vendor tier: an institution must be able to
-point its own install at its own IdP without calling us.  An institution
-running one module is unaffected (its admin is admin of every installed
-module, trivially); one running two needs somebody trusted with both.
+or how identity is established, needs authority over the whole install** — a
+`system_admins` row, not admin of a module, and deliberately not the vendor
+tier: an institution must be able to point its own install at its own IdP
+without calling us.  Between 2026-09-04 and this change the gate asked for
+admin of every module `installed_modules()` reported, which was a stand-in
+for a tier that did not exist; on the single-module install every institution
+runs today that stand-in was satisfied by exactly the person it meant to
+exclude.
 
 The two gates COMPOSE — both run, neither substitutes for the other.  A
-one-module install's admin may still edit the issuer *and* may still map a
-group to their own module.  A Consent-only admin on a two-module install may
-still map a group to ``consent:*`` (the group-map rule is per module, and
-Consent is theirs) and may NOT touch the issuer (the identity rule is
-install-wide).  Collapsing them either way re-opens one of the two holes, so
-`tests/auth/test_install_admin_scope.py` pins each direction separately.
+system admin may edit the issuer *and* map a group to any module.  A module
+admin reaches neither, because the router refuses them first.  Collapsing the
+two into one would re-open one of the holes the day a module admin is let
+back onto this endpoint, so `tests/auth/test_system_admin_scope.py` pins each
+direction separately.
 
 Governance note (audit trail): changes made here are recorded as
 ``settings.changed`` in the audit trail, and since 2026-09-04 that trail is
@@ -74,8 +80,8 @@ from typing import Annotated, TypeVar
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
-from auth.dependency import AuthUser, get_current_user, require_install_admin
-from auth.roles import Module, ModuleRole, installed_modules
+from auth.dependency import AuthUser, get_current_user, require_system_admin
+from auth.roles import Module, ModuleRole
 from settings.models import (
     AuthSettings,
     FeedbackSettings,
@@ -95,7 +101,7 @@ from settings.store import (
 
 router = APIRouter(
     prefix="/settings",
-    dependencies=[Depends(require_install_admin())],
+    dependencies=[Depends(require_system_admin())],
 )
 
 
@@ -182,7 +188,7 @@ def _authorize_group_map_change(
     ``group_map["some-group"] = "irb_review:admin"`` is the larger version of
     the same act — it names every present and future member of a directory
     group — and until 2026-09-04 it sat behind nothing but
-    :func:`require_install_admin`. Worse, it is self-serving: the writer
+    :func:`require_system_admin`. Worse, it is self-serving: the writer
     picks a group they are already in, and `apply_group_map` runs on their
     very next request.
 
@@ -256,48 +262,52 @@ def _identity_fields_changed(
 def _authorize_identity_change(
     existing: AuthSettings, incoming: AuthSettings, current_user: AuthUser
 ) -> None:
-    """Changing how identity is established takes authority over the whole
-    install, not over one part of it.
+    """Changing how identity is established takes the system tier.
 
-    `require_install_admin` on the router asks whether the caller administers
-    *something*. That is the right question for configuration and the wrong
-    one for this: identity is keyed on the OIDC ``sub`` alone, so an admin who
-    repoints `oidc_issuer` at a directory they control can issue themselves a
-    token bearing any ``sub`` in the install — including the IRB Review
-    admin's — and arrive as that person holding every role that person holds.
-    An admin of one module would thereby grant themselves every role in every
-    module, which is strictly more than the group-map escalation
-    `_authorize_group_map_change` already refuses them.
+    Identity is keyed on the OIDC ``sub`` alone, so an admin who repoints
+    `oidc_issuer` at a directory they control can issue themselves a token
+    bearing any ``sub`` in the install — including the IRB Review admin's —
+    and arrive as that person holding every role that person holds. That is
+    strictly more than the group-map escalation
+    `_authorize_group_map_change` already refuses them, and it is why this
+    field group is not configuration in the ordinary sense.
 
-    So: admin of every module `installed_modules()` reports. On the
-    single-module install every institution runs today that is exactly the
-    admin who configures it now, and nothing changes. On a two-module install
-    it means somebody trusted with both — which is the honest price of a
-    setting that is equivalent to granting every role at once.
+    **This check used to read "admin of every module `installed_modules()`
+    reports", and that was a stand-in for a tier that did not exist yet.**
+    It was the closest thing to "authority over the whole install" that could
+    be computed from `user_module_roles`, and it was wrong in both
+    directions: on a one-module install it was satisfied by the module's
+    admin (the very person it meant to exclude), and its answer moved
+    whenever a module gained or lost its last grant — an install-wide
+    permission that changed because somebody was hired. `system_admins`
+    answers the question directly, so the derivation is gone and
+    `installed_modules()` with it.
 
-    403, not 404, and the refusal NAMES the modules. `require_module_admin`
-    hides a module's existence behind 404 from someone with no role in it;
-    that is not a secret worth keeping from this caller, who is an install
-    admin and can already read every user's `module_roles` from
-    `GET /api/admin/users`. An unexplained refusal here would just mean an
-    administrator cannot tell whose help they need.
+    **Redundant with the router gate today, and kept anyway.** Every route in
+    this file already asks `require_system_admin`, so nothing that reaches
+    here can fail this check. It stays for the reason the audit router
+    declares its gate twice: the router's list is one edit away from being
+    loosened for a reason that has nothing to do with identity, and this is
+    the rule stated where the fields are, in the file that will still be read
+    when that edit is proposed.
+
+    403, not 404, and the refusal says which tier is missing.
+    `require_module_admin` hides a module's existence behind 404 from someone
+    with no role in it; there is no comparable secret here — the caller is an
+    administrator of this install's Users screen and can already see who
+    holds what. An unexplained refusal would just mean an administrator
+    cannot tell whose help they need.
     """
     changed = _identity_fields_changed(existing, incoming)
     if not changed:
         return
-    unheld = sorted(
-        module.value
-        for module in installed_modules()
-        if not current_user.is_module_admin(module)
-    )
-    if unheld:
+    if not current_user.is_system_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
                 "Changing how identity is established ("
                 + ", ".join(changed)
-                + ") requires admin of every installed module; you are not an "
-                "admin of: " + ", ".join(unheld)
+                + ") requires a system administrator"
             ),
         )
 
@@ -320,11 +330,11 @@ def put_auth_settings(
 ) -> dict:
     """Write the auth group, behind two gates that both have to pass.
 
-    `_authorize_identity_change` asks for admin of every installed module for
-    the fields that decide who someone is; `_authorize_group_map_change` asks
-    for admin of each module whose roles the map hands out. Neither implies
-    the other — see this module's docstring — and both run, in that order,
-    so the broader refusal is the one an install admin sees first.
+    `_authorize_identity_change` asks for the system tier for the fields that
+    decide who someone is; `_authorize_group_map_change` asks for admin of
+    each module whose roles the map hands out. Neither implies the other —
+    see this module's docstring — and both run, in that order, so the broader
+    refusal is the one a caller sees first.
 
     Nothing is written if either refuses: both checks run before `set_group`,
     so a request mixing something the caller may change with something they

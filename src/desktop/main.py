@@ -255,15 +255,16 @@ def _reset_admin(data_dir: Path) -> int:
     Recovery path for a forgotten desktop password: quit the app, run
     ``"IRB Explorer.app/Contents/MacOS/IRB Explorer" --reset-admin``, relaunch.
 
-    Deletes in FK order: ``user_sessions``, then ``super_admin_grants`` and
-    ``user_module_roles`` (migration 0028), then ``users``. The last two are
-    load-bearing as of that migration, not defensive — SQLite runs
+    Deletes in FK order: ``user_sessions``, then ``super_admin_grants``,
+    ``system_admins`` (migration 0029) and ``user_module_roles``
+    (migration 0028), then ``users``. Those three are
+    load-bearing as of those migrations, not defensive — SQLite runs
     ``PRAGMA foreign_keys=ON`` (db/session.py) and neither FK to ``users.id``
     cascades, so ``delete(User)`` alone now raises ``IntegrityError`` the
     moment either table holds a row. ``user_module_roles`` always does for a
-    desktop admin: ``create_local_admin`` grants ``irb_review:admin`` in the
-    same transaction that creates the account, so this path was broken for
-    every install, not an edge case.
+    desktop admin: ``create_local_admin`` grants ``irb_review:admin`` AND the
+    system tier in the same transaction that creates the account, so this
+    path was broken for every install, not an edge case.
 
     Explicit deletes here rather than ``ondelete="CASCADE"`` on the schema:
     this is the one call site that wipes every user unconditionally (a
@@ -309,12 +310,19 @@ def _reset_admin(data_dir: Path) -> int:
     """
     from sqlalchemy import delete
 
-    from db.models import SuperAdminGrant, User, UserModuleRole, UserSession
+    from db.models import (
+        SuperAdminGrant,
+        SystemAdmin,
+        User,
+        UserModuleRole,
+        UserSession,
+    )
     from db.session import SessionLocal
 
     with SessionLocal() as session:
         session.execute(delete(UserSession))
         session.execute(delete(SuperAdminGrant))
+        session.execute(delete(SystemAdmin))
         session.execute(delete(UserModuleRole))
         session.execute(delete(User))
         session.commit()

@@ -100,7 +100,7 @@ class Settings(BaseSettings):
     serve_frontend: bool = Field(default=False)
 
     # Feature flag for the /admin/brand wizard. The wizard router also
-    # requires an install admin (require_install_admin) regardless of this
+    # requires a system admin (require_system_admin) regardless of this
     # flag — this only controls whether the wizard is present at all, and is
     # checked first so a disabled wizard is a 404 rather than a 403.
     brand_admin_enabled: bool = False

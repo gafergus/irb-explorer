@@ -811,6 +811,44 @@ class UserModuleRole(Base):
     granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class SystemAdmin(Base):
+    """Administrator of the whole install. The row IS the tier.
+
+    Deliberately not a value in :class:`~auth.roles.ModuleRole`, and
+    deliberately not a boolean on `users`. Not a module role because the tier
+    is install-scoped — the same reason vendor super-admin is not one — and a
+    schema in which "system admin" cannot be written down as a role in one
+    module is a stronger guarantee than a convention that nobody does.
+    Not a boolean because a boolean can drift from the thing it describes;
+    presence of a row cannot.
+
+    `granted_by` is nullable because the first one has no granter: first-run
+    setup, the desktop's local-admin creation, and the bootstrap-email
+    recovery path each mint system admin #1 with nobody above them.
+
+    No `revoked_at`, unlike `super_admin_grants`. That table keeps revoked
+    rows because a vendor grant's *history* is the point — access existed for
+    a window, and the window is the record. Here the row is a standing
+    privilege with no window: a revocation deletes it, exactly as
+    `revoke_module_role` deletes a module grant, and `auth.system_admin_revoked`
+    in the audit trail is what keeps the fact that it once existed.
+    """
+
+    __tablename__ = "system_admins"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    #: Unique: the tier is held or it is not. Two rows for one person would
+    #: make "revoke" ambiguous and could leave a deleted-but-still-a-system-
+    #: admin state behind.
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), unique=True, index=True, nullable=False
+    )
+    granted_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=True
+    )
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class SuperAdminGrant(Base):
     """Time-limited vendor elevation. The row IS the privilege.
 

@@ -24,7 +24,7 @@ from audit.log import record_event
 from config import get_settings
 from db.models import User, UserRole, UserSession
 
-from .roles import Module, ModuleRole, grant_module_role
+from .roles import Module, ModuleRole, grant_module_role, grant_system_admin
 
 SCRYPT_N = 2**15
 SCRYPT_R = 8
@@ -221,6 +221,12 @@ def create_local_admin(username: str, password: str, session: Session) -> User:
     grant_module_role(
         user.id, Module.IRB_REVIEW, ModuleRole.ADMIN, session=session, source="setup"
     )
+    # And the install itself. Both, not one: the module role is what makes
+    # them an IRB Review administrator, and the system row is what lets them
+    # configure the install they are the only account on. First run is where
+    # system admin #1 comes from -- there is no other path that mints one
+    # without an existing system admin to ask.
+    grant_system_admin(user.id, session=session, source="setup")
     record_event(
         event_type="auth.local_admin_created",
         user_id=user.id,

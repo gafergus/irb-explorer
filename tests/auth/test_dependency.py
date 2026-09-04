@@ -16,7 +16,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from api.auth import router as auth_router
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import (
+    AuthUser,
+    get_current_user,
+    require_any_module_admin,
+    require_system_admin,
+)
 from auth.oidc import AuthError, validate_token
 from auth.roles import Module, ModuleRole
 from db.models import AuditEvent, User, UserRole
@@ -44,9 +49,12 @@ def test_get_current_user_returns_dev_user_when_auth_disabled(monkeypatch):
     assert isinstance(user, AuthUser)
     assert user.email == "g@dev.local"
     # Dev user is auto-admin because it matches BOOTSTRAP_ADMIN_EMAIL. The
-    # promotion writes an irb_review:admin row, which is what a gate reads.
+    # promotion writes an irb_review:admin row AND a system_admins row —
+    # both, since 2026-09-04, because a module admin who cannot configure the
+    # install is not what `make dev` needs to be usable.
     assert user.module_roles == {Module.IRB_REVIEW: ModuleRole.ADMIN}
-    assert user.is_install_admin is True
+    assert user.is_any_module_admin() is True
+    assert user.is_system_admin is True
 
 
 def test_dev_user_persisted_and_reused_across_calls(monkeypatch):
@@ -284,26 +292,113 @@ def test_me_endpoint_401_with_invalid_token(
     assert resp.status_code == 401
 
 
-# ---- require_install_admin -----------------------------------------------------------
+# ---- require_system_admin / require_any_module_admin -----------------------
 
 
-def test_require_install_admin_passes_for_admin_user(monkeypatch):
+def test_require_system_admin_passes_for_the_first_run_admin(monkeypatch):
+    """The dev/bootstrap admin holds the tier, so `make dev` still works.
+
+    Mutation: drop the `grant_system_admin` call from
+    `auth/bootstrap.py::maybe_grant_bootstrap_admin`. This 403s.
+    """
     monkeypatch.setenv("AUTH_ENABLED", "False")
     monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "g@dev.local")
-    user = require_install_admin()(get_current_user(authorization=None))
-    assert user.is_install_admin is True
+    user = require_system_admin()(get_current_user(authorization=None))
+    assert user.is_system_admin is True
 
 
-def test_require_install_admin_403s_for_non_admin():
+def test_require_system_admin_403s_an_admin_of_every_module(monkeypatch):
+    """The property the tier exists for, at the gate itself.
+
+    Holding admin in BOTH modules is not the system tier, so the gate refuses
+    it. Mutation: define `is_system_admin` as
+    `ADMIN in module_roles.values()` (the old `is_install_admin`), or have
+    the gate fall back to `is_any_module_admin()`. This answers 200.
+    """
+    from fastapi import Depends
+
+    test_app = FastAPI()
+
+    @test_app.get("/system-only")
+    def _route(_user=Depends(require_system_admin())) -> dict:
+        return {"ok": True}
+
+    both = AuthUser(
+        id="u-both",
+        subject_id="s-both",
+        email="both@e.com",
+        module_roles={
+            Module.IRB_REVIEW: ModuleRole.ADMIN,
+            Module.CONSENT: ModuleRole.ADMIN,
+        },
+    )
+    test_app.dependency_overrides[get_current_user] = lambda: both
+    assert TestClient(test_app).get("/system-only").status_code == 403
+
+    # The other direction, so "refuse everyone" would not pass: the same
+    # caller with the tier gets through.
+    test_app.dependency_overrides[get_current_user] = lambda: both.model_copy(
+        update={"is_system_admin": True}
+    )
+    assert TestClient(test_app).get("/system-only").status_code == 200
+
+
+def test_a_system_admin_passes_module_gates_for_a_module_they_have_no_role_in():
+    """The waterfall, and the 404 it must not produce.
+
+    `require_module_member` 404s a caller with no role in the module —
+    hiding a product an institution may not have bought. A system admin holds
+    no role in Consent and administers it anyway, so a 404 here would be the
+    install's own administrator being told their install does not have a
+    module it has.
+
+    Mutation: remove `self.is_system_admin or` from `AuthUser.has_module` or
+    from `is_module_admin`. The corresponding assertion answers 404 or 403.
+    """
+    from fastapi import Depends
+
+    from auth.dependency import require_module_admin, require_module_member
+
+    test_app = FastAPI()
+
+    @test_app.get("/member")
+    def _member(_u=Depends(require_module_member(Module.CONSENT))) -> dict:
+        return {"ok": True}
+
+    @test_app.get("/admin")
+    def _admin(_u=Depends(require_module_admin(Module.CONSENT))) -> dict:
+        return {"ok": True}
+
+    system = AuthUser(
+        id="u-sys",
+        subject_id="s-sys",
+        email="sys@e.com",
+        module_roles={},
+        is_system_admin=True,
+    )
+    test_app.dependency_overrides[get_current_user] = lambda: system
+    client = TestClient(test_app)
+    assert client.get("/member").status_code == 200
+    assert client.get("/admin").status_code == 200
+
+    # Without the tier the same empty-roles caller is hidden from Consent
+    # entirely — so the two 200s above are the waterfall, not a missing gate.
+    plain = system.model_copy(update={"is_system_admin": False})
+    test_app.dependency_overrides[get_current_user] = lambda: plain
+    assert client.get("/member").status_code == 404
+    assert client.get("/admin").status_code == 404
+
+
+def test_require_any_module_admin_403s_for_an_analyst():
     """Override the get_current_user dependency to return a non-admin
-    AuthUser and confirm the install gate rejects it with 403."""
+    AuthUser and confirm the weakest admin gate still rejects it with 403."""
     from fastapi import APIRouter, Depends
 
     test_app = FastAPI()
     r = APIRouter()
 
     @r.get("/admin-only")
-    def admin_only(_user=Depends(require_install_admin())) -> dict:
+    def admin_only(_user=Depends(require_any_module_admin())) -> dict:
         return {"ok": True}
 
     test_app.include_router(r)

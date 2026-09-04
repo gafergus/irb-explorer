@@ -24,7 +24,7 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import AuthUser, get_current_user, require_system_admin
 from db.session import SessionLocal, get_session
 from mlpacks.catalog import get_spec
 from mlpacks.models import PackState
@@ -39,7 +39,7 @@ from mlpacks.store import (
 
 router = APIRouter(
     tags=["admin-mlpacks"],
-    dependencies=[Depends(require_install_admin())],
+    dependencies=[Depends(require_system_admin())],
 )
 
 

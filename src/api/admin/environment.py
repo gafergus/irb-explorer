@@ -22,14 +22,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.dependency import AuthUser, get_current_user, require_system_admin
 from config import get_settings
 from settings.models import EnvironmentSettings
 from settings.store import SettingsGroup, get_group, set_group
 
 router = APIRouter(
     prefix="/environment",
-    dependencies=[Depends(require_install_admin())],
+    dependencies=[Depends(require_system_admin())],
 )
 
 
