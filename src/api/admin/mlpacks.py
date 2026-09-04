@@ -87,6 +87,7 @@ def install_url(
     record_event(
         event_type="mlpack.install_started",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"pack": pack_id, "source": "url"},
         session=session,
     )
@@ -117,6 +118,7 @@ async def install_file(
     record_event(
         event_type="mlpack.installed",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"pack": pack_id, "source": "file"},
         session=session,
     )
@@ -135,6 +137,7 @@ def delete_pack(
     record_event(
         event_type="mlpack.removed",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"pack": pack_id},
         session=session,
     )

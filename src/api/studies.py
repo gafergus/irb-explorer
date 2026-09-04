@@ -163,6 +163,7 @@ def archive_study(
         record_event(
             event_type="study.archived",
             user_id=user.email,
+            user_id_fk=user.id,
             payload={"study_id": study.id},
             session=session,
         )
@@ -186,6 +187,7 @@ def unarchive_study(
         record_event(
             event_type="study.unarchived",
             user_id=user.email,
+            user_id_fk=user.id,
             payload={"study_id": study.id},
             session=session,
         )
@@ -379,6 +381,7 @@ def remove_document(
     record_event(
         event_type="study.document_removed",
         user_id=user.id,
+        user_id_fk=user.id,
         submission_id=document.submission_id,
         payload={
             "study_id": study_id,
@@ -429,6 +432,7 @@ def close_study(
         event_type="study.closed",
         submission_id=None,
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"study_id": study.id, "closed_at": now.isoformat()},
         session=session,
     )
@@ -597,6 +601,7 @@ def download_study_document(
     record_event(
         event_type="study.document_downloaded",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={
             "study_id": study_id,
             "document_id": document.id,

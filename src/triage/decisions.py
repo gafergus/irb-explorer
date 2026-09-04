@@ -139,6 +139,7 @@ def decide_triage(
         event_type="triage.classified",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "review_type": review_type,
             "proposed_review_type": row.proposed_review_type,

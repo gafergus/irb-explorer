@@ -90,6 +90,7 @@ def post_consent(
         record_event(
             event_type="signal.consent_recorded",
             user_id=current_user.id,
+            user_id_fk=current_user.id,
             payload={
                 "clause_version": body.clause_version,
                 "recorded_by": body.consented_by,

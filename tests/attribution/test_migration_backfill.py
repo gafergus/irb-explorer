@@ -118,7 +118,20 @@ def test_backfill_names_every_actor_column_from_the_users_table(tmp_path):
     assert names["f-3"] is None
     assert submission_name == "Dana Reyes"
     assert determination_name == "Dana Reyes"
-    assert event_name == "Dana Reyes"
+    # `audit_events` is the ONE table excluded from the backfill, and this is
+    # the assertion that used to say the opposite. Those rows are hash-chained
+    # and `compute_row_hash` folds `user_name` into the material whenever it
+    # is truthy, so naming a pre-0031 row after the fact changes what its
+    # stored `row_hash` covers and the whole trail stops verifying — see
+    # `_BACKFILL_EXCLUDED` in the migration and
+    # `tests/audit/test_chain_migration.py::
+    # test_0031_does_not_break_the_chain_on_a_populated_table`, which is where
+    # the consequence is asserted. Nothing is lost that cannot be recovered:
+    # `attribution.attributed_name` falls back to the live `users` row.
+    #
+    # Mutation: remove the exclusion. This flips to "Dana Reyes" and the
+    # chain test fails.
+    assert event_name is None
 
 
 def test_the_upgrade_leaves_no_foreign_key_on_an_actor_column(tmp_path):

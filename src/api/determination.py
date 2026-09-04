@@ -329,6 +329,7 @@ def set_stipulations(
         event_type="determination.stipulations_set",
         submission_id=submission_id,
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"count": len(body.stipulations)},
         session=session,
     )
@@ -358,6 +359,7 @@ def draft_letter(
         event_type="determination.letter_drafted",
         submission_id=submission_id,
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"outcome": det.outcome},
         session=session,
     )
@@ -390,6 +392,7 @@ def confirm(
         event_type="determination.letter_confirmed",
         submission_id=submission_id,
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"letter_id": letter.id, "blob_ref": letter.blob_ref},
         session=session,
     )

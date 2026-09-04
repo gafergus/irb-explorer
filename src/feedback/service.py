@@ -251,6 +251,7 @@ def record_feedback(
         event_type="feedback.recorded",
         submission_id=resolved_submission,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "element_type": element_type.value,
             "element_id": element_id,

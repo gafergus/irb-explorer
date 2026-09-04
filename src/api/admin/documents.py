@@ -122,6 +122,7 @@ def restore(
     record_event(
         event_type="admin.document_restored",
         user_id=user.id,
+        user_id_fk=user.id,
         submission_id=doc.submission_id,
         payload={
             "document_id": doc.id,
