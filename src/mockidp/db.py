@@ -142,6 +142,29 @@ def find_idp_user(email: str) -> IdpUser | None:
         return row
 
 
+def list_idp_users() -> list[IdpUser]:
+    """Everyone in the directory. The admin screen's read path."""
+    with idp_session() as session:
+        rows = list(session.scalars(select(IdpUser).order_by(IdpUser.email)))
+        for row in rows:
+            session.expunge(row)
+        return rows
+
+
+def delete_idp_user(subject_id: str) -> IdpUser | None:
+    """Remove a person from the directory, or `None` if there is no such
+    person. Purely a directory edit -- any `users` row the app already
+    provisioned from an earlier sign-in is untouched, on the same table
+    separation the module docstring describes."""
+    with idp_session() as session:
+        row = session.get(IdpUser, subject_id)
+        if row is None:
+            return None
+        session.delete(row)
+        session.commit()
+        return row
+
+
 def authenticate_idp_user(email: str, password: str) -> IdpUser | None:
     """Verify a directory credential. `None` for both "no such person" and
     "wrong password" -- the mock does not enumerate users either."""
