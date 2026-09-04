@@ -394,20 +394,6 @@ function AuthPanel() {
             }
           />
         </Field>
-        <Field label="Admin emails (comma-separated)">
-          <Input
-            value={form.admin_emails.join(", ")}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                admin_emails: e.target.value
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean),
-              })
-            }
-          />
-        </Field>
         <SaveBar
           mutation={mut}
           onClick={() => mut.mutate(form, { onSuccess: () => toast.success("Auth settings saved") })}

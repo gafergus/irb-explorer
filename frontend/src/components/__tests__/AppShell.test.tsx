@@ -145,7 +145,7 @@ describe("AppShell", () => {
       "/app-info": APP_INFO,
       "/vendor/grants": [grant],
       "/admin/users": [
-        { id: "u2", subject_id: "test:u2", email: "dr.chen@uni.test", display_name: null, institution: null, role: "admin", created_at: "2026-09-01T00:00:00Z", last_login_at: null },
+        { id: "u2", email: "dr.chen@uni.test", display_name: null, institution: null, role: "admin", created_at: "2026-09-01T00:00:00Z", last_login_at: null },
       ],
     });
     renderWithProviders(<AppShell />);

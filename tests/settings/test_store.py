@@ -34,7 +34,7 @@ def test_get_group_returns_defaults_when_unset():
     assert isinstance(auth, AuthSettings)
     assert auth.mode == "authentik_bundled"
     assert auth.oidc_issuer is None
-    assert auth.admin_emails == []
+    assert auth.group_map == {}
 
     llm = get_group(SettingsGroup.LLM)
     assert isinstance(llm, LLMSettings)
@@ -55,7 +55,7 @@ def test_set_then_get_roundtrips_through_fernet():
             oidc_issuer="https://idp.example.edu",
             oidc_client_id="irb-app",
             oidc_client_secret="topsecret",
-            admin_emails=["g@e.com"],
+            group_map={"irb-directors": "irb_review:admin"},
         ),
     )
     auth = get_group(SettingsGroup.AUTH)
@@ -63,7 +63,7 @@ def test_set_then_get_roundtrips_through_fernet():
     assert auth.mode == "direct_oidc"
     assert auth.oidc_issuer == "https://idp.example.edu"
     assert auth.oidc_client_secret == "topsecret"
-    assert auth.admin_emails == ["g@e.com"]
+    assert auth.group_map == {"irb-directors": "irb_review:admin"}
 
 
 def test_stored_bytes_are_encrypted_not_plaintext():

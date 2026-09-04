@@ -30,7 +30,19 @@ class AuthSettings(BaseModel):
     oidc_client_id: str | None = None
     oidc_client_secret: str | None = None
     allowed_email_pattern: str | None = None
-    admin_emails: list[str] = Field(default_factory=list)
+    # `admin_emails` was here and is gone (2026-09-04). Nothing in `src/` ever
+    # read it — the actual first-admin bootstrap is `BOOTSTRAP_ADMIN_EMAIL`
+    # (process env, `auth/bootstrap.py`), and every subsequent grant is a
+    # `user_module_roles` row — but the admin panel rendered it as an editable
+    # list called "Admin emails", which an administrator would reasonably read
+    # as "these people are admins". A control that appears to grant
+    # administration and grants nothing is worse than an absent one: it is
+    # believed. Removed rather than wired up, because the thing it looked like
+    # it did already exists and is per module (`PUT
+    # /api/admin/users/{id}/modules/{module}`), and a second, email-keyed,
+    # install-wide way to make someone an admin is exactly the shape this
+    # branch has spent three fixes removing. Stored rows that still carry the
+    # key parse fine — Pydantic ignores unknown fields — so no migration.
     #: Which `auth.providers.AuthProvider` implementation `active_provider()`
     #: resolves to. Independent of `mode` above (which governs the OIDC
     #: broker choice specifically) -- this is the outer switch across the
