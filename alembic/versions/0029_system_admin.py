@@ -47,6 +47,7 @@ import uuid
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.engine import Connection
 
 revision = "0029_system_admin"
 down_revision = "0028_identity_and_module_roles"
@@ -54,7 +55,7 @@ branch_labels = None
 depends_on = None
 
 
-def _backfill_user_ids(conn) -> list[str]:
+def _backfill_user_ids(conn: Connection) -> list[str]:
     """Which existing users become system administrators. See the module
     docstring for why these and not others."""
     rows = conn.execute(
