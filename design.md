@@ -5,6 +5,37 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.8.1 — A system administrator tier, distinct from module admin
+(2026-09-04, branch `feat/identity-and-module-roles`).** §16.2a is new; §16.4
+amended.
+
+`is_install_admin` meant "admin of ANY module", so administering one product
+conferred authority over the whole install. Three reviews found three
+escalations riding on it — the audit export, `AuthSettings.group_map`, and the
+`oidc_issuer` swap — and patching each where it surfaced did not stop the next
+one arriving, because the gate's name said install and its meaning said
+module.
+
+Migration 0029 adds **`system_admins`**: install-scoped, one row per person,
+the row IS the tier. Not a `ModuleRole` (there is no module to scope it to,
+the same reason super-admin is not one) and not a boolean (a boolean drifts
+from what it describes, as `users.role` demonstrates). **Granted, never
+derived: holding `irb_review:admin` AND `consent:admin` is still not a system
+admin** — the product owner's sentence, and the property three test files
+hold at three layers.
+
+`require_install_admin` is replaced, not redefined — renamed so all 36 call
+sites had to be re-read. `require_system_admin()` gates everything
+install-wide; `require_any_module_admin()` keeps the old predicate for the one
+surface it was right for, the Users screen. Nine call sites were wrong under
+the old meaning, ML-pack installation and vendor grants among them. The
+waterfall lives on `AuthUser`, so `_must_administer` and
+`_authorize_group_map_change` — which ask the same questions from inside route
+bodies — get the same answer as the gates. `_authorize_identity_change`
+collapses into the tier and `installed_modules()` is deleted; it was a
+stand-in, satisfied on a one-module install by exactly the person it meant to
+exclude.
+
 **v0.8.0 — Identity: per-module roles, router-level gating, a mock IdP
 (2026-09-03, branch `feat/identity-and-module-roles`).** §16 rewritten;
 the global `role ∈ {user, admin}` on the user record is gone.
