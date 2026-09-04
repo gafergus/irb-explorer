@@ -797,6 +797,52 @@ class AppSetting(Base):
     )
 
 
+class ModuleEntitlement(Base):
+    """Whether a module is switched on. One row per module, or no row at all.
+
+    Separate from identity on purpose: `user_module_roles` says what a person
+    may do *in* a module, and this says whether that module exists on this
+    install at all. A role may be granted for a module nobody has enabled, and
+    simply does nothing until somebody does.
+
+    **Absence means off, and no migration seeds a row.** A seed row with
+    `enabled=False` would make "enabled" mean "nobody has turned it off yet",
+    which is a much weaker fact than "somebody bought this and switched it
+    on" — and it is the fact a licence check would otherwise have to carry.
+    There is no licence key and no phone-home here; this row IS the
+    commercial control, which is why what created it matters.
+
+    `enabled_by` carries no foreign key and travels with an
+    `enabled_by_name` snapshot, per migration 0031: the record of who
+    switched a product on must outlive that person's account.
+    """
+
+    __tablename__ = "module_entitlements"
+
+    #: A :class:`~auth.roles.Module` value. Stored as a plain string rather
+    #: than an enum column so a row written by a newer release naming a module
+    #: this one has never heard of is data to be ignored, not a read that
+    #: raises.
+    module: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: The installed pack's version; null for a bundled module, which never
+    #: installs and so has no version of its own to record. Survives a
+    #: disable — turning a module off is not an uninstall, and the schema it
+    #: left behind is still at this version.
+    version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Who last switched it ON, and when. Deliberately not touched by a
+    #: disable: the column says `enabled_by`, and overwriting it on the way
+    #: off would make it name somebody who did the opposite. The record of a
+    #: disable is `module.disabled` in the audit trail.
+    enabled_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    enabled_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
 class User(Base):
     """OIDC- or local-password-backed user record.
 
