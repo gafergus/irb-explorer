@@ -245,6 +245,16 @@ REVIEWED_SAFE_KEYS = frozenset(
         # is classified PII above, on the same footing as `recorded_by`.
         "grant_id",
         "duration",
+        # `auth.session_renewed` (src/api/auth.py). `session_id` is the
+        # internal UUID of a `user_sessions` row — the same class as
+        # `grant_id` just above, opaque outside the instance that minted it,
+        # and never returned by any listing endpoint (unlike `target_user_id`
+        # and `granted_to`, which GET /users hands back verbatim and which are
+        # PII above for exactly that reason). `expires_at` is a timestamp. A
+        # redacted export keeps "a session was extended to this date", which
+        # names nobody; who held it is the pseudonymised actor.
+        "session_id",
+        "expires_at",
         "output_hash",
         "output_tokens",
         "pack",
