@@ -140,6 +140,12 @@ def revoke_vendor_access(
     `active_grant` is queried per request rather than cached into the session,
     so this takes effect on the vendor's very next call — including one made
     from a page they already have open.
+
+    Idempotent: revoking an already-revoked grant returns the same 200 and
+    the same (unchanged) `revoked_at`, and writes no second audit event. The
+    row is the only place `revoked_at` is set, so re-checking it here is
+    what keeps a retried or double-clicked revoke from minting a duplicate
+    `auth.superadmin_revoked` entry describing one revocation as two.
     """
     now = datetime.utcnow()
     with SessionLocal() as session:
@@ -150,15 +156,17 @@ def revoke_vendor_access(
             )
         # Revoked, never deleted: the audit trail keeps the fact that vendor
         # access once existed, which is the question an auditor will ask.
-        if row.revoked_at is None:
+        already_revoked = row.revoked_at is not None
+        if not already_revoked:
             row.revoked_at = now
         response = _to_response(row, now=now)
-        record_event(
-            event_type="auth.superadmin_revoked",
-            user_id=current_user.id,
-            payload={"grant_id": row.id, "granted_to": row.user_id},
-            session=session,
-        )
+        if not already_revoked:
+            record_event(
+                event_type="auth.superadmin_revoked",
+                user_id=current_user.id,
+                payload={"grant_id": row.id, "granted_to": row.user_id},
+                session=session,
+            )
         session.commit()
     return response
 

@@ -209,6 +209,66 @@ def test_a_federated_login_says_idp(settings_store):
     assert _grant_row(user_id, Module.IRB_REVIEW).granted_by is None
 
 
+def test_a_federated_login_cannot_demote_the_last_admin(settings_store):
+    """The bypass this fix closes.
+
+    `_provision_from_identity` calls `grant_module_role` on every sign-in
+    with whatever `map_groups` says the directory claims mean, with no
+    route and no `require_module_admin` gate anywhere in the loop. Before
+    the fix, a directory group reassignment that mapped to a lower role
+    could demote the module's only admin unconditionally -- an institution
+    could lock itself out of its own install by editing a group, with
+    nobody at a keyboard to refuse it. The safer default: refuse the
+    demotion, keep the person admin, and say so in the audit trail.
+    """
+    from api.auth import _provision_from_identity
+    from auth.providers import ExternalIdentity
+
+    settings_store.put_auth_group_map({"irb-admins": "irb_review:admin"})
+    with SessionLocal() as session:
+        user = _provision_from_identity(
+            ExternalIdentity(
+                subject_id="s-2",
+                email="boss@uni.test",
+                display_name="Boss",
+                groups=["irb-admins"],
+            ),
+            session,
+        )
+        user_id = user.id
+    assert roles_for(user_id) == {Module.IRB_REVIEW: ModuleRole.ADMIN}
+
+    # The directory reassigns this person's group to one mapped to analyst.
+    # Applied unconditionally, this would strip the only irb_review admin.
+    settings_store.put_auth_group_map({"irb-analysts": "irb_review:analyst"})
+    with SessionLocal() as session:
+        _provision_from_identity(
+            ExternalIdentity(
+                subject_id="s-2",
+                email="boss@uni.test",
+                display_name="Boss",
+                groups=["irb-analysts"],
+            ),
+            session,
+        )
+
+    # Still admin: sign-in did not fail, and the directory alone could not
+    # strip the institution's last administrator.
+    assert roles_for(user_id) == {Module.IRB_REVIEW: ModuleRole.ADMIN}
+    with SessionLocal() as s:
+        event = s.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.event_type == "auth.module_role_lockout_refused")
+            .where(AuditEvent.user_id == user_id)
+        ).one()
+    assert event.payload == {
+        "module": "irb_review",
+        "role": "admin",
+        "source": "idp",
+        "attempted": "grant",
+    }
+
+
 @pytest.mark.parametrize(
     "source", ["idp", "bootstrap", "setup", "admin"]
 )

@@ -84,6 +84,92 @@ def test_revoking_actually_removes_the_access(client_factory, seeded_users):
     assert rows == []
 
 
+def test_revoking_is_visible_through_a_real_session_on_the_next_request(
+    monkeypatch, tmp_path
+):
+    """The test above proves the row is gone. It cannot prove access is
+    gone: `client_factory` overrides `get_current_user` directly, so the
+    caller need not hold a real session at all.
+
+    This walks the actual cookie path production uses instead
+    (AUTH_MODE=local's `irb_session`, resolved fresh by
+    `auth.dependency._user_from_session_cookie` -> `to_auth_user` ->
+    `roles_for` on every single request, never cached) -- so a revoked
+    grant has to be visible on the vendor's very next call, with no
+    re-login in between, exactly the same guarantee
+    `tests/auth/test_local_auth.py::test_an_expired_grant_does_not` proves
+    for vendor grants. See `tests/api/test_desktop_setup.py` for the
+    AUTH_MODE=local + cookie pattern this borrows.
+    """
+    from fastapi.testclient import TestClient
+
+    from app import create_app
+    from auth import local as local_auth
+    from db.models import User
+
+    monkeypatch.setenv("AUTH_MODE", "local")
+    monkeypatch.setenv("IRB_DATA_DIR", str(tmp_path))
+    app = create_app()
+    admin_client = TestClient(app)
+    vendor_client = TestClient(app)
+
+    assert (
+        admin_client.post(
+            "/api/desktop/setup-admin",
+            json={"username": "instadmin", "password": "s3cure-password"},
+        ).status_code
+        == 200
+    )
+
+    with SessionLocal() as s:
+        vendor = User(
+            subject_id="local:analystuser",
+            email="analystuser@local",
+            display_name="analystuser",
+            institution="Local",
+            role="user",
+            username="analystuser",
+            password_hash=local_auth.hash_password("also-s3cure-password"),
+        )
+        s.add(vendor)
+        s.commit()
+        vendor_id = vendor.id
+
+    assert (
+        admin_client.put(
+            _url(vendor_id, Module.IRB_REVIEW), json={"role": "analyst"}
+        ).status_code
+        == 200
+    )
+    assert (
+        vendor_client.post(
+            "/api/auth/local/login",
+            json={"username": "analystuser", "password": "also-s3cure-password"},
+        ).status_code
+        == 200
+    )
+    assert vendor_client.get("/api/auth/me").json()["module_roles"] == {
+        "irb_review": "analyst"
+    }
+    # Real access, through a real gated business route
+    # (`require_module_admin(Module.IRB_REVIEW)`, not this file's own
+    # role-management endpoints): an analyst reaches IRB Review's KB and is
+    # refused ADMINISTERING it. 403, not 404 -- `require_module_admin`
+    # distinguishes "in the module but not an admin" from "not in the
+    # module at all", which is exactly the distinction the next two calls
+    # exercise across the revoke.
+    assert vendor_client.get("/api/admin/kb/documents").status_code == 403
+
+    assert admin_client.delete(_url(vendor_id, Module.IRB_REVIEW)).status_code == 200
+
+    # Same cookie, no re-login: the SAME route that just said "you're in
+    # this module but not its admin" now says there is no module here at
+    # all -- proof the revoke reached a real authorization decision, not
+    # only a row in the database.
+    assert vendor_client.get("/api/auth/me").json()["module_roles"] == {}
+    assert vendor_client.get("/api/admin/kb/documents").status_code == 404
+
+
 def test_revoking_is_audited(client_factory, seeded_users):
     c = client_factory(module_roles=IRB_ADMIN, user_id=seeded_users["admin"])
     c.put(_url(seeded_users["vendor"], Module.IRB_REVIEW), json={"role": "analyst"})
@@ -99,7 +185,34 @@ def test_revoking_is_audited(client_factory, seeded_users):
         "module": "irb_review",
         "role": "analyst",
         "source": "admin",
+        "revoked_by": seeded_users["admin"],
     }
+
+
+def test_revoking_records_who_did_it(client_factory, seeded_users):
+    """The gap this fix closes: before it, `user_id` on the event named only
+    the person who LOST access, and the row that was the only other place
+    the actor lived (`UserModuleRole.granted_by`) is deleted by the very
+    revoke this event describes -- so "who revoked this administrator" was
+    unanswerable from the database. `revoked_by` rides both the payload
+    (asserted in `test_revoking_is_audited` above) and the real FK column,
+    asserted here.
+    """
+    c = client_factory(module_roles=IRB_ADMIN, user_id=seeded_users["admin"])
+    c.put(_url(seeded_users["vendor"], Module.IRB_REVIEW), json={"role": "analyst"})
+    c.delete(_url(seeded_users["vendor"], Module.IRB_REVIEW))
+
+    with SessionLocal() as s:
+        event = s.scalars(
+            sa.select(AuditEvent).where(
+                AuditEvent.event_type == "auth.module_role_revoked"
+            )
+        ).one()
+        assert event.user_id_fk == seeded_users["admin"]
+        # `user_id` still names the TARGET, matching grant_module_role's
+        # convention -- so a role's grant and its revocation read as one
+        # story about one person -- while `user_id_fk` names the actor.
+        assert event.user_id == seeded_users["vendor"]
 
 
 def test_revoking_a_role_nobody_holds_is_a_404(client_factory, seeded_users):

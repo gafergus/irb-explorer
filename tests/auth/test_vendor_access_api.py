@@ -149,6 +149,38 @@ def test_revoking_takes_the_privilege_away_without_deleting_the_row(
     assert row.revoked_at is not None
 
 
+def test_revoking_twice_is_idempotent(client_factory, seeded_users):
+    """A retried or double-clicked revoke must not double-write the audit
+    trail. Both calls return 200 with the same `revoked_at`, and exactly one
+    `auth.superadmin_revoked` event exists -- not one describing a single
+    revocation as if it happened twice.
+    """
+    from db.models import AuditEvent
+    from db.session import SessionLocal
+
+    c = client_factory(module_roles=ADMIN)
+    grant_id = c.post(
+        "/api/admin/vendor/grant",
+        json={"user_id": seeded_users["vendor"], "reason": "setup", "duration": "7d"},
+    ).json()["id"]
+
+    first = c.post(f"/api/admin/vendor/revoke/{grant_id}")
+    second = c.post(f"/api/admin/vendor/revoke/{grant_id}")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["revoked_at"] == second.json()["revoked_at"]
+
+    with SessionLocal() as s:
+        events = (
+            s.query(AuditEvent)
+            .filter_by(event_type="auth.superadmin_revoked", user_id=seeded_users["admin"])
+            .all()
+        )
+    matching = [e for e in events if e.payload.get("grant_id") == grant_id]
+    assert len(matching) == 1
+
+
 def test_revoking_an_unknown_grant_is_a_404(client_factory, seeded_users):
     c = client_factory(module_roles=ADMIN)
     assert c.post("/api/admin/vendor/revoke/no-such-grant").status_code == 404

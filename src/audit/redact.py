@@ -56,6 +56,15 @@ PII_KEYS = frozenset(
         # "vendor access was used, and on what" still survives redaction via
         # `auth.superadmin_used` — which carries no identifier at all.
         "granted_to",
+        # `revoked_by` (src/auth/roles.py, `auth.module_role_revoked` /
+        # `auth.module_role_lockout_refused`) is the same class again: the
+        # raw `users.id` of the admin who took (or tried to take) another
+        # person's module role away. It also rides `user_id_fk` on the same
+        # event — a real FK, not a payload key, so it isn't listed here —
+        # but the payload copy exists because the row that used to be the
+        # only place a revocation's actor survived (`UserModuleRole.
+        # granted_by`) is deleted the instant the revoke happens.
+        "revoked_by",
         "recorded_by",
         "error",
         "error_message",
@@ -259,7 +268,8 @@ REVIEWED_SAFE_KEYS = frozenset(
         "input_mode",
         "lint_codes",
         "lint_flag_count",
-        # auth.module_role_granted / auth.module_role_changed
+        # auth.module_role_granted / auth.module_role_changed /
+        # auth.module_role_revoked / auth.module_role_lockout_refused
         # (src/auth/roles.py). `module` and `role` / `previous_role` are the
         # Module and ModuleRole enums — closed vocabularies that cannot carry
         # prose — and `source` (further down) is one of a fixed set naming
@@ -267,6 +277,11 @@ REVIEWED_SAFE_KEYS = frozenset(
         # None of the four narrows who the pseudonymised actor is; what a
         # redacted export keeps is "somebody became an admin of irb_review,
         # and the IdP decided it", which is the auditable claim.
+        # `attempted` (module_role_lockout_refused only) is a closed
+        # two-value vocabulary, "grant" or "revoke" — which shape of change
+        # was refused, never who requested it (that's `revoked_by`/
+        # `user_id_fk`, both PII above).
+        "attempted",
         "module",
         "pack_version",
         "previous_role",  # see the auth.module_role_* note above
