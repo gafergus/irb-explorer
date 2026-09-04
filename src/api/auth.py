@@ -15,6 +15,12 @@
 - POST /api/auth/local/login, POST /api/auth/local/logout — username/password
   sign-in for AUTH_MODE=local (the desktop app). Sets/clears the
   ``irb_session`` cookie; see src/auth/local.py for the session model.
+- POST /api/auth/session/renew — a sliding expiry on the session the caller
+  is *already* signed in with. Every provider's login ends at a
+  ``user_sessions`` row, so this is one route for all of them. It replaces
+  the renewal that used to fall out of ``/api/auth/callback`` under ``local``
+  — see that route's docstring for what was wrong with it, and this one's for
+  what makes this different.
 
 A successful callback opens the *same* session the local login opens — a real
 ``user_sessions`` row and the ``irb_session`` cookie — so logout, revocation
@@ -146,6 +152,11 @@ def callback(request: Request) -> Response:
       `auth/providers/local_provider.py` for the full note. ``local`` is the
       fallback for an install that has configured nothing, so that was the
       default deployment's behaviour, not an exotic one.
+
+      **Renewal itself was wanted; this route was never the way to do it.**
+      It is back as ``POST /api/auth/session/renew`` — authenticated, on the
+      session row, sliding rather than minting. This leg stays 501: it is the
+      OIDC redirect handler, and ``local`` has no OIDC dance to finish.
 
     A provider that raises ``NotImplementedError`` here gets the same 501 and
     the same operator-facing sentence ``/login`` gives, via
@@ -457,6 +468,90 @@ def local_login(body: LocalLoginRequest, response: Response) -> AuthUser:
             path="/",
         )
         return to_auth_user(user)
+
+
+class SessionRenewal(BaseModel):
+    """When the caller's session now expires, and whether this call moved it.
+
+    `renewed` is False for a session that was not yet close enough to expiry
+    to be worth a write — a real answer, not a failure, which is why it is a
+    field rather than a status code.
+    """
+
+    expires_at: datetime
+    renewed: bool
+
+
+@router.post("/session/renew", response_model=SessionRenewal)
+def renew_session(
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
+    response: Response,
+    irb_session: Annotated[str | None, Cookie()] = None,
+) -> SessionRenewal:
+    """Extend the session the caller is already signed in with.
+
+    Three properties, and each is one of the things the old callback-shaped
+    renewal did not have:
+
+    - **It is authenticated.** `get_current_user` runs first, so an anonymous
+      caller never reaches the row.
+    - **It extends, it does not resurrect.** `local_auth.renew_session`
+      re-checks `revoked_at` and `expires_at` under `live_session`, the same
+      definition the request-time lookup uses. A revoked or expired session
+      answers 401 and stays dead — logout has to mean logout, and a 30-day
+      expiry has to actually arrive for someone who stops using the app.
+    - **It has a threshold.** `SESSION_RENEW_WITHIN` (7 of the 30 days) means
+      the row and the audit event are written at most once every 23 days of
+      continuous use, not once per call.
+
+    Requires the cookie specifically. A bearer-token client holds no
+    `user_sessions` row at all — its lifetime is its IdP's to manage, not
+    this application's — so there is nothing here for it to renew, and 400
+    says that rather than pretending to succeed.
+    """
+    if not irb_session:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "No session cookie to renew. Bearer-token clients have no "
+                "server-side session; their token's lifetime is the identity "
+                "provider's."
+            ),
+        )
+    with SessionLocal() as session:
+        result = local_auth.renew_session(irb_session, session)
+        if result is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired or revoked",
+            )
+        row, renewed = result
+        expires_at, session_id = row.expires_at, row.id
+        if renewed:
+            record_event(
+                event_type="auth.session_renewed",
+                user_id=current_user.id,
+                payload={
+                    "session_id": session_id,
+                    "expires_at": expires_at.isoformat(),
+                },
+                session=session,
+            )
+            session.commit()
+
+    if renewed:
+        # The cookie carries its own lifetime, so sliding the row without
+        # re-sending `max_age` would leave the browser discarding a session
+        # the server still honours.
+        response.set_cookie(
+            key=local_auth.SESSION_COOKIE_NAME,
+            value=irb_session,
+            httponly=True,
+            samesite="lax",
+            max_age=int(local_auth.SESSION_TTL.total_seconds()),
+            path="/",
+        )
+    return SessionRenewal(expires_at=expires_at, renewed=renewed)
 
 
 @router.post("/local/logout")
