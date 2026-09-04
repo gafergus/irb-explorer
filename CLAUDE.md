@@ -47,13 +47,15 @@ engineering decision to make and document, not an ask to file.
 
 ## Status snapshot (R6 determination + revision loop; desktop app; ML packs; audit admin screen)
 
-**Newest work (on `main`):**
+**Newest work** (everything below is on `main` unless a bullet names a
+branch):
 
 - **Identity and module roles (branch `feat/identity-and-module-roles`)** —
   migration 0028 replaces the global `users.role` with `user_module_roles`
   (one role per person per module) and adds time-limited
-  `super_admin_grants`; access is gated once per router instead of 43 times
-  per route; identity arrives through an `AuthProvider` seam with a real
+  `super_admin_grants`; access is gated once per router rather than once per
+  route (20 per-route gates deleted; 2 router declarations now cover 63
+  admin routes); identity arrives through an `AuthProvider` seam with a real
   in-process mock OIDC IdP behind `MOCK_IDP_ENABLED`. The `reviewer` role is
   retired, reversing SME ask 4.3 Q2 — see the Auth section below for the
   consequence, which is that an institution admin now controls what the
@@ -458,8 +460,13 @@ parentheses:
 | `require_super_admin()` | a live vendor grant | vendor-only surfaces |
 
 The per-route `Depends(require_admin)` parameters were deleted for this —
-24 of them across `src/`, replaced by **two** router-level declarations
-now covering 63 admin routes. The rule is stated once on the router in
+**20** of them across `src/api/admin/`, replaced by **two** router-level
+declarations now covering **63** route decorators there. (Count them from
+the diff and you may get 24 or 42; those are the lines that *contain*
+`Depends(require_admin)` and the lines that merely *mention* `require_admin`
+— imports, prose, the alias and the old router-level declaration included.
+20 is the number of actual route parameters.) The rule is stated once on
+the router in
 [`src/api/admin/__init__.py`](src/api/admin/__init__.py), so a route added
 to one of those files inherits its file's rule without anybody remembering
 to decorate it — which is the difference between a rule and a habit.
