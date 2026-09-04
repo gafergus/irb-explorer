@@ -8,6 +8,28 @@ edit non-secret fields without re-entering the password.
 All writes flow through src/settings/store.set_group, which emits
 `settings.changed` audit events with field-name deltas only.
 
+Governance note (auth): PUT /settings/auth is install-wide EXCEPT for
+``group_map``.  That one field is not configuration, it is a standing grant:
+`auth.mapping.apply_group_map` turns it into `user_module_roles` rows on every
+federated login and — since 2026-09-04 — on every bearer request.  Writing it
+therefore hands out module roles wholesale, and an install-wide gate would let
+an admin of ANY module map a group they hold to ``irb_review:admin`` and hold
+IRB Review admin on their next request.  That is the same escalation the audit
+trail's re-gating closed, arriving by a different door.  So the *field* is
+gated per module: see :func:`_authorize_group_map_change`.  Everything else in
+the group (issuer, client id, mode, provider) stays install-wide, because an
+institution that bought only Consent still has to point this install at its
+IdP.
+
+Governance note (audit trail): changes made here are recorded as
+``settings.changed`` in the audit trail, and since 2026-09-04 that trail is
+readable only by an **IRB Review** admin (`api/admin/audit.py`, gated on
+:func:`require_module_admin`).  So a Consent-only admin can change this
+install's LLM provider or storage backend and cannot then read the log of
+having done so.  That asymmetry is known and deliberate-for-now — it is the
+``OPEN-AUDIT-SCOPE`` marker in `api/admin/audit.py`, whose fix (tagging each
+event with the module that produced it) needs a migration.
+
 Governance note (telemetry): PUT /settings/telemetry accepts ONLY
 ``export_enabled``.  Consent fields (``data_rights_consent``,
 ``consent_recorded_by``, ``consent_recorded_at``, ``consent_clause_version``)
@@ -22,10 +44,11 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
 from auth.dependency import AuthUser, get_current_user, require_install_admin
+from auth.roles import Module, ModuleRole
 from settings.models import (
     AuthSettings,
     FeedbackSettings,
@@ -66,8 +89,91 @@ def _merge_secrets(
     return incoming.model_copy(update=patch)
 
 
+def _module_of(target: str | None) -> Module | None:
+    """The module half of a ``"module:role"`` group-map target.
+
+    ``None`` when the target names nothing `auth.mapping.map_groups` would
+    act on — that function skips a target with no colon, an unknown module or
+    an unknown role, so an entry it ignores confers no access and needs no
+    permission to write. Parsed here exactly the way `map_groups` parses it,
+    for the obvious reason: a target this function called meaningless while
+    `map_groups` acted on it would be an unguarded grant.
+    """
+    if not target or ":" not in target:
+        return None
+    raw_module, raw_role = target.split(":", 1)
+    try:
+        module = Module(raw_module)
+        ModuleRole(raw_role)
+    except ValueError:
+        return None
+    return module
+
+
+def _modules_touched_by(
+    existing: AuthSettings, incoming: AuthSettings
+) -> set[Module]:
+    """Every module whose access changes if `incoming`'s map replaces
+    `existing`'s.
+
+    Both sides of each differing entry count, which is what makes this
+    symmetric: adding ``"x" -> "irb_review:admin"`` grants IRB Review roles
+    and *removing* it revokes them, and a check that only read the incoming
+    map would let a Consent-only admin quietly delete IRB Review's entire
+    mapping. An entry present and identical on both sides is not a change and
+    is not checked — that is what lets the admin screen GET the whole group
+    and PUT it back while editing only the issuer.
+    """
+    touched: set[Module] = set()
+    for group in set(existing.group_map) | set(incoming.group_map):
+        before = existing.group_map.get(group)
+        after = incoming.group_map.get(group)
+        if before == after:
+            continue
+        for module in (_module_of(before), _module_of(after)):
+            if module is not None:
+                touched.add(module)
+    return touched
+
+
+def _authorize_group_map_change(
+    existing: AuthSettings, incoming: AuthSettings, current_user: AuthUser
+) -> None:
+    """Writing the group map is granting module roles, so ask for the same
+    thing granting one directly asks for.
+
+    `api/admin/users.py::_must_administer` refuses a Consent-only admin the
+    small privilege of naming one IRB Review analyst. Writing
+    ``group_map["some-group"] = "irb_review:admin"`` is the larger version of
+    the same act — it names every present and future member of a directory
+    group — and until 2026-09-04 it sat behind nothing but
+    :func:`require_install_admin`. Worse, it is self-serving: the writer
+    picks a group they are already in, and `apply_group_map` runs on their
+    very next request.
+
+    403 rather than 404, for `_must_administer`'s reason: the caller is an
+    admin here and reached the endpoint legitimately; they are simply not an
+    admin of the module they are trying to hand out.
+    """
+    for module in sorted(_modules_touched_by(existing, incoming)):
+        if not current_user.is_module_admin(module):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"Admin of {module.value} required to change the group "
+                    f"map for it"
+                ),
+            )
+
+
 @router.get("/auth", response_model=dict)
 def get_auth_settings() -> dict:
+    """Read is install-wide; only *changing* `group_map` is module-gated.
+
+    Seeing which directory groups mean what grants nobody anything, and an
+    admin who cannot see the current map cannot round-trip the form to edit
+    the issuer beside it.
+    """
     return get_group_for_api(SettingsGroup.AUTH)
 
 
@@ -76,9 +182,17 @@ def put_auth_settings(
     body: AuthSettings,
     current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> dict:
+    """Write the auth group. `group_map` entries are gated per module.
+
+    Nothing is written if any part of the map change is refused: the check
+    runs before `set_group`, so a request that touches one module the caller
+    administers and one they do not is refused whole rather than half-applied.
+    """
     existing = get_group(SettingsGroup.AUTH)
+    assert isinstance(existing, AuthSettings)
     merged = _merge_secrets(body, existing)
     assert isinstance(merged, AuthSettings)
+    _authorize_group_map_change(existing, merged, current_user)
     set_group(SettingsGroup.AUTH, merged, user_id=current_user.id)
     return get_group_for_api(SettingsGroup.AUTH)
 
