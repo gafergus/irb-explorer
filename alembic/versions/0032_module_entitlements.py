@@ -14,6 +14,17 @@ explicitly enable it, or the app ships with nothing mounted. That wiring is a
 later task; this migration deliberately does not do it, because doing it here
 would be exactly the seed row the paragraph above refuses.
 
+That later task must NOT call `modules.entitlement.set_enabled` directly from
+first-run. `set_enabled` is a silent privileged write with no audit event --
+deliberate, on this table, because `module.enabled`/`module.disabled` belong
+to the activation layer (`modules/activation.py`), which flips this row only
+*after* running the module's own migrations, and an event written any earlier
+would claim a module went live before the schema behind it existed. Calling
+`set_enabled` straight from first-run would flip the commercial control on
+with nothing in the audit trail to show it happened. First-run must route
+through the activation layer's entry point instead, once it exists, so that
+enabling IRB Review on install leaves the same trail enabling it later would.
+
 `enabled_by` carries NO foreign key to `users.id`. Migration 0031 dropped
 every such FK across the schema and put a `*_name` attribution snapshot beside
 each actor id instead, so that deleting a person stops meaning "destroy the

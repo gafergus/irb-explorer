@@ -63,6 +63,24 @@ def test_enabled_modules_lists_only_the_live_ones(actor: str) -> None:
     assert enabled_modules() == {Module.IRB_REVIEW}
 
 
+def test_enabled_modules_skips_a_row_for_an_unknown_module(actor: str) -> None:
+    """A database written by a newer install can name a module this release
+    has never heard of -- `Module("wharton_biobank")` raises `ValueError`.
+    That row is data to read past on the path that decides what to mount, not
+    a reason for an older build to fail to boot. `set_enabled` cannot produce
+    this row (it only accepts a real `Module`), so it is written directly.
+    """
+    from db.models import ModuleEntitlement
+    from db.session import SessionLocal
+
+    with SessionLocal() as session:
+        session.add(ModuleEntitlement(module="wharton_biobank", enabled=True))
+        session.commit()
+    set_enabled(Module.IRB_REVIEW, enabled=True, actor_id=actor)
+
+    assert enabled_modules() == {Module.IRB_REVIEW}
+
+
 def test_enabling_records_who_and_when(actor: str) -> None:
     from db.models import ModuleEntitlement
     from db.session import SessionLocal
