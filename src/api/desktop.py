@@ -70,14 +70,7 @@ def setup_admin(payload: dict = Body(...)) -> JSONResponse:
         token = local_auth.create_session(user.id, session)
 
     response = JSONResponse({"ok": True})
-    response.set_cookie(
-        key=local_auth.SESSION_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        max_age=int(local_auth.SESSION_TTL.total_seconds()),
-        path="/",
-    )
+    local_auth.set_session_cookie(response, token)
     return response
 
 

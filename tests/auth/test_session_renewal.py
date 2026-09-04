@@ -226,3 +226,44 @@ def test_the_callback_did_not_quietly_come_back(signed_in):
     shape that used to be minted from."""
     resp = signed_in.get("/api/auth/callback", follow_redirects=False)
     assert resp.status_code == 501
+
+
+# --- the extension and its audit row are one fact -----------------------------
+
+
+def test_a_failed_audit_write_leaves_the_session_unrenewed(signed_in, monkeypatch):
+    """An unaudited renewal must not be reachable.
+
+    `local_auth.renew_session` used to commit the new `expires_at` itself,
+    before the route wrote `auth.session_renewed`. A `record_event` that then
+    failed — the audit chain head is a serialized lock and a full disk or a
+    lock timeout is a real failure mode — left a session extended by thirty
+    days with nothing in the trail saying it had been. That is exactly the
+    property the rest of this file exists to establish, defeated by ordering
+    rather than by logic.
+
+    The renewal now flushes and the route commits both rows together, the way
+    `grant_module_role` and `api/admin/users.py` already do.
+
+    Mutation: put `session.commit()` back after `row.expires_at = ...` in
+    `auth/local.py::renew_session`. The expiry then moves despite the raise,
+    and the first assertion fails. (The second would still pass, which is why
+    the on-disk expiry is checked and not just the absence of the event.)
+    """
+    import api.auth as auth_api
+
+    token = signed_in.cookies.get(local_auth.SESSION_COOKIE_NAME)
+    _set_expiry(token, datetime.utcnow() + timedelta(days=2))
+    before = _session_row(token).expires_at
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("audit chain unavailable")
+
+    monkeypatch.setattr(auth_api, "record_event", _boom)
+    with pytest.raises(RuntimeError):
+        signed_in.post("/api/auth/session/renew")
+
+    assert _session_row(token).expires_at == before, (
+        "the renewal committed without the audit row that records it"
+    )
+    assert _renewal_events() == []
