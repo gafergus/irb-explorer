@@ -331,6 +331,15 @@ REVIEWED_SAFE_KEYS = frozenset(
         "timestamp",
         "to_role",
         "url",
+        # `version` (src/modules/activation.py, `module.enabled`) is the
+        # version string of the module pack that was switched on — "0.1.0",
+        # the same class as `pack_version` above and `clause_version` /
+        # `prompt_version` elsewhere in this set. A release identifier, chosen
+        # by whoever built the pack, never typed by an analyst and never
+        # derived from a submission. The exception text from a failed module
+        # migration is deliberately NOT here: it rides `error`, classified as
+        # PII above, because an alembic traceback cannot be vouched for.
+        "version",
         "version_id",
         "was_removed_at",
         # `mockidp.user_added` / `mockidp.user_removed` (src/api/admin/

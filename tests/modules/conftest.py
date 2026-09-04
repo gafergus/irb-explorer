@@ -222,6 +222,36 @@ def failing_descriptor(tmp_path: Path):
     )
 
 
+@pytest.fixture
+def seeded_admin(seeded_users: dict[str, str]) -> str:
+    """A real `users.id` to act as. `activation` writes audit rows and calls
+    `set_enabled`, which resolves an attribution snapshot through
+    `attribution.actor_display_name` — an invented id would record a blank
+    name and prove nothing about the column that exists to hold one."""
+    return seeded_users["admin"]
+
+
+@pytest.fixture
+def failing_installed_module(
+    failing_descriptor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consent, present but carrying a chain whose second revision raises.
+
+    This is the one place a double is unavoidable. `activate` asks
+    `discover()` for the descriptor, and the real bundled Consent's chain
+    applies cleanly — which is the point of it. Patching the lookup is
+    therefore how a *failing* migration gets in front of the activation
+    ordering at all; discovery itself has its own tests in
+    `test_registry.py`, and nothing here is asserting anything about it.
+    """
+    from auth.roles import Module
+
+    monkeypatch.setattr(
+        "modules.activation.discover",
+        lambda: {Module.CONSENT: failing_descriptor},
+    )
+
+
 @pytest.fixture(autouse=True)
 def _drop_module_tables():
     """Take a module's chain back off the database between tests.
