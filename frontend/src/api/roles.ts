@@ -16,7 +16,12 @@
  */
 
 import { useCurrentUser } from "@/hooks/useAdmin";
-import { isInstallAdmin, type Module, type ModuleRole } from "./admin";
+import {
+  isAnyModuleAdmin,
+  isSystemAdmin,
+  type Module,
+  type ModuleRole,
+} from "./admin";
 
 export type { Module, ModuleRole };
 
@@ -57,12 +62,22 @@ export interface NavItem {
  * Deliberately does not know about "Documentation" or "Administration" —
  * those are install-wide, not module-scoped, and stay the caller's problem
  * (`AppShell`, `LandingPage`'s `ConsoleNav`).
+ *
+ * `systemAdmin` is the waterfall, and it is why this takes a third argument
+ * rather than reading `module_roles` alone: a system administrator holds no
+ * module role and administers every module, and the server's
+ * `require_module_member` lets them straight through. Building their nav from
+ * `module_roles` would have shown them nothing at all — a console they can
+ * open and no link to it.
  */
 export function navItemsForModules(
   moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
   routes: Partial<Record<Module, string>> = MODULE_ROUTES,
+  systemAdmin = false,
 ): NavItem[] {
-  const modules = Object.keys(moduleRoles ?? {}) as Module[];
+  const modules = systemAdmin
+    ? (Object.keys(routes) as Module[])
+    : (Object.keys(moduleRoles ?? {}) as Module[]);
   const items: NavItem[] = [];
   for (const module of modules) {
     const to = routes[module];
@@ -78,11 +93,23 @@ export function useModuleRole(module: Module): ModuleRole | null {
   return data?.module_roles?.[module] ?? null;
 }
 
-/** Admin of *something* — the install-wide surfaces' question
- *  (`require_install_admin` on the server). `false` while `/auth/me` is
+/** Administrator of the whole install — the install-wide surfaces' question
+ *  (`require_system_admin` on the server). `false` while `/auth/me` is
  *  still loading or failed, which is also the fail-closed answer: a screen
  *  gated on this gets a moment of "not admin", never a moment of "admin". */
-export function useIsInstallAdmin(): boolean {
+export function useIsSystemAdmin(): boolean {
   const { data } = useCurrentUser();
-  return data ? isInstallAdmin(data) : false;
+  return data ? isSystemAdmin(data) : false;
+}
+
+/** Admin of *something*, system admins included — whether the admin panel
+ *  opens at all (`require_any_module_admin` on the server, which gates the
+ *  Users screen inside it). Same fail-closed default as above.
+ *
+ *  Two hooks rather than one because they answer different questions and the
+ *  single hook that used to stand for both answered the wrong one: it was
+ *  named for the install and computed from module roles. */
+export function useIsAnyModuleAdmin(): boolean {
+  const { data } = useCurrentUser();
+  return data ? isAnyModuleAdmin(data) : false;
 }

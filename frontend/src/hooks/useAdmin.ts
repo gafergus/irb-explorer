@@ -27,11 +27,12 @@ import type {
   RetentionSettings,
   StorageSettings,
   Summary,
+  SystemAdminRow,
   TelemetrySettings,
   VendorGrant,
   VendorGrantRequest,
 } from "@/api/admin";
-import { isInstallAdmin } from "@/api/admin";
+import { isSystemAdmin } from "@/api/admin";
 import { readErrorDetail } from "@/api/client";
 
 const ADMIN = "/api/admin";
@@ -230,11 +231,11 @@ export function useUsers() {
 /** Both mutations below invalidate this too, on top of `["admin", "users"]`.
  *
  * `["auth", "me"]` is `useCurrentUser()`'s cache — the same query
- * `navItemsForModules` (`@/api/roles`) reads to build nav, and `isInstallAdmin`
- * reads to gate the admin panel itself. Nav is *meant* to be server-driven
+ * `navItemsForModules` (`@/api/roles`) reads to build nav, and
+ * `isAnyModuleAdmin` reads to gate the admin panel itself. Nav is *meant* to be server-driven
  * precisely so it cannot lie about what a session can still reach; an admin
  * who revokes their OWN module role would otherwise keep seeing that
- * module's nav item (and keep passing `isInstallAdmin`, if this was their
+ * module's nav item (and keep passing `isAnyModuleAdmin`, if this was their
  * last admin grant) until an unrelated reload happened to refetch `/auth/me`.
  * Invalidating it here is what makes the revoke take effect on screen at
  * the moment it takes effect on the server, not later. */
@@ -275,6 +276,70 @@ export function useRevokeModuleRole() {
       ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin", "users"] });
+      qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+    },
+  });
+}
+
+// --- System administrators --------------------------------------------------
+
+const SYSTEM_ADMINS = `${ADMIN}/system-admins`;
+
+/** Who administers the whole install.
+ *
+ * `enabled` is the point: `GET /api/admin/system-admins` sits behind
+ * `require_system_admin`, and a module admin DOES reach the Users screen this
+ * is rendered on (`require_any_module_admin`). Asking unconditionally would
+ * 403 on every render for exactly the callers who are meant to be here, so
+ * the query only runs for someone who can read it — and `UsersPanel` hides
+ * the column rather than showing an error where a control should be. */
+export function useSystemAdmins() {
+  const me = useCurrentUser();
+  return useQuery({
+    queryKey: ["admin", "system-admins"],
+    queryFn: async () =>
+      jsonOrThrow<SystemAdminRow[]>(await fetch(SYSTEM_ADMINS)),
+    enabled: !!me.data && isSystemAdmin(me.data),
+  });
+}
+
+/** `PUT /api/admin/system-admins/{id}`. Invalidates `["auth", "me"]` for
+ *  `useGrantModuleRole`'s reason: an administrator who changes their OWN tier
+ *  must see the screen change with it, not at the next unrelated reload. */
+export function useGrantSystemAdmin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (userId: string) =>
+      jsonOrThrowDetailed<SystemAdminRow>(
+        await fetch(`${SYSTEM_ADMINS}/${userId}`, { method: "PUT" }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "system-admins"] });
+      qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+    },
+  });
+}
+
+/** `DELETE /api/admin/system-admins/{id}` — 409, carrying the server's own
+ *  sentence, when this would remove the last system administrator. 204 on
+ *  success, so there is no body to parse. */
+export function useRevokeSystemAdmin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (userId: string) => {
+      const resp = await fetch(`${SYSTEM_ADMINS}/${userId}`, {
+        method: "DELETE",
+      });
+      if (!resp.ok) {
+        const detail = await resp
+          .json()
+          .then((b) => b?.detail)
+          .catch(() => null);
+        throw new Error(detail || `Request failed: ${resp.status}`);
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "system-admins"] });
       qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
     },
   });
@@ -324,14 +389,14 @@ export function useRevokeVendorAccess() {
  * `{ grantedBy, expiresAt }` for this session's own live grant, shaped for
  * `<ElevatedBanner>` directly — or `undefined` when there is nothing to show.
  *
- * `GET /api/admin/vendor/grants` sits behind `require_install_admin()` (it
- * lists every grant ever made, which is an institution-admin question), so
- * this only asks when the caller already is one — the case that matters in
- * this branch, where nothing yet exists for a super-admin-only account (no
- * module role at all) to reach in the first place; the module system that
- * would change that lands separately. A caller who is elevated but not an
- * install admin gets no banner detail today, which `<ElevatedBanner>`
- * already degrades to rendering nothing rather than a fabricated one.
+ * `GET /api/admin/vendor/grants` sits behind `require_system_admin()` (it
+ * lists every grant ever made, which is an institution-wide question), so
+ * this only asks when the caller already is one. A caller who is elevated but
+ * not a system admin gets no banner detail — `<ElevatedBanner>` already
+ * degrades to rendering nothing rather than a fabricated one. That now
+ * includes a module admin, who used to satisfy the old install-wide gate and
+ * no longer does: fetching either endpoint as one would 403 on every render
+ * and show them the same nothing, more loudly.
  *
  * `granted_by` on the grant is a `users.id`; resolved to the email people
  * actually recognise against the same user list the Users tab already shows,
@@ -343,17 +408,17 @@ export function useRevokeVendorAccess() {
  */
 export function useActiveGrant(): { grantedBy: string; expiresAt: string } | undefined {
   const me = useCurrentUser();
-  const installAdmin = !!me.data && isInstallAdmin(me.data);
+  const systemAdmin = !!me.data && isSystemAdmin(me.data);
   const grants = useQuery({
     queryKey: ["admin", "vendor", "grants"],
     queryFn: async () =>
       jsonOrThrow<VendorGrant[]>(await fetch(`${VENDOR}/grants`)),
-    enabled: !!me.data?.is_super_admin && installAdmin,
+    enabled: !!me.data?.is_super_admin && systemAdmin,
   });
   const users = useQuery({
     queryKey: ["admin", "users"],
     queryFn: async () => jsonOrThrow<AdminUser[]>(await fetch(`${ADMIN}/users`)),
-    enabled: !!me.data?.is_super_admin && installAdmin,
+    enabled: !!me.data?.is_super_admin && systemAdmin,
   });
 
   if (!me.data?.is_super_admin) return undefined;

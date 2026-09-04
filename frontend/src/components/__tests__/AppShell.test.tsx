@@ -42,6 +42,7 @@ function baseUser(overrides: Partial<CurrentUser> = {}): CurrentUser {
     display_name: null,
     institution: null,
     module_roles: {},
+    is_system_admin: false,
     is_super_admin: false,
     ...overrides,
   };
@@ -77,6 +78,40 @@ describe("useNav", () => {
     const labels = () => result.current.map((i) => i.label);
     await waitFor(() => expect(labels()).toContain("IRB Review"));
     expect(labels()).not.toContain("Consent");
+  });
+
+  it("lists every module with a console for a system admin who holds no module role", async () => {
+    // The waterfall, in nav. A system administrator's `module_roles` is
+    // empty and the server's `require_module_member` lets them into every
+    // module anyway, so nav built from `module_roles` alone would show the
+    // person who runs the install no consoles at all.
+    //
+    // Mutation: drop the third argument from `navItemsForModules` in
+    // `useNav`, or make it read `moduleRoles` regardless. Both labels go.
+    mockFetchRoutes({
+      "/auth/me": baseUser({ module_roles: {}, is_system_admin: true }),
+    });
+    const { result } = renderHook(() => useNav(SYNTHETIC_ROUTES), { wrapper });
+
+    await waitFor(() => {
+      const labels = result.current.map((i) => i.label);
+      expect(labels).toContain("IRB Review");
+      expect(labels).toContain("Consent");
+    });
+  });
+
+  it("does not list a module for a caller who is neither a member nor a system admin", async () => {
+    // The other half, so "show everything" would not pass the test above.
+    mockFetchRoutes({
+      "/auth/me": baseUser({
+        module_roles: { irb_review: "admin" },
+        is_system_admin: false,
+      }),
+    });
+    const { result } = renderHook(() => useNav(SYNTHETIC_ROUTES), { wrapper });
+
+    await waitFor(() => expect(result.current.length).toBeGreaterThan(0));
+    expect(result.current.map((i) => i.label)).not.toContain("Consent");
   });
 
   it("lists every module the caller holds a role in, when there is more than one", async () => {
@@ -126,6 +161,44 @@ describe("AppShell", () => {
     expect(screen.queryByRole("link", { name: "IRB Review" })).not.toBeInTheDocument();
   });
 
+  it("offers Administration to a module admin who is not a system admin", async () => {
+    // The panel door is `isAnyModuleAdmin`, not the system tier: a module
+    // admin still has the Users screen and their own module's tabs inside.
+    //
+    // Mutation: gate the link on `isSystemAdmin` instead. The link goes.
+    mockFetchRoutes({
+      "/auth/me": baseUser({
+        module_roles: { irb_review: "admin" },
+        is_system_admin: false,
+      }),
+      "/app-info": APP_INFO,
+    });
+    renderWithProviders(<AppShell />);
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("link", { name: "Administration" }).length,
+      ).toBeGreaterThan(0),
+    );
+  });
+
+  it("offers Administration to a system admin holding no module role at all", async () => {
+    // And the tier alone is enough. Mutation: revert the link's gate to the
+    // old `ADMIN in module_roles.values()` derivation — this caller has no
+    // module roles, so the link disappears.
+    mockFetchRoutes({
+      "/auth/me": baseUser({ module_roles: {}, is_system_admin: true }),
+      "/app-info": APP_INFO,
+    });
+    renderWithProviders(<AppShell />);
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("link", { name: "Administration" }).length,
+      ).toBeGreaterThan(0),
+    );
+  });
+
   it("mounts the elevation banner for a caller with a live grant", async () => {
     const grant: VendorGrant = {
       id: "g1",
@@ -140,6 +213,10 @@ describe("AppShell", () => {
     mockFetchRoutes({
       "/auth/me": baseUser({
         module_roles: { irb_review: "admin" },
+        // `useActiveGrant` only fetches the grants list for a SYSTEM admin
+        // now — `GET /vendor/grants` moved behind `require_system_admin`, so
+        // asking as a module admin would 403 on every render.
+        is_system_admin: true,
         is_super_admin: true,
       }),
       "/app-info": APP_INFO,
