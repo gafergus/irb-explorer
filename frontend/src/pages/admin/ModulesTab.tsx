@@ -8,12 +8,36 @@
  * combined "Active / Inactive" badge is exactly what would hide that, which is
  * why this screen refuses to compute one.
  *
+ * Two further fields are read and not given columns of their own, because they
+ * are about what may be DONE rather than what is true: `code_present` decides
+ * whether the Code column says "Removed" or "Not installed" and whether Enable
+ * is live, and `installable` decides whether the install controls appear at
+ * all. Five keys, three columns; the response's key set is pinned by test.
+ *
  * **Modules the institution does not have are listed on purpose.** That is a
  * reversal (2026-09-05): the list used to be system-admin-only precisely
  * because it revealed what had been bought, and the product decision is that
  * showing what has NOT been bought is the point. Being listed is not access —
  * an unentitled module is not mounted and its endpoints 404 — so the row for a
  * module they do not own offers nothing but its name and what it is.
+ *
+ * **An unowned module is greyed, and its action asks rather than operates.**
+ * The ask was "greyed out but visible as a possible install", and an outline
+ * badge saying "Available" beside a row that looked and behaved exactly like
+ * the owned ones was not it: nothing on the screen distinguished a product
+ * this institution runs from one it has never had. The row dims and the
+ * primary button says "Add to this install" rather than "Enable" — the
+ * difference between operating something you have and acquiring something you
+ * do not.
+ *
+ * **All of that is presentation, and deliberately nothing more.** Entitlement
+ * is the commercial control and it lives on the server; enabling is what
+ * CREATES ownership, so the button on an unowned row has to keep working —
+ * greying out a control whose whole purpose is to end the greying would be a
+ * dead end of exactly the kind `code_present` was added to fix. Nothing here
+ * gates on `availability`, and nothing here makes an unowned module reachable:
+ * it is unentitled, so it is not in `registry.active()`, so `app.py` mounts
+ * nothing for it and its endpoints 404 whatever this table draws.
  *
  * **Enable is disabled when no code is present.** Not because the server would
  * accept it — it answers 422, `activate` refuses a module it cannot find — but
@@ -70,6 +94,44 @@ import {
 
 function say(err: unknown) {
   toast.error(String(err instanceof Error ? err.message : err));
+}
+
+/** A product this institution has never had. Presentation only — never a gate. */
+function isUnowned(m: ModuleState): boolean {
+  return m.availability === "available";
+}
+
+/**
+ * What the primary button says.
+ *
+ * "Enable" is a verb for something you own; a module nobody has ever decided
+ * about is not that, and switching it on is the decision. The endpoint is the
+ * same one either way — the wording is the only thing that changes, because
+ * the wording is the only part that was wrong.
+ */
+function actionLabel(m: ModuleState): string {
+  if (m.enabled) return "Disable";
+  return isUnowned(m) ? "Add to this install" : "Enable";
+}
+
+/**
+ * Why the button will or will not do anything, in the order the reasons
+ * actually block each other: no code at all beats a removal, and a removal
+ * beats "you do not have this", since a module whose code never arrived cannot
+ * be acquired from this screen no matter who owns it.
+ */
+function actionTitle(m: ModuleState): string | undefined {
+  if (m.enabled) return undefined;
+  if (!m.code_present) {
+    return `${m.display_name} cannot be switched on until its code is deployed.`;
+  }
+  if (!m.installed) {
+    return `${m.display_name} was removed. Switching it on again brings it straight back — its data was never touched.`;
+  }
+  if (isUnowned(m)) {
+    return `${m.display_name} is not part of this install yet. Adding it switches the product on — that is what makes it this institution's.`;
+  }
+  return undefined;
 }
 
 export function ModulesTab() {
@@ -168,7 +230,18 @@ export function ModulesTab() {
           </thead>
           <tbody>
             {modules.map((m) => (
-              <tr key={m.id} className="border-b last:border-0 align-top">
+              <tr
+                key={m.id}
+                data-testid={`${m.id}-row`}
+                // Dimmed, not hidden and not disabled. "Greyed out but visible
+                // as a possible install" is the whole ask: the institution is
+                // meant to see what it does not have and want it, which needs
+                // the row to read as inactive AND to stay clickable, since the
+                // click is how it stops being inactive.
+                className={`border-b last:border-0 align-top ${
+                  isUnowned(m) ? "opacity-60" : ""
+                }`}
+              >
                 <td className="py-3">
                   <div className="font-medium">{m.display_name}</div>
                   {m.description && (
@@ -197,11 +270,22 @@ export function ModulesTab() {
                   </Badge>
                 </td>
                 <td className="py-3 text-muted-foreground">{m.version ?? "—"}</td>
+                {/* No opacity override here, and it is worth saying why one is
+                    not attempted: `opacity` on the row makes a stacking
+                    context, so a child cannot be less transparent than its
+                    parent. The offer dims with the rest of the row — which is
+                    what "greyed out but visible as a possible install" asks
+                    for — and stays enabled, which is the half that matters. */}
                 <td className="py-3">
                   <div className="flex flex-wrap justify-end gap-2">
                     <Button
                       size="sm"
-                      variant={m.enabled ? "outline" : "default"}
+                      // Outline for a module they do not have, filled for one
+                      // they do: an offer, not the install's own primary
+                      // action. Still a live control — enabling is what
+                      // creates ownership, and the server has no opinion about
+                      // `availability` at all.
+                      variant={m.enabled || isUnowned(m) ? "outline" : "default"}
                       // `code_present`, NOT `installed`. With no code at all
                       // the server answers 422 and an error message is a poor
                       // way to say "nobody deployed this" — but a module an
@@ -210,16 +294,10 @@ export function ModulesTab() {
                       // clears the removal marker first), and disabling this
                       // on `installed` is what made Remove unrecoverable.
                       disabled={(!m.code_present && !m.enabled) || busy}
-                      title={
-                        m.enabled || m.installed
-                          ? undefined
-                          : m.code_present
-                            ? `${m.display_name} was removed. Switching it on again brings it straight back — its data was never touched.`
-                            : `${m.display_name} cannot be switched on until its code is deployed.`
-                      }
+                      title={actionTitle(m)}
                       onClick={() => toggle(m)}
                     >
-                      {m.enabled ? "Disable" : "Enable"}
+                      {actionLabel(m)}
                     </Button>
                     {m.installable && m.url_installable && (
                       <Button

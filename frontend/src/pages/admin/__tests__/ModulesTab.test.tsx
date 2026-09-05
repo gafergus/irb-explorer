@@ -314,6 +314,74 @@ describe("ModulesTab", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /download/i })).toBeEnabled());
   });
 
+  it("greys the row for a module the institution does not own", async () => {
+    // "Greyed out but visible as a possible install" was the ask, and an
+    // outline badge reading "Available" was not it: the row for a product this
+    // institution has never had rendered identically to the one it runs, in
+    // every part of the row a person actually looks at. Dimming is what makes
+    // the difference legible before anybody reads a badge.
+    //
+    // Both assertions are needed. Mutation: dim every row (or none). The owned
+    // row's assertion catches the first, the unowned row's catches the second,
+    // and neither alone would.
+    mockModulesApi([
+      moduleRow({ id: "irb_review", display_name: "IRB Review", enabled: true }),
+      moduleRow({ availability: "available" }),
+    ]);
+    renderWithProviders(<ModulesTab />);
+
+    await waitFor(() => expect(screen.getByTestId("consent-row")).toHaveClass("opacity-60"));
+    expect(screen.getByTestId("irb_review-row")).not.toHaveClass("opacity-60");
+  });
+
+  it("offers an unowned module as something to acquire, and still lets it be acquired", async () => {
+    // The two halves of the constraint, in one test, because either alone is a
+    // bug. The wording has to change — "Enable" is a verb for a product you
+    // have — and the control has to keep working, since enabling IS what
+    // creates ownership and there is no other route to it from this screen.
+    // Greying a button whose only purpose is to end the greying is the same
+    // dead end `code_present` was added to fix, one column over.
+    //
+    // Mutation A: leave the label as "Enable". The first assertion fails and
+    // the screen is back to showing a product nobody bought as one they
+    // operate. Mutation B: add `|| isUnowned(m)` to the button's `disabled`,
+    // or gate the mutation on `availability`. The click posts nothing and an
+    // institution cannot buy the module the screen exists to advertise.
+    const calls = mockModulesApi([moduleRow({ availability: "available" })]);
+    renderWithProviders(<ModulesTab />);
+
+    const action = await screen.findByRole("button", { name: /add to this install/i });
+    expect(screen.queryByRole("button", { name: /^enable$/i })).toBeNull();
+    expect(action).toBeEnabled();
+    expect(action).toHaveAttribute(
+      "title",
+      expect.stringMatching(/not part of this install yet/i),
+    );
+
+    fireEvent.click(action);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" && c.url.endsWith("/api/admin/modules/consent/enable"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("still says Enable for a module the institution owns", async () => {
+    // The counter-test, so the one above cannot be satisfied by relabelling
+    // every row. An owned module is operated, not acquired.
+    //
+    // Mutation: drop the `isUnowned` term from `actionLabel`. This row reads
+    // "Add to this install" for a product already paid for.
+    mockModulesApi([moduleRow()]);
+    renderWithProviders(<ModulesTab />);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /^enable$/i })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /add to this install/i })).toBeNull();
+  });
+
   it("posts the pack to the offline install endpoint", async () => {
     // Mutation: point the file path at `/install` (the URL route). The archive
     // is discarded and the server downloads something else — or refuses,
