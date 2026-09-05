@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -153,10 +154,43 @@ def _truncate_all(url: str) -> None:
     engine.dispose()
 
 
+@pytest.fixture(scope="session")
+def _migrated_template(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    """One migrated SQLite file per session, copied per test.
+
+    The chain is 32 migrations and growing. Applying all of them to a fresh
+    file for every test made migration replay most of the suite's runtime --
+    the cost scaled with (tests x migrations) while the thing being tested did
+    not. Alembic runs once here; each test gets a byte copy, which is a single
+    file copy of a small database.
+
+    Returns None under Postgres, where the existing truncate-between-tests
+    path already avoids the replay.
+    """
+    if _postgres_url():
+        return None
+    template = tmp_path_factory.mktemp("irb-test-template") / "template.db"
+    prev = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = f"sqlite:///{template}"
+    try:
+        from db.session import reset_engine
+
+        reset_engine()
+        _apply_migrations()
+        reset_engine()
+    finally:
+        if prev is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = prev
+    return template
+
+
 @pytest.fixture(autouse=True)
 def isolated_database(
     tmp_path_factory: pytest.TempPathFactory,
     _pg_schema_ready: None,
+    _migrated_template: Path | None,
 ) -> Iterator[Path]:
     """Point every test at a clean database with all migrations applied.
 
@@ -219,6 +253,9 @@ def isolated_database(
         pass
     if pg_url:
         _truncate_all(pg_url)
+    elif _migrated_template is not None:
+        # Copy, do not replay: see _migrated_template.
+        shutil.copyfile(_migrated_template, db_path)
     else:
         _apply_migrations()
     _seed_baseline_entitlement()
