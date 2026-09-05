@@ -88,6 +88,17 @@ from modules.registry import installed_root
 #: arrive at runtime, where no reviewer is watching.
 FORBIDDEN_MIGRATION_FILES = ("env.py", "alembic.ini")
 
+#: How much of a download we will write to disk before giving up. A module pack
+#: is source code — Consent's is kilobytes — and this is three orders of
+#: magnitude of headroom above that.
+#:
+#: The cap exists because the checksum cannot help here: it is computed from a
+#: file that has already been written, so a URL that streams forever fills the
+#: disk BEFORE anything gets to verify it, and the machine it fills is the one
+#: running the institution's reviews. `catalog.MAX_CATALOG_BYTES` is the same
+#: guard one layer up, for the same reason.
+MAX_PACK_BYTES = 256 * 1024 * 1024
+
 
 def pack_dir(module_id: str) -> Path:
     """Where this module's installed code lives. Named for the module id
@@ -163,8 +174,36 @@ def _download(spec: ModulePackSpec) -> Path:
         )
     with tempfile.NamedTemporaryFile(delete=False, suffix=".tar.gz") as tmp:
         destination = Path(tmp.name)
-    urllib.request.urlretrieve(spec.url, destination)  # noqa: S310 (catalog URL)
+    try:
+        _fetch_capped(spec.url, destination)
+    except BaseException:
+        # Including the cap's own refusal: a partial download is not a pack,
+        # and leaving it in the temp dir is how a refused install still costs
+        # the disk it was refused for taking.
+        destination.unlink(missing_ok=True)
+        raise
     return destination
+
+
+def _fetch_capped(url: str, destination: Path) -> None:
+    """Stream ``url`` to ``destination``, refusing past :data:`MAX_PACK_BYTES`.
+
+    Streamed rather than `urlretrieve`d so the cap is enforced as the bytes
+    arrive. A `Content-Length` header is not the check — a hostile server is
+    free to understate it, and the number that matters is what was written.
+    """
+    written = 0
+    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310
+        with open(destination, "wb") as out:
+            for chunk in iter(lambda: response.read(1 << 20), b""):
+                written += len(chunk)
+                if written > MAX_PACK_BYTES:
+                    raise ArchiveError(
+                        f"refusing this download: it is larger than "
+                        f"{MAX_PACK_BYTES} bytes, and a module pack is source "
+                        "code. Nothing was installed."
+                    )
+                out.write(chunk)
 
 
 def install_module_pack(spec: ModulePackSpec, *, archive: Path | None = None) -> None:
