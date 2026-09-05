@@ -210,11 +210,15 @@ app = BUNDLE(
     coll,
     name="VIA.app",
     icon=None,
-    # NOT renamed with the product. macOS keys code-signing identity, the
-    # notarization ticket and TCC grants (the microphone permission the user
-    # already granted) to this string; changing it makes VIA a different app
-    # to the OS and silently re-prompts for everything.
-    bundle_identifier="com.irbexplorer.desktop",
+    # Renamed with the product, deliberately and once. macOS keys the
+    # code-signing identity, the notarization ticket and TCC grants (the
+    # microphone permission a user has already granted) to this string, so
+    # changing it makes VIA a different app to the OS and re-prompts for
+    # everything. That is a migration cost, and there is nothing to migrate:
+    # the product is pre-release with no installed base. Pre-release is the
+    # only moment this is free -- after a customer has it, every future
+    # version must keep this string or break their permissions and updates.
+    bundle_identifier="com.via.desktop",
     info_plist={
         "CFBundleName": "VIA",
         "CFBundleDisplayName": "VIA — Virtual IRB Assistant",
