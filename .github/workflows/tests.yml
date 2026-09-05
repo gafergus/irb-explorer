@@ -32,7 +32,7 @@ jobs:
       # space left on device" during install, not during a test.
       # build-image.yml has needed this since PR #5 for the same reason.
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
         with:
           tool-cache: false
           android: true
@@ -86,7 +86,7 @@ jobs:
       # space left on device" during install, not during a test.
       # build-image.yml has needed this since PR #5 for the same reason.
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
         with:
           tool-cache: false
           android: true
