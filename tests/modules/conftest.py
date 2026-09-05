@@ -50,6 +50,31 @@ def unset_baseline_entitlement() -> None:
 
 
 @pytest.fixture
+def extra_catalog_module(modules_root: Path):
+    """A catalog naming a module this release has never heard of.
+
+    The vendor's whole reason for a catalog URL: announce a product without
+    shipping a release. Written to the CACHE file `modules.catalog` prefers, so
+    the test exercises the refresh path's output rather than editing the
+    release's own committed catalog.
+    """
+    import yaml
+
+    from modules.catalog import BUNDLED_CATALOG
+
+    bundled = yaml.safe_load(BUNDLED_CATALOG.read_text())["modules"]
+    (modules_root / ".catalog.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "modules": bundled
+                + [{"id": "billing", "name": "Billing", "description": "Not yet."}]
+            }
+        )
+    )
+    return "billing"
+
+
+@pytest.fixture
 def install_fake_module(modules_root: Path) -> Callable[..., Path]:
     """Write a minimal module package into `installed_root()/<id>/`.
 

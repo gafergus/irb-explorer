@@ -55,9 +55,10 @@ class ModuleSummary(BaseModel):
 
     No `enabled` field: everything here is enabled, because a module that is
     not does not appear. The admin surface (`api/admin/modules.py`) is where
-    the two facts are shown separately, and it is a system administrator's
-    screen — which modules an institution did not buy is not published to
-    everyone with an account.
+    presence, entitlement and availability are shown separately — including
+    the modules the institution has not bought, which it names deliberately.
+    That surface still requires an admin role somewhere; this one is what an
+    analyst gets, and it is destinations only.
     """
 
     id: str

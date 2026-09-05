@@ -21,7 +21,7 @@ import pytest
 import sqlalchemy as sa
 
 from auth.roles import Module
-from modules.activation import activate, deactivate, uninstall
+from modules.activation import PERMANENT_MODULE, activate, deactivate, uninstall
 from modules.entitlement import current_version, is_enabled
 from modules.migrate import module_version
 from modules.registry import discover
@@ -142,14 +142,55 @@ def test_uninstall_leaves_tables_and_the_version_row(seeded_admin, db_engine) ->
     assert current_version(Module.CONSENT) == "0.1.0"
 
 
-def test_uninstalling_a_bundled_module_cannot_remove_its_code(seeded_admin) -> None:
-    """`uninstall` deletes an installed pack. Consent ships inside the release,
-    so there is no pack — the module is switched off and its code is still
-    there. Pinned because "uninstalled" reading as "the code is gone" is the
-    misreading that matters."""
+def test_uninstalling_a_bundled_module_makes_its_code_unreachable(seeded_admin) -> None:
+    """Consent ships inside the release, so there is no directory to delete —
+    and an uninstall must still MEAN something, because the product decision is
+    that Consent really uninstalls.
+
+    What is asserted is the observable half: the module leaves `discover()`, so
+    `active()` cannot contain it, so `app.py` mounts nothing for it and its
+    endpoints 404. That the release still carries the bytes is our distinction,
+    not the institution's.
+
+    Mutations, each of which fails this: drop `mark_uninstalled` from
+    `uninstall` (the module stays discoverable and a re-enable would silently
+    bring it back); or have `discover()` ignore the marker (same, one layer
+    down).
+    """
     activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
     uninstall(Module.CONSENT, actor_id=seeded_admin)
     assert is_enabled(Module.CONSENT) is False
+    assert Module.CONSENT not in discover()
+
+
+def test_uninstalling_the_permanent_module_is_not_refused(seeded_admin) -> None:
+    """IRB Review cannot really be removed and must not simply refuse either.
+
+    Revoking its entitlement presents as "not installed": it leaves discovery
+    like any other module, and a 409 telling an administrator that the product
+    in front of them cannot be switched off is an argument, not a product.
+
+    Mutation: restore the `bundled` refusal in `activation.uninstall` or at the
+    endpoint. `is_enabled` stays True and this fails.
+    """
+    activate(PERMANENT_MODULE, actor_id=seeded_admin)
+    uninstall(PERMANENT_MODULE, actor_id=seeded_admin)
+    assert is_enabled(PERMANENT_MODULE) is False
+    assert PERMANENT_MODULE not in discover()
+
+
+def test_enabling_after_an_uninstall_brings_a_bundled_module_back(seeded_admin) -> None:
+    """The marker is a decision, not damage. A bundled module's code is still
+    in the release, so switching it on again finds it.
+
+    Mutation: drop `clear_uninstalled` from `activate`. Enabling then raises
+    "no code is installed" for a module whose code is demonstrably present, and
+    an administrator has no way back at all.
+    """
+    activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
+    uninstall(Module.CONSENT, actor_id=seeded_admin)
+    activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
+    assert is_enabled(Module.CONSENT) is True
     assert Module.CONSENT in discover()
 
 

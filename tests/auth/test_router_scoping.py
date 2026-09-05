@@ -247,6 +247,17 @@ _ROUTER_SCOPES = {
     # return to the first.
     "api/admin/users.py:router": "require_any_module_admin",
     "api/admin/audit.py:router": "require_any_module_admin",
+    # Reading the module catalogue. The weakest admin gate with NO content
+    # filter behind it, which is the one combination the comment above says is
+    # indefensible — and it is defensible here for a different reason: there is
+    # nothing to filter. The rows are a name, a description, and whether the
+    # institution has the module; showing an administrator a product they have
+    # not bought is the product decision, not a leak. What would make it a leak
+    # is a route becoming reachable by being listed, and none does —
+    # `app.py` mounts `registry.active()`, and `tests/modules/test_modules_api.
+    # py::test_a_module_that_is_only_available_still_404s_at_its_endpoints`
+    # holds that.
+    "api/admin/modules.py:catalog_router": "require_any_module_admin",
     # IRB Review's own content.
     "api/admin/documents.py:router": "require_module_admin",
     "api/admin/kb.py:router": "require_module_admin",

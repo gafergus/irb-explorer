@@ -127,7 +127,7 @@ It goes back to the SMEs as a decision to revisit, not a bug;
 Access is gated **once per router** rather than once per route: three
 declarations (`require_module_member` / `require_module_admin` /
 `require_any_module_admin` / `require_system_admin` / `require_super_admin`,
-all factories) now cover **71** route decorators, replacing 20 per-route
+all factories) now cover **74** route decorators, replacing 20 per-route
 gates. 404 vs 403 divides on knowledge — no role in a module hides the
 module, analyst-in-the-module gets a 403; a **system admin** (§16.6) sees
 neither, because the waterfall means there is no module they cannot
@@ -1920,22 +1920,24 @@ is not a secret from somebody who has an account here.
 
 **20** per-route `Depends(require_admin)` parameters were deleted from
 `src/api/admin/` for this, replaced by **three** router-level declarations
-that now cover **71** route decorators between them (two declarations and 64
+that now cover **74** route decorators between them (two declarations and 64
 routes until the system-admin tier landed — see §16.2a; `api/admin/
-modules.py`, the surface that switches a module on, added the last four).
+modules.py`, the surface that switches a module on, added four, and its
+install/uninstall/catalog-refresh work added three more on 2026-09-05).
 
-*How that 71 is counted*, because it has been wrong four times — the
-near-miss is 66, and the reason is below:
+*How that 74 is counted*, because it has been wrong four times — the
+near-miss is 72, and the reason is below:
 
 ```
 grep -hcE '^@[A-Za-z_0-9]*router\.(get|post|put|patch|delete)\(' \
   src/api/admin/*.py | awk '{s+=$1} END {print s}'
 ```
 
-The character class is the whole trick. `kb.py` declares its second router as
-`_context_router` and decorates one route with `@_context_router.get(...)`, so
-a pattern written `@router\.` or `@(router|context_router)\.` — both of which
-look obviously right — misses exactly one route and yields 66.
+The character class is the whole trick. Two routers here are not named plain
+`router`: `kb.py` declares its second as `_context_router`, and `modules.py`
+declares `catalog_router` for the one read any administrator may make. A
+pattern written `@router\.` — which looks obviously right — misses exactly
+those two routes and yields 72.
 `tests/auth/test_route_count.py` runs this count and fails if it and this
 number disagree, so a fifth wrong figure is a test failure rather than a
 document nobody re-derives.

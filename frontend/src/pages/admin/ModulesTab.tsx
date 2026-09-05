@@ -1,26 +1,30 @@
 /**
  * Admin -> Setup -> Modules.
  *
- * **Two facts, two columns.** A module runs when its code is present AND an
- * entitlement says yes, and those fail independently: a container operator can
- * switch Consent on before deploying the image that carries it, and a customer
- * can have every module's code on disk having bought one. An operator
- * debugging "why is Consent missing" needs to know which of the two is false,
- * because the fixes are a deployment and a click. One combined "Active /
- * Inactive" badge is exactly what would hide that, which is why this screen
- * refuses to compute one.
+ * **Three facts, three columns.** A module runs when its code is present AND
+ * an entitlement says yes; a third fact — whether this institution has the
+ * module at all — is now shown beside them. All three fail independently and
+ * have three different fixes: a deployment, a click, and a purchase order. One
+ * combined "Active / Inactive" badge is exactly what would hide that, which is
+ * why this screen refuses to compute one.
+ *
+ * **Modules the institution does not have are listed on purpose.** That is a
+ * reversal (2026-09-05): the list used to be system-admin-only precisely
+ * because it revealed what had been bought, and the product decision is that
+ * showing what has NOT been bought is the point. Being listed is not access —
+ * an unentitled module is not mounted and its endpoints 404 — so the row for a
+ * module they do not own offers nothing but its name and what it is.
  *
  * **Enable is disabled when no code is present.** Not because the server would
  * accept it — it answers 422, `activate` refuses a module it cannot find — but
  * because offering a control whose only outcome is an error message is a worse
  * way to say "this is not deployed" than saying it.
  *
- * **There is no Remove button for a bundled module.** `uninstall` deletes an
- * installed pack's directory; a bundled module's code ships inside the release
- * and is still there afterwards, so the operation would report a removal that
- * did not happen. The server refuses it with 409 (that refusal is the control;
- * this is the courtesy), and both modules are bundled today — so the row says
- * so in words rather than offering a button that always fails.
+ * **Download is offered only when the catalog pins a checksum.** A module is
+ * executable code, so the server refuses an unpinned URL install outright; a
+ * button that could only ever produce that refusal is not a feature. The
+ * offline path — an archive the administrator already has — is always there,
+ * because somebody carried that file here themselves.
  *
  * **Routes follow at the next restart, and the screen says so.** `app.py`
  * mounts `registry.active()` once at construction, because discovery imports
@@ -29,6 +33,7 @@
  * broken.
  */
 
+import { useRef } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -40,25 +45,64 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { useAdminModules, useSetModuleEnabled } from "@/api/modules";
+import {
+  type ModuleState,
+  useAdminModules,
+  useInstallModule,
+  useRefreshModuleCatalog,
+  useSetModuleEnabled,
+  useUninstallModule,
+} from "@/api/modules";
+
+function say(err: unknown) {
+  toast.error(String(err instanceof Error ? err.message : err));
+}
 
 export function ModulesTab() {
   const modulesQ = useAdminModules();
   const setEnabled = useSetModuleEnabled();
+  const install = useInstallModule();
+  const remove = useUninstallModule();
+  const refresh = useRefreshModuleCatalog();
+  const uploadFor = useRef<Record<string, HTMLInputElement | null>>({});
   const modules = modulesQ.data ?? [];
+  const busy = setEnabled.isPending || install.isPending || remove.isPending;
 
-  async function toggle(id: string, enabled: boolean, name: string) {
+  async function toggle(m: ModuleState) {
+    const enabled = !m.enabled;
     try {
-      const result = await setEnabled.mutateAsync({ id, enabled });
+      const result = await setEnabled.mutateAsync({ id: m.id, enabled });
       toast.success(
         result.restart_required
-          ? `${name} ${enabled ? "enabled" : "disabled"} — restart the server to ${
+          ? `${m.display_name} ${enabled ? "enabled" : "disabled"} — restart the server to ${
               enabled ? "mount" : "unmount"
             } its routes.`
-          : `${name} was already ${enabled ? "enabled" : "disabled"}.`,
+          : `${m.display_name} was already ${enabled ? "enabled" : "disabled"}.`,
       );
     } catch (err) {
-      toast.error(String(err instanceof Error ? err.message : err));
+      say(err);
+    }
+  }
+
+  async function doInstall(m: ModuleState, file?: File) {
+    try {
+      await install.mutateAsync({ id: m.id, file });
+      toast.success(
+        `${m.display_name} installed and switched on — restart the server to mount its routes.`,
+      );
+    } catch (err) {
+      say(err);
+    }
+  }
+
+  async function doRemove(m: ModuleState) {
+    try {
+      await remove.mutateAsync(m.id);
+      toast.success(
+        `${m.display_name} removed. Its data is untouched — switching it on again resumes where it left off.`,
+      );
+    } catch (err) {
+      say(err);
     }
   }
 
@@ -67,11 +111,11 @@ export function ModulesTab() {
       <CardHeader>
         <CardTitle>Modules</CardTitle>
         <CardDescription>
-          Which products this installation runs. A module runs only when its
-          code is present <em>and</em> it is switched on — the two columns
-          below are those two facts, and either can be the reason a module is
-          missing. Changes to what is switched on take effect when the server
-          restarts.
+          Every product that exists, including the ones this institution does
+          not have. A module runs only when its code is present <em>and</em> it
+          is switched on — the columns below are those facts, separately, and
+          any of them can be the reason a module is missing. Changes take
+          effect when the server restarts.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -80,26 +124,44 @@ export function ModulesTab() {
             Couldn't read the module list: {String(modulesQ.error)}
           </p>
         )}
+        <div className="mb-3 flex justify-end">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={refresh.isPending}
+            onClick={async () => {
+              try {
+                const r = await refresh.mutateAsync();
+                toast.success(`Catalog refreshed — ${r.module_count} modules.`);
+              } catch (err) {
+                say(err);
+              }
+            }}
+          >
+            Refresh catalog
+          </Button>
+        </div>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b text-left text-muted-foreground">
               <th className="py-2 font-medium">Module</th>
               <th className="py-2 font-medium">Code</th>
               <th className="py-2 font-medium">Switched on</th>
+              <th className="py-2 font-medium">Availability</th>
               <th className="py-2 font-medium">Version</th>
               <th className="py-2 font-medium sr-only">Action</th>
             </tr>
           </thead>
           <tbody>
             {modules.map((m) => (
-              <tr key={m.id} className="border-b last:border-0">
+              <tr key={m.id} className="border-b last:border-0 align-top">
                 <td className="py-3">
                   <div className="font-medium">{m.display_name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {m.bundled
-                      ? "Ships with this release — its code is removed by updating the release, not from here."
-                      : "Installed as a pack."}
-                  </div>
+                  {m.description && (
+                    <div className="max-w-md text-xs text-muted-foreground">
+                      {m.description}
+                    </div>
+                  )}
                 </td>
                 <td className="py-3" data-testid={`${m.id}-installed`}>
                   <Badge variant={m.installed ? "pass" : "outline"}>
@@ -111,26 +173,74 @@ export function ModulesTab() {
                     {m.enabled ? "On" : "Off"}
                   </Badge>
                 </td>
+                <td className="py-3" data-testid={`${m.id}-availability`}>
+                  <Badge variant={m.availability === "owned" ? "neutral" : "outline"}>
+                    {m.availability === "owned" ? "Owned" : "Available"}
+                  </Badge>
+                </td>
                 <td className="py-3 text-muted-foreground">{m.version ?? "—"}</td>
-                <td className="py-3 text-right">
-                  <Button
-                    size="sm"
-                    variant={m.enabled ? "outline" : "default"}
-                    // Not merely cosmetic: with no code present the server
-                    // answers 422, and an error message is a poor way to say
-                    // "nobody deployed this".
-                    disabled={
-                      (!m.installed && !m.enabled) || setEnabled.isPending
-                    }
-                    title={
-                      !m.installed && !m.enabled
-                        ? `${m.display_name} cannot be switched on until its code is deployed.`
-                        : undefined
-                    }
-                    onClick={() => toggle(m.id, !m.enabled, m.display_name)}
-                  >
-                    {m.enabled ? "Disable" : "Enable"}
-                  </Button>
+                <td className="py-3">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button
+                      size="sm"
+                      variant={m.enabled ? "outline" : "default"}
+                      // Not merely cosmetic: with no code present the server
+                      // answers 422, and an error message is a poor way to say
+                      // "nobody deployed this".
+                      disabled={(!m.installed && !m.enabled) || busy}
+                      title={
+                        !m.installed && !m.enabled
+                          ? `${m.display_name} cannot be switched on until its code is deployed.`
+                          : undefined
+                      }
+                      onClick={() => toggle(m)}
+                    >
+                      {m.enabled ? "Disable" : "Enable"}
+                    </Button>
+                    {m.url_installable && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => doInstall(m)}
+                      >
+                        Download
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => uploadFor.current[m.id]?.click()}
+                    >
+                      Install from file
+                    </Button>
+                    <input
+                      type="file"
+                      className="hidden"
+                      aria-label={`Install ${m.display_name} from a pack file`}
+                      title={`Install ${m.display_name} from a pack file`}
+                      ref={(el) => {
+                        uploadFor.current[m.id] = el;
+                      }}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (file) void doInstall(m, file);
+                      }}
+                    />
+                    {m.installed && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        title={`Remove ${m.display_name}. Its data stays; switching it on again resumes.`}
+                        onClick={() => doRemove(m)}
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
