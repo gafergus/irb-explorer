@@ -8,7 +8,9 @@ Layers:
   /api/* route, plus the scoped gate factories a router declares once:
   `require_module_member(m)`, `require_module_admin(m)`,
   `require_any_module_admin()`, `require_system_admin()` and
-  `require_super_admin()`. When
+  `require_super_admin()` — the last of which is declared and gates no route
+  yet (see its docstring; the vendor privilege is real, the surface it would
+  guard is a product decision nobody has made). When
   `Settings.auth_enabled` is False (only `make dev`), the deps short-
   circuit to a stub dev user.
 - src/auth/roles.py holds `Module` / `ModuleRole` and answers which roles a

@@ -485,3 +485,45 @@ def test_using_vendor_access_is_recorded_with_what_it_reached():
             )
         ).one()
     assert row.payload == {"path": "/vendor-only", "method": "GET"}
+
+
+def test_the_vendor_tier_gates_no_route_yet():
+    """`require_super_admin` is declared and mounted on nothing, and that is
+    the honest state of it as of 2026-09-05.
+
+    Pinned rather than left implicit because three docstrings described it as
+    though a live grant conferred access — including
+    `auth.roles.LastSystemAdminError`, which offered it as the recovery path
+    from a lost system administrator. It cannot be: nothing consults the
+    privilege, and `api/admin/vendor.py` is itself gated on
+    `require_system_admin`, so an install with no system administrator cannot
+    issue a grant either.
+
+    This test is the tripwire on the product decision, not a preference. When
+    somebody wires the vendor tier to the install-wide setup and diagnostics
+    surface it was designed for, this fails, and the fix is to delete it
+    *and* the "declared, not yet load-bearing" paragraphs it guards. A green
+    suite must never be compatible with both stories.
+
+    Mutation: add `dependencies=[Depends(require_super_admin())]` to any
+    router under `src/api/`. The name appears in a mounted file and this
+    fails.
+    """
+    # AST, not a substring: `api/admin/modules.py` names the factory in prose
+    # to argue that it would be the WRONG gate there, and a grep cannot tell
+    # that sentence from a mount.
+    mounted = sorted(
+        str(p.relative_to(SRC))
+        for p, text in _sources()
+        if any(
+            isinstance(n, ast.Name) and n.id == "require_super_admin"
+            for n in ast.walk(ast.parse(text))
+        )
+    )
+    assert mounted == [], (
+        "require_super_admin now gates a route. That is a product decision "
+        "about what a vendor may reach on a live install — if it was made "
+        "deliberately, delete this test and the 'declared, not yet "
+        "load-bearing' notes in auth/dependency.py and auth/roles.py that it "
+        f"guards. Mounted in: {mounted}"
+    )

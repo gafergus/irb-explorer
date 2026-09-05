@@ -473,6 +473,31 @@ def require_super_admin():
 
     The `_used` event is the one a security reviewer cares about: it says
     vendor access was not merely available but exercised, and on what.
+
+    **DECLARED, NOT YET LOAD-BEARING — and say so rather than imply
+    otherwise.** As of 2026-09-05 this factory gates no route. The whole
+    grant/revoke machinery underneath it is real and tested
+    (`api/admin/vendor.py`, `super_admin_grants`, the expiry, the audit
+    trail), but nothing consults the resulting privilege, so a live grant
+    buys its holder no access and `auth.superadmin_used` cannot fire outside
+    `tests/auth/test_router_scoping.py`. Three consequences worth writing
+    down, because each was asserted somewhere as though it were false:
+
+    - A `super_admin_grants` row is a record of an institution's *decision*
+      to admit the vendor, not an access change. Revoking it takes nothing
+      away that was granted.
+    - It is **not** a recovery path from a lost system administrator. See
+      `auth.roles.LastSystemAdminError`, which used to claim it was.
+    - Every install-wide surface that exists today deliberately wants
+      :func:`require_system_admin` instead, and `api/admin/modules.py` argues
+      the point at its head: an institution must not need the vendor on the
+      phone to switch on a product it bought.
+
+    Wiring it is a product decision about what the vendor may see on a live
+    install, not a gap to be closed by picking a route. Until that decision
+    is made, `tests/auth/test_router_scoping.py::
+    test_the_vendor_tier_gates_no_route_yet` pins the emptiness so that
+    mounting one is a deliberate act with a failing test attached.
     """
 
     def _dep(
