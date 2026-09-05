@@ -1,4 +1,4 @@
-# IRB Explorer
+# VIA
 
 Deterministic 6-stage pre-review pipeline for IRB submissions: parse,
 de-identify, run jurisdictional gates, classify the review pathway, walk
@@ -299,8 +299,8 @@ This builds **both arches concurrently**, and for each one:
 staple the app → build the `.dmg` → codesign + notarize + staple the
 `.dmg`**, then copies the two finished images to `~/Desktop`:
 
-- `IRB Explorer (Apple Silicon).dmg`
-- `IRB Explorer (Intel).dmg`
+- `VIA (Apple Silicon).dmg`
+- `VIA (Intel).dmg`
 
 arm64 is the **priority build**: if the Intel build fails, arm64 still
 finishes and ships, and the script exits non-zero only if *arm64* failed.
@@ -336,8 +336,8 @@ release script and runnable standalone (both honor `APP_PATH`):
 Run a single arch's app steps by hand:
 
 ```bash
-APP_PATH="dist/IRB Explorer.app" bash scripts/sign_app.sh        # → Authority=Developer ID Application…, flags=0x10000(runtime)
-APP_PATH="dist/IRB Explorer.app" bash scripts/notarize_app.sh    # → status: Accepted; "The staple and validate action worked!"
+APP_PATH="dist/VIA.app" bash scripts/sign_app.sh        # → Authority=Developer ID Application…, flags=0x10000(runtime)
+APP_PATH="dist/VIA.app" bash scripts/notarize_app.sh    # → status: Accepted; "The staple and validate action worked!"
 ```
 
 **One-time setup** (paid Apple Developer account, Developer ID cert set to
@@ -348,7 +348,7 @@ named `irb-notary`) plus every gotcha we've hit lives in
 
 > **Forgot the app's admin password?** It's a local account created at
 > first-run setup (not the demo `demo` credential). Reset it with:
-> `"/Applications/IRB Explorer.app/Contents/MacOS/IRB Explorer" --reset-admin`
+> `"/Applications/VIA.app/Contents/MacOS/VIA" --reset-admin`
 > then relaunch — first-run setup reappears.
 
 ## Layout

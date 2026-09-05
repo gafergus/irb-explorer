@@ -1348,7 +1348,7 @@ Create `evals/README.md`:
 ```markdown
 # Evals
 
-SME-reviewable test cases that exercise IRB Explorer behavior end-to-end.
+SME-reviewable test cases that exercise VIA behavior end-to-end.
 Unlike unit tests under `tests/`, eval cases are YAML the SME can read
 and amend without touching Python.
 
@@ -2789,7 +2789,7 @@ export default function DashboardPage() {
     <div className="mx-auto max-w-5xl p-8">
       <header className="mb-8 flex items-baseline justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">IRB Explorer</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">VIA</h1>
           <p className="text-sm text-muted-foreground">
             6-stage advisory pipeline · v0.3
           </p>

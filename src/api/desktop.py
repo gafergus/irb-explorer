@@ -95,7 +95,7 @@ def configure(payload: dict = Body(...)) -> JSONResponse:
 
 
 _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
-<title>Set up IRB Explorer</title>
+<title>Set up VIA</title>
 <style>
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }

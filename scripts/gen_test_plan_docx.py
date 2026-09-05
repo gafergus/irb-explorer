@@ -1,4 +1,4 @@
-"""Generate the IRB Explorer desktop-app test plan as a .docx.
+"""Generate the VIA desktop-app test plan as a .docx.
 
     PYTHONPATH=src .venv/bin/python scripts/gen_test_plan_docx.py
 
@@ -70,7 +70,7 @@ def main() -> None:
     doc = Document()
 
     # Title
-    t = doc.add_heading("IRB Explorer — Desktop App Test Plan", 0)
+    t = doc.add_heading("VIA — Desktop App Test Plan", 0)
     t.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -81,8 +81,8 @@ def main() -> None:
 
     # 1. Scope
     h(doc, "1. Scope & objectives", 1)
-    para(doc, "This plan validates the packaged IRB Explorer desktop application "
-              "(IRB Explorer.dmg) from install through the complete six-stage review "
+    para(doc, "This plan validates the packaged VIA desktop application "
+              "(VIA.dmg) from install through the complete six-stage review "
               "workflow, using four synthetic IRB submissions. It exercises every built "
               "stage — Intake, Jurisdictional, Triage, Review, and Determination "
               "(including the Contingent PI-revision loop) — plus the admin surfaces "
@@ -96,7 +96,7 @@ def main() -> None:
     # 2. Environment
     h(doc, "2. Environment & preconditions", 1)
     steps_table(doc, [
-        ("E1", "macOS (Apple Silicon), IRB Explorer.dmg", "Signed + notarized; opens with no Gatekeeper warning"),
+        ("E1", "macOS (Apple Silicon), VIA.dmg", "Signed + notarized; opens with no Gatekeeper warning"),
         ("E2", "Anthropic API key", "Required for the LLM stages (jurisdictional, triage, review). Offline mode runs de-identification only."),
         ("E3", "Docling ML pack (docling-parser-pack.tar.gz)", "Installed via Admin → Components → Install from file. Required for document parsing / de-identification."),
         ("E4", f"Test documents at {DOCS}", "Four complete submission sets (see §3)"),
@@ -120,7 +120,7 @@ def main() -> None:
     h(doc, "4. Test cases", 1)
 
     case(doc, "TC-00", "Install & first-run setup", "Verify Gatekeeper, the two-step setup, and the self-closing admin creation.", None, [
-        ("0.1", "Open IRB Explorer.dmg; drag app to Applications; launch", "No Gatekeeper warning (Notarized Developer ID). App window opens."),
+        ("0.1", "Open VIA.dmg; drag app to Applications; launch", "No Gatekeeper warning (Notarized Developer ID). App window opens."),
         ("0.2", "Setup step 1 — create admin username + password", "Nothing pre-filled; no default account ships. Account is created as admin."),
         ("0.3", "Setup step 2 — paste Anthropic key (or choose Offline)", "Accepted; key stored on this Mac only (0600). Invalid key format rejected."),
         ("0.4", "Land in the app", "Signed in as admin; Dashboard renders; Admin + Docs reachable."),

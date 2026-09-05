@@ -41,7 +41,7 @@ from resources import resource_root
 #: Resolved through `resource_root()` for the same reason `modules/migrate.py`
 #: resolves the shared `_alembic` env that way: alembic reads version scripts
 #: off the filesystem, and in the frozen `.app` this package lives inside the
-#: PYZ archive where `__file__` names no real directory. `IRB Explorer.spec`
+#: PYZ archive where `__file__` names no real directory. `VIA.spec`
 #: therefore carries a `datas` entry for this directory, and
 #: `tests/modules/test_consent_shell.py` holds the two together — without the
 #: entry, activating Consent works in dev and fails only in the signed,

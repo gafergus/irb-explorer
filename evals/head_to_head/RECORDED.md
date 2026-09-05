@@ -58,5 +58,5 @@ Kept here because a comparison the author controls has to be checkable.
   gateway, so they score 1 on the two auditability properties that come from
   the harness rather than from the system. Denying them those and then counting
   it against them would be dishonest.
-- **The report shows losses.** If a baseline beats IRB Explorer on a metric,
+- **The report shows losses.** If a baseline beats VIA on a metric,
   the table says so. Anyone evaluating this professionally will check.

@@ -1459,7 +1459,7 @@ def _footer(doc) -> None:
     for section in doc.sections:
         para = section.footer.paragraphs[0]
         para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        run = para.add_run("IRB Explorer — open questions for subject-matter review")
+        run = para.add_run("VIA — open questions for subject-matter review")
         run.font.size = Pt(8)
         run.font.color.rgb = MUTED
         run.font.name = BODY_FONT

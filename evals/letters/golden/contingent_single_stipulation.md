@@ -60,7 +60,7 @@ Casey Morgan
 
 ---
 
-*This contingent-approval letter was prepared by the IRB Explorer
+*This contingent-approval letter was prepared by the VIA
 pre-review system and confirmed by the named analyst. Submission
 `0ec8c49b` received contingent approval on June 15, 2026
 under the Expedited pathway. 1 stipulations

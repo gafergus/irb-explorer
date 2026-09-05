@@ -116,7 +116,7 @@ branch):
   uvicorn-in-thread + WKWebView window + auto-migrate + per-user data dir,
   local single-user mode, first-run Anthropic-key/offline setup
   (`src/api/desktop.py`), back/forward nav. `resource_root()` for frozen-bundle
-  paths; signed + notarized `.dmg` pipeline (`IRB Explorer.spec`,
+  paths; signed + notarized `.dmg` pipeline (`VIA.spec`,
   `entitlements.plist`). numpy k-means replaced sklearn in the branding palette.
 - **ML packs** — `src/mlpacks/` + `corpus/ml_packs.yaml`: optional heavy ML
   components install on demand outside the bundle (SHA-256 verify, safe

@@ -100,7 +100,7 @@ export function renderImageSlide({ crumb, title, imageDataUri, caption }) {
     .caption { font-size: 18px; color: #9aa7b4; }
   `;
   const body =
-    topbar(crumb || "IRB Explorer", "demo") +
+    topbar(crumb || "VIA", "demo") +
     `<div class="stage img-stage">
       ${title ? `<div class="img-title">${esc(title)}</div>` : ""}
       <div class="img-wrap"><img src="${imageDataUri}"></div>

@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for the IRB Explorer standalone macOS .app (Phase-0 POC).
+"""PyInstaller spec for the VIA standalone macOS .app (Phase-0 POC).
 
 Excludes the heavy torch/Docling parse stack (~800 MB) — parsing is lazy and
 gets replaced by the lightweight parser in the slimming phase — while keeping
@@ -191,7 +191,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="IRB Explorer",
+    name="VIA",
     debug=False,
     strip=False,
     upx=False,
@@ -204,16 +204,20 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="IRB Explorer",
+    name="VIA",
 )
 app = BUNDLE(
     coll,
-    name="IRB Explorer.app",
+    name="VIA.app",
     icon=None,
+    # NOT renamed with the product. macOS keys code-signing identity, the
+    # notarization ticket and TCC grants (the microphone permission the user
+    # already granted) to this string; changing it makes VIA a different app
+    # to the OS and silently re-prompts for everything.
     bundle_identifier="com.irbexplorer.desktop",
     info_plist={
-        "CFBundleName": "IRB Explorer",
-        "CFBundleDisplayName": "IRB Explorer",
+        "CFBundleName": "VIA",
+        "CFBundleDisplayName": "VIA — Virtual IRB Assistant",
         "CFBundleShortVersionString": "0.3.0",
         "CFBundleVersion": "0.3.0",
         "NSHighResolutionCapable": True,
@@ -223,7 +227,7 @@ app = BUNDLE(
         # the mic button. Required alongside the audio-input entitlement, or
         # getUserMedia() fails silently in WKWebView.
         "NSMicrophoneUsageDescription": (
-            "IRB Explorer uses the microphone only when you choose to dictate "
+            "VIA uses the microphone only when you choose to dictate "
             "feedback. Speech is transcribed on this machine; no audio is "
             "stored or sent anywhere."
         ),

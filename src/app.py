@@ -142,7 +142,7 @@ def create_app() -> FastAPI:
     except Exception:  # noqa: BLE001 — never block startup on pack activation
         log.warning("ML pack activation failed; packs stay inactive", exc_info=True)
 
-    app = FastAPI(title="IRB Explorer", version="0.3.0")
+    app = FastAPI(title="VIA — Virtual IRB Assistant", version="0.3.0")
 
     # First thing on the request, before any route and before Starlette spools
     # an upload to disk. `modules/pack.py::write_capped` caps what the module

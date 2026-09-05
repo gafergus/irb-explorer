@@ -625,7 +625,7 @@ def readme(title: str, review_type: str, rows: list[tuple[str, str, str]]) -> st
     lines = [f"# {title}\n",
              f"**Review pathway:** {review_type}\n",
              "Synthetic IRB submission set with **fake PHI** for testing. Upload each file to a new "
-             "Study in IRB Explorer and choose the matching **Document Kind** shown below.\n",
+             "Study in VIA and choose the matching **Document Kind** shown below.\n",
              "| File | Upload as Document Kind | Notes |",
              "|------|-------------------------|-------|"]
     for fname, kind, note in rows:
@@ -700,7 +700,7 @@ def main() -> None:
         "Contingent determination and PI letter.\n")
 
     (OUT / "README.md").write_text(
-        "# IRB Explorer — Test Document Sets\n\n"
+        "# VIA — Test Document Sets\n\n"
         "Four synthetic IRB submission packages for testing:\n\n"
         "1. **Exempt** — anonymous study-habits survey (minimal PHI).\n"
         "2. **Expedited** — retrospective chart review + interviews (contains PHI).\n"

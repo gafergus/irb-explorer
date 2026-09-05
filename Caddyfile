@@ -1,4 +1,4 @@
-# IRB Explorer — Caddy reverse-proxy config.
+# VIA — Caddy reverse-proxy config.
 #
 # - Lets Encrypt is on by default; APP_HOSTNAME must resolve publicly for
 #   ACME to succeed. For internal-CA / wildcard-cert deployments, replace

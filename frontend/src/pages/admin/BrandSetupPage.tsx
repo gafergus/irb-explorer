@@ -320,7 +320,7 @@ export function PreviewAndConfirmPanel({
     <Card className="p-4">
       <h2 className="font-medium mb-2">Live preview</h2>
       <p className="text-sm text-muted-foreground mb-3">
-        Open any other tab in IRB Explorer to see the kit applied. Confirm
+        Open any other tab in VIA to see the kit applied. Confirm
         when ready — the active brand kit flips atomically.
       </p>
       <Button onClick={() => confirmMutation.mutate()} disabled={confirmMutation.isPending}>

@@ -161,7 +161,7 @@ export function AppShell() {
         <div className="flex h-14 items-center gap-4 px-4 sm:px-6">
           <Link to="/" className="flex items-baseline gap-2">
             <span className="font-heading text-base font-semibold tracking-tight">
-              IRB Explorer
+              VIA
             </span>
           </Link>
 

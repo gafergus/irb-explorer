@@ -94,7 +94,7 @@ Sincerely,
 
 ---
 
-*This determination letter was prepared by the IRB Explorer pre-review
+*This determination letter was prepared by the VIA pre-review
 system and confirmed by the named analyst. Submission `{{ submission_id }}`
 was {{ outcome }} on {{ determination_date }} under the {{ pathway }}
 pathway.*

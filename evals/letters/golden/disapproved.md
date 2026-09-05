@@ -52,7 +52,7 @@ Casey Morgan
 
 ---
 
-*This determination letter was prepared by the IRB Explorer pre-review
+*This determination letter was prepared by the VIA pre-review
 system and confirmed by the named analyst. Submission `7ca15017`
 was disapproved on June 15, 2026 under the Full Board (Convened)
 pathway.*

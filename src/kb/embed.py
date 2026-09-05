@@ -5,7 +5,7 @@
 The model is ``bge-small-en-v1.5`` (384-dim) running on ONNX Runtime, shipped
 as an ML pack. ``onnxruntime`` and ``tokenizers`` both publish macOS wheels for
 arm64 and x86_64 and pull no torch; sentence-transformers would drag in ~800 MB
-of torch that ``IRB Explorer.spec`` excludes on purpose, and would be
+of torch that ``VIA.spec`` excludes on purpose, and would be
 arm64-only.
 
 A remote embedding API through the existing gateway was considered and

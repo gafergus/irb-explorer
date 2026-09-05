@@ -267,10 +267,10 @@ def render_pdf(
         )
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
-        buffer, pagesize=letter, title="IRB Explorer — Audit Trail"
+        buffer, pagesize=letter, title="VIA — Audit Trail"
     )
     styles = getSampleStyleSheet()
-    story = [Paragraph("IRB Explorer — Audit Trail", styles["Title"])]
+    story = [Paragraph("VIA — Audit Trail", styles["Title"])]
 
     # Only the <b> and <br/> here are markup; the manifest's own keys and
     # values are escaped, because `filter` interpolates analyst-typed text

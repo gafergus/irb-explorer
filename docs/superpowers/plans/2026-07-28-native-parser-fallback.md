@@ -16,7 +16,7 @@
 - Run tests with `PYTHONPATH=src .venv/bin/python -m pytest`.
 - Settings are read and written **only** through `settings/store.py` (`get_group` / `set_group`) — never by touching the `app_settings` table.
 - Binary test fixtures are gitignored: tests **synthesise** their PDFs/DOCX inputs at runtime. Never add a committed binary fixture.
-- New dependencies must be **bundled** in the app: added to `hiddenimports`, and never to `excludes` in `IRB Explorer.spec`.
+- New dependencies must be **bundled** in the app: added to `hiddenimports`, and never to `excludes` in `VIA.spec`.
 - `ParsedDocument`, `Section`, and `Table` already exist in `src/parsing/docling_parser.py` and are **not** modified — the native backend produces the same shapes.
 - Vocabulary discipline: *minimal risk*, *greater than minimal risk*, *RNI*. Never *no risk* / *high risk* / *Adverse Event*.
 
@@ -26,7 +26,7 @@
 
 **Files:**
 - Modify: `pyproject.toml` (dependency list)
-- Modify: `IRB Explorer.spec` (hiddenimports)
+- Modify: `VIA.spec` (hiddenimports)
 - Test: `tests/test_pyinstaller_spec.py`
 
 **Interfaces:**
@@ -47,7 +47,7 @@ def test_native_parser_packages_are_bundled_not_excluded():
 
 
 def test_native_parser_packages_are_collected():
-    spec_text = Path("IRB Explorer.spec").read_text()
+    spec_text = Path("VIA.spec").read_text()
     for pkg in ("pdfplumber", "pypdfium2", "ocrmac", "docx"):
         assert pkg in spec_text, f"{pkg} must be named in the spec's collect list"
 ```
@@ -72,7 +72,7 @@ In `pyproject.toml`, add to the `dependencies` list (keep alphabetical placement
 
 - [ ] **Step 4: Add them to the frozen bundle**
 
-In `IRB Explorer.spec`, find the existing list of packages passed to `collect_submodules` (the loop that appends to `hiddenimports` around the `spacy` / `en_core_web_sm` block) and add the four packages:
+In `VIA.spec`, find the existing list of packages passed to `collect_submodules` (the loop that appends to `hiddenimports` around the `spacy` / `en_core_web_sm` block) and add the four packages:
 
 ```python
     "pdfplumber", "pdfminer", "pypdfium2", "ocrmac", "docx",
@@ -114,7 +114,7 @@ Expected: PASS
 - [ ] **Step 8: Commit**
 
 ```bash
-git add pyproject.toml "IRB Explorer.spec" tests/test_pyinstaller_spec.py
+git add pyproject.toml "VIA.spec" tests/test_pyinstaller_spec.py
 git commit -m "build(parsing): bundle pdfplumber/pypdfium2/ocrmac/python-docx"
 ```
 

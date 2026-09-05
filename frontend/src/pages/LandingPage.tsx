@@ -166,7 +166,7 @@ export default function LandingPage() {
       <header className="relative z-20 border-b border-border/60 backdrop-blur-sm">
         <nav className="mx-auto flex h-16 max-w-6xl items-center gap-8 px-6">
           <span className="font-heading text-lg font-semibold tracking-tight">
-            IRB Explorer
+            VIA
           </span>
           <ul className="hidden items-center gap-6 text-sm text-muted-foreground md:flex">
             <li><a className="transition-colors hover:text-foreground" href="#pipeline">The pipeline</a></li>

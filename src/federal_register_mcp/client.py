@@ -9,7 +9,7 @@ same publisher (1102tools), same invocation shape, same retry policy.
 
 The Anthropic Messages API never sees these wrappers. Keeping that boundary
 intact is a hard constraint. `federal_register_mcp` is excluded from the
-PyInstaller bundle (IRB Explorer.spec) and never ships in the desktop app.
+PyInstaller bundle (VIA.spec) and never ships in the desktop app.
 """
 
 from __future__ import annotations

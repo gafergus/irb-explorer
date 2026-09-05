@@ -1,4 +1,4 @@
-"""IRB Explorer.spec — the Anthropic key must never ship inside the .dmg.
+"""VIA.spec — the Anthropic key must never ship inside the .dmg.
 
 Static AST checks against the spec file's literal `datas` and `excludes`
 lists, rather than exec'ing the spec (which requires PyInstaller's runtime
@@ -14,7 +14,7 @@ import ast
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SPEC_FILE = REPO_ROOT / "IRB Explorer.spec"
+SPEC_FILE = REPO_ROOT / "VIA.spec"
 
 
 def _literal_list(name: str) -> list:
@@ -72,5 +72,5 @@ def test_microphone_entitlement_and_usage_description_are_present():
         "entitlements.plist is missing the microphone entitlement"
     )
     assert "NSMicrophoneUsageDescription" in SPEC_FILE.read_text(), (
-        "IRB Explorer.spec info_plist is missing NSMicrophoneUsageDescription"
+        "VIA.spec info_plist is missing NSMicrophoneUsageDescription"
     )

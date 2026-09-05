@@ -8,7 +8,8 @@ This is the process the packaged ``.app`` launches. It runs in **local
 single-user mode** (``AUTH_MODE=local`` → username/password sign-in, first
 user created is always admin — see src/auth/local.py), serves the frontend
 from FastAPI, and keeps all state under
-``~/Library/Application Support/IRB Explorer/`` — outside any read-only bundle.
+``~/Library/Application Support/IRB Explorer/`` — outside any read-only
+bundle. That directory keeps its pre-rename name on purpose; see ``DATA_DIR_NAME``.
 
 Run with ``--reset-admin`` to clear the local admin account and all sessions
 (e.g. a forgotten password) so the first-run setup screen reappears.
@@ -24,7 +25,18 @@ import time
 import urllib.request
 from pathlib import Path
 
-APP_NAME = "IRB Explorer"
+#: What the user reads: window title, and the name in every message we print.
+APP_NAME = "VIA — Virtual IRB Assistant"
+
+#: What the data directory is called on disk, which is NOT the product name and
+#: must not follow it. The product was renamed to VIA in 2026-09; every install
+#: that predates the rename keeps its database, Fernet key, Anthropic key, ML
+#: packs and module packs under ``~/Library/Application Support/IRB Explorer/``.
+#: Renaming this constant would point a familiar-looking app at an empty
+#: directory and silently strand all of it, so the old name stays as a storage
+#: identifier. `mlpacks/paths.py` and `modules/registry.py` spell the same
+#: literal for the same reason.
+DATA_DIR_NAME = "IRB Explorer"
 
 # Injected into the WKWebView to provide Back/Forward the native window lacks.
 # Height of the injected navigation strip, in CSS pixels. The app's own
@@ -119,7 +131,7 @@ def app_support_dir() -> Path:
     """Per-user, writable data directory (never inside the signed bundle)."""
     override = os.environ.get("IRB_DATA_DIR")
     base = Path(override) if override else (
-        Path.home() / "Library" / "Application Support" / APP_NAME
+        Path.home() / "Library" / "Application Support" / DATA_DIR_NAME
     )
     base.mkdir(parents=True, exist_ok=True)
     return base
@@ -253,7 +265,7 @@ def _reset_admin(data_dir: Path) -> int:
     """Clear the local admin account + all sessions so /setup reappears.
 
     Recovery path for a forgotten desktop password: quit the app, run
-    ``"IRB Explorer.app/Contents/MacOS/IRB Explorer" --reset-admin``, relaunch.
+    ``"VIA.app/Contents/MacOS/VIA" --reset-admin``, relaunch.
 
     Deletes in FK order: ``user_sessions``, then ``super_admin_grants``,
     ``system_admins`` (migration 0029) and ``user_module_roles``
@@ -306,7 +318,7 @@ def _reset_admin(data_dir: Path) -> int:
         session.execute(delete(UserModuleRole))
         session.execute(delete(User))
         session.commit()
-    print(f"IRB Explorer: admin account reset (data dir: {data_dir})")
+    print(f"VIA: admin account reset (data dir: {data_dir})")
     return 0
 
 
@@ -330,7 +342,7 @@ def main() -> int:
     port = _free_port()
     server = _start_server(port)
     if not _wait_for_health(port):
-        print("IRB Explorer: server failed to start", file=sys.stderr)
+        print("VIA: server failed to start", file=sys.stderr)
         return 1
 
     # Headless self-test (CI / packaging smoke): prove the frozen app boots +

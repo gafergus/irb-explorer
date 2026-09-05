@@ -1,6 +1,6 @@
 # Module packs
 
-How to build a module for IRB Explorer, how the catalog describes it, and what
+How to build a module for VIA, how the catalog describes it, and what
 the installer will refuse.
 
 `src/modules/pack.py`, `src/modules/registry.py`, `src/modules/migrate.py` and
