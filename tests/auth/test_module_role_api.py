@@ -403,12 +403,28 @@ def _module_role_writers() -> list[str]:
     `delete(UserModuleRole)` all walked straight past it while doing the same
     damage, which is the "one door" claim being asserted about the door's
     nameplate rather than the wall.
+
+    Three spellings, because there are three. The third is legacy Query:
+    `session.query(UserModuleRole).delete()` names the model in the RECEIVER
+    and passes nothing to the `delete()` call at all, so both of the first two
+    rules walk past it while it empties the table. It is caught by looking for
+    the model anywhere in what `.delete()` / `.update()` was called ON.
+
+    **What this still cannot see**, said plainly rather than left to be
+    discovered: a receiver bound to a name first — `q = session.query(
+    UserModuleRole)` on one line and `q.delete()` on another. Following that
+    needs dataflow, not a syntax walk. It is a hole; it is a narrower one than
+    the three spellings above, and unlike them it cannot be written by
+    accident.
     """
     import ast
     import pathlib
 
+    #: `.delete()` / `.update()` called on an expression that names the model.
+    chained = {"delete", "update"}
+
     api = pathlib.Path(__file__).resolve().parents[2] / "src" / "api"
-    offenders: list[str] = []
+    offenders: set[str] = set()
     for path in api.rglob("*.py"):
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
@@ -421,8 +437,16 @@ def _module_role_writers() -> list[str]:
                 isinstance(a, ast.Name) and a.id == "UserModuleRole"
                 for a in node.args
             )
-            if constructed or passed_to_a_write:
-                offenders.append(f"{path.name}:{node.lineno}")
+            chained_write = (
+                isinstance(func, ast.Attribute)
+                and name in chained
+                and any(
+                    isinstance(n, ast.Name) and n.id == "UserModuleRole"
+                    for n in ast.walk(func.value)
+                )
+            )
+            if constructed or passed_to_a_write or chained_write:
+                offenders.add(f"{path.name}:{node.lineno}")
     return sorted(offenders)
 
 
@@ -437,7 +461,11 @@ def test_no_route_writes_a_module_role_row_directly():
     Mutation: add `session.execute(insert(UserModuleRole).values(...))` to any
     route. The old substring grep saw nothing; this names the file and line.
 
-    Second mutation: `UserModuleRole(user_id=..., module=..., role=...)`. Both
-    spellings are one rule and both fail here.
+    Second mutation: `UserModuleRole(user_id=..., module=..., role=...)`.
+
+    Third mutation: `session.query(UserModuleRole).filter_by(...).delete()`,
+    the legacy-Query spelling — verified 2026-09-05, and the one that passed
+    this test until then. All three spellings are one rule and all three fail
+    here.
     """
     assert _module_role_writers() == []

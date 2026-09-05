@@ -15,6 +15,7 @@ sentence no longer carries one.*
 """
 
 import ast
+import functools
 import pathlib
 
 import pytest
@@ -22,9 +23,80 @@ import pytest
 SRC = pathlib.Path(__file__).resolve().parents[2] / "src"
 
 
+def _serves_routes(tree: ast.Module) -> bool:
+    """Whether this file declares a router or mounts one.
+
+    Both halves are needed, and neither is a substring match. `APIRouter(...)`
+    is where a gate is declared; `include_router(...)` is where one can be
+    *added* to a router that declared none — `app.include_router(r,
+    dependencies=[...])` is a live route gate written in a file that contains
+    no router of its own.
+    """
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "APIRouter":
+            return True
+        if isinstance(func, ast.Attribute) and func.attr == "include_router":
+            return True
+    return False
+
+
+@functools.lru_cache(maxsize=1)
+def _source_paths() -> tuple[pathlib.Path, ...]:
+    """Every file in `src/` that serves routes, plus all of `src/api/`.
+
+    This used to be `src/api/**` plus `web/brand_routes.py`, and said so
+    honestly in its callers' docstrings — but honest about a hole is still a
+    hole. Four route-serving files sat outside it: `modules/consent/api.py`,
+    `web/routes.py`, `mockidp/server.py` and `app.py`. The first of those is
+    the likeliest place a vendor-gated surface would ever land, because a
+    module's own `api.py` is where a module's routes live and a module is
+    exactly the kind of thing a vendor gets asked to reach into. `app.py` is
+    the second, since `include_router(dependencies=[...])` gates routes from
+    a file that declares no router at all.
+
+    `src/api/**` stays in unconditionally rather than being filtered down to
+    the route-serving files in it: the two "this name is gone" tests below
+    want the helper modules beside the routers too, and narrowing that to buy
+    a widening elsewhere would be a trade, not a fix.
+    """
+    paths = set((SRC / "api").rglob("*.py"))
+    for path in SRC.rglob("*.py"):
+        if path in paths:
+            continue
+        try:
+            tree = ast.parse(path.read_text())
+        except SyntaxError:  # pragma: no cover — a file that cannot parse
+            continue          # cannot mount a route either.
+        if _serves_routes(tree):
+            paths.add(path)
+    return tuple(sorted(paths))
+
+
 def _sources():
-    for path in list((SRC / "api").rglob("*.py")) + [SRC / "web" / "brand_routes.py"]:
+    for path in _source_paths():
         yield path, path.read_text()
+
+
+def test_the_scan_reaches_every_file_that_serves_routes():
+    """The tripwires below are worth exactly what this covers, so pin it.
+
+    Mutation: revert `_source_paths` to `src/api/**` plus
+    `web/brand_routes.py`. Four route-serving files vanish from every scan in
+    this file and nothing else fails — which is how the hole survived.
+    """
+    scanned = {p for p, _ in _sources()}
+    serving = {
+        path
+        for path in SRC.rglob("*.py")
+        if _serves_routes(ast.parse(path.read_text()))
+    }
+    missed = sorted(str(p.relative_to(SRC)) for p in serving - scanned)
+    assert missed == [], f"declares or mounts a router but is never scanned: {missed}"
+    assert "modules/consent/api.py" in {str(p.relative_to(SRC)) for p in scanned}
+    assert "app.py" in {str(p.relative_to(SRC)) for p in scanned}
 
 
 def test_the_bare_require_admin_is_gone():
@@ -506,12 +578,14 @@ def test_the_vendor_tier_gates_no_route_yet():
     suite must never be compatible with both stories.
 
     Mutation: add `dependencies=[Depends(require_super_admin())]` to any
-    router under `src/api/`. The name appears in a mounted file and this
-    fails.
+    router `src/` serves — verified 2026-09-05 on `modules/consent/api.py`,
+    which is outside the old `src/api/**` scan and is the likeliest place a
+    vendor-gated surface would actually land.
     """
     # AST, not a substring: `api/admin/modules.py` names the factory in prose
     # to argue that it would be the WRONG gate there, and a grep cannot tell
-    # that sentence from a mount.
+    # that sentence from a mount. Scanned over every route-serving file in
+    # `src/`, not just `src/api/**` — see `_source_paths`.
     mounted = sorted(
         str(p.relative_to(SRC))
         for p, text in _sources()
