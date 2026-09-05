@@ -25,66 +25,32 @@ import {
 
 export type { Module, ModuleRole };
 
-/** Display labels for the two modules. Not a second list of "which modules
- *  exist" — `Module` is that list, and this only supplies the string a human
- *  reads for each of its two values. Nav itself is built from the caller's
- *  `module_roles`, never from this map's keys. */
+/** Display labels for the two modules — for the screens that talk about a
+ *  module the caller does not necessarily have: the Users panel grants roles
+ *  per module, and a role may be held in a module that is switched off.
+ *
+ *  NOT a nav source, and no longer the basis of one. `Module`'s two values are
+ *  the list of what can be *granted*; what this install actually RUNS comes
+ *  from `GET /api/modules` (`@/api/modules`), because entitlement is a fact
+ *  the frontend cannot know. */
 export const MODULE_LABELS: Record<Module, string> = {
   irb_review: "IRB Review",
   consent: "Consent",
 };
 
-/** Where each module's console lives, for the two places (`AppShell`,
- *  `LandingPage`) that turn `module_roles` into a link. A module missing
- *  here (Consent, in this branch — no frontend surface exists yet) is
- *  simply not linked, rather than linked to a page that doesn't exist. This
- *  is *not* a second "which modules exist" list: `Module`'s two values are
- *  that list, and a caller holding a role in a module absent from this map
- *  still has it — nav just has nowhere to send them yet. */
-export const MODULE_ROUTES: Partial<Record<Module, string>> = {
-  irb_review: "/studies",
-};
-
-export interface NavItem {
-  module: Module;
-  to: string;
-  label: string;
-}
-
-/**
- * The module-scoped half of nav, as data: one item per module the caller
- * holds *any* role in, resolved against `routes` (defaults to the real
- * `MODULE_ROUTES`, but callers may pass a synthetic map — see
- * `components/__tests__/AppShell.test.tsx`'s `useNav` block — so the "is
- * this genuinely driven by module_roles, not a hardcoded list" property is
- * provable independent of which modules currently ship a page).
+/*
+ * `MODULE_ROUTES` and `navItemsForModules` used to live here, and building nav
+ * from them was a client-side answer to a server question. They mapped each
+ * module to a console path and filtered by the caller's `module_roles`, which
+ * knew nothing about entitlement: an analyst holding a role in a module the
+ * institution had switched off was offered a link to a route that 404s. Since
+ * `app.py` mounts only what is switched on, that gap widened rather than
+ * closed.
  *
- * Deliberately does not know about "Documentation" or "Administration" —
- * those are install-wide, not module-scoped, and stay the caller's problem
- * (`AppShell`, `LandingPage`'s `ConsoleNav`).
- *
- * `systemAdmin` is the waterfall, and it is why this takes a third argument
- * rather than reading `module_roles` alone: a system administrator holds no
- * module role and administers every module, and the server's
- * `require_module_member` lets them straight through. Building their nav from
- * `module_roles` would have shown them nothing at all — a console they can
- * open and no link to it.
+ * Nav is now `GET /api/modules` — the descriptor's own `nav` entries, narrowed
+ * to the modules this caller may enter — so there is one list, on the side
+ * that owns it. See `@/api/modules` and `AppShell.useNav`.
  */
-export function navItemsForModules(
-  moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
-  routes: Partial<Record<Module, string>> = MODULE_ROUTES,
-  systemAdmin = false,
-): NavItem[] {
-  const modules = systemAdmin
-    ? (Object.keys(routes) as Module[])
-    : (Object.keys(moduleRoles ?? {}) as Module[]);
-  const items: NavItem[] = [];
-  for (const module of modules) {
-    const to = routes[module];
-    if (to) items.push({ module, to, label: MODULE_LABELS[module] });
-  }
-  return items;
-}
 
 /** This session's role in `module`, or `null` if it has none (not a member,
  *  or `/auth/me` hasn't resolved yet). */

@@ -87,6 +87,10 @@ const SYSTEM_ONLY_TABS = [
   "feedback",
   "storage",
   "environment",
+  // Which modules this install runs — `api/admin/modules.py`, gated on
+  // `require_system_admin` for the same reason the rest of this list is: it
+  // names every module in the release.
+  "modules",
   "vendor",
   "components",
   "retention",

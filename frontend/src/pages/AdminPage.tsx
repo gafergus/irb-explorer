@@ -32,6 +32,7 @@ import { AuditPanel } from "@/components/audit/AuditPanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
 import { UsersPanel } from "@/pages/admin/UsersPanel";
+import { ModulesTab } from "@/pages/admin/ModulesTab";
 import { VendorAccessTab } from "@/pages/admin/VendorAccessTab";
 import { reopenGettingStarted } from "@/components/GettingStarted";
 import LearningTab from "@/pages/admin/LearningTab";
@@ -118,6 +119,11 @@ export const GROUPS = {
       { value: "feedback", label: "Analyst feedback", systemAdmin: true, render: () => <FeedbackPanel /> },
       { value: "storage", label: "Storage", systemAdmin: true, render: () => <StoragePanel /> },
       { value: "environment", label: "Environment", systemAdmin: true, render: () => <EnvironmentPanel /> },
+      // Which products this installation runs. System-admin only, like every
+      // tab in this group: it names every module in the release, so it answers
+      // "what did this institution buy" — the fact `require_module_member`'s
+      // 404 keeps from an admin of a different module.
+      { value: "modules", label: "Modules", systemAdmin: true, render: () => <ModulesTab /> },
     ],
   },
   people: {

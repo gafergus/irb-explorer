@@ -17,8 +17,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { ElevatedBanner } from "@/components/ElevatedBanner";
-import { isAnyModuleAdmin, isSystemAdmin, type Module } from "@/api/admin";
-import { MODULE_ROUTES, navItemsForModules } from "@/api/roles";
+import { isAnyModuleAdmin } from "@/api/admin";
+import { useModules } from "@/api/modules";
 import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
 import type { components } from "@/api/types.gen";
 
@@ -31,42 +31,40 @@ export interface NavEntry {
 }
 
 /**
- * Nav, built from the caller's `module_roles` — never a fixed list the
- * frontend decided on its own. `navItemsForModules` supplies the
- * module-scoped entries (Studies, for whoever holds a role in
- * `irb_review`); "Documentation" is install-wide and shown to anyone
- * signed in; "Administration" is gated the same way the server gates the
- * panel's door (`isAnyModuleAdmin` — admin of something, or of the install),
- * because a module admin still has the Users screen and their own module's
- * tabs in there. Which tabs they then see is `AdminPage`'s `visibleTabs`.
+ * Nav, as data from the server.
  *
- * A system administrator holds no module role and reaches every module, so
- * `navItemsForModules` is told about the tier separately — otherwise the
- * person who runs the install would see a nav with no consoles in it.
+ * `GET /api/modules` returns one entry per module that is BOTH active on this
+ * install and enterable by this caller, each carrying the nav its descriptor
+ * declares. Three facts, each answered where it is known: what exists
+ * (`registry.discover`), what is switched on (`module_entitlements`), and who
+ * may enter (`AuthUser.has_module`, the same question the module's own routes
+ * ask, waterfall included).
  *
- * `routes` defaults to the real `MODULE_ROUTES` and exists so a test can
- * inject a synthetic map (one that also covers Consent, which has no
- * shipped frontend page yet) and prove the item set is genuinely driven by
- * `module_roles` — present when granted, absent when not — independent of
- * which modules currently have somewhere to send someone. See
- * `AppShell.test.tsx`.
+ * It used to be built here, from `module_roles` against a `MODULE_ROUTES` map
+ * the frontend kept. That map could not know about entitlement, so it offered
+ * a link to a disabled module's route — and once `app.py` began mounting only
+ * what is switched on, that link led to a 404. Hiding a nav item is not a
+ * security control (every module route gates itself regardless); offering one
+ * the server would refuse is a product defect, and a frontend list of modules
+ * guarantees one of the two eventually.
  *
- * Returns `[]` while `/auth/me` hasn't resolved — an unauthenticated or
- * still-loading caller sees no destinations rather than a flash of ones
- * they may not have.
+ * "Documentation" is install-wide and shown to anyone signed in;
+ * "Administration" is gated exactly as the server gates the panel's door
+ * (`isAnyModuleAdmin`), because a module admin still has the Users screen and
+ * their own module's tabs in there. Which tabs they then see is `AdminPage`'s
+ * `visibleTabs`.
+ *
+ * Returns `[]` while either query is unresolved — an unauthenticated or
+ * still-loading caller sees no destinations rather than a flash of ones they
+ * may not have.
  */
-export function useNav(routes: Partial<Record<Module, string>> = MODULE_ROUTES): NavEntry[] {
+export function useNav(): NavEntry[] {
   const { data } = useCurrentUser();
+  const modules = useModules();
   if (!data) return [];
-  const items: NavEntry[] = navItemsForModules(
-    data.module_roles,
-    routes,
-    isSystemAdmin(data),
-  ).map((m) => ({
-    to: m.to,
-    label: m.label,
-    end: true,
-  }));
+  const items: NavEntry[] = (modules.data ?? []).flatMap((m) =>
+    m.nav.map((entry) => ({ to: entry.path, label: entry.label, end: true })),
+  );
   items.push({ to: "/docs", label: "Documentation", end: false });
   if (isAnyModuleAdmin(data)) {
     items.push({ to: "/admin", label: "Administration", end: false });
