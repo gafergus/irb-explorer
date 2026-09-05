@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make the IRB Explorer frontend adaptive to an institution's branding — given the institution's website URL, extract a complete WCAG-AA-validated theme (colors, typography, logo, radius), let an analyst confirm it in a four-step wizard, and apply it across the app via CSS variables.
+**Goal:** Make the VIA frontend adaptive to an institution's branding — given the institution's website URL, extract a complete WCAG-AA-validated theme (colors, typography, logo, radius), let an analyst confirm it in a four-step wizard, and apply it across the app via CSS variables.
 
 **Architecture:** Single-tenant. Hybrid extraction pipeline (Playwright headless render → DOM/CSS scraper → Claude vision call via existing LLM gateway → contrast check). Versioned, append-only `brand_kit_versions` with a singleton pointer for rollback. Frontend `<ThemeProvider>` injects CSS variables into `:root`; admin preview uses a scoped wrapper.
 
@@ -891,7 +891,7 @@ import { useBrand } from "@/hooks/useBrand";
 export function BrandLogo({ className = "h-6" }: { className?: string }) {
   const brand = useBrand();
   if (!brand?.logo_url) {
-    return <span className={`font-semibold ${className}`}>IRB Explorer</span>;
+    return <span className={`font-semibold ${className}`}>VIA</span>;
   }
   return (
     <img
@@ -910,7 +910,7 @@ import { useBrand } from "@/hooks/useBrand";
 
 export function OrgName() {
   const brand = useBrand();
-  return <span>{brand?.source_url ? new URL(brand.source_url).hostname : "IRB Explorer"}</span>;
+  return <span>{brand?.source_url ? new URL(brand.source_url).hostname : "VIA"}</span>;
 }
 ```
 
@@ -932,7 +932,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 
 - [ ] **Step 7: Replace hardcoded org text in `StageStepper.tsx`**
 
-Read the existing `frontend/src/components/StageStepper.tsx` and replace any literal "IRB Explorer" string in the header area with `<OrgName />` (import it from `@/components/OrgName`). If the file has no header, skip this step.
+Read the existing `frontend/src/components/StageStepper.tsx` and replace any literal "VIA" string in the header area with `<OrgName />` (import it from `@/components/OrgName`). If the file has no header, skip this step.
 
 - [ ] **Step 8: Manual verification in browser**
 
@@ -985,7 +985,7 @@ git add frontend/src/lib/applyKit.ts frontend/src/hooks/useBrand.ts frontend/src
 git commit -m "feat(frontend): ThemeProvider applies CSS variables from /api/brand/active
 
 App renders defaults when no brand is set up; seeded kits flip the chrome
-without reload. BrandLogo and OrgName fall back to text + 'IRB Explorer'."
+without reload. BrandLogo and OrgName fall back to text + 'VIA'."
 ```
 
 **Phase 1 checkpoint:** Themed app works with a hand-seeded kit. No extraction yet. Run the full suite:
@@ -2765,7 +2765,7 @@ function PreviewAndConfirmPanel({
     <Card className="p-4">
       <h2 className="font-medium mb-2">Live preview</h2>
       <p className="text-sm text-muted-foreground mb-3">
-        Open any other tab in IRB Explorer to see the kit applied. Confirm
+        Open any other tab in VIA to see the kit applied. Confirm
         when ready — the active brand kit flips atomically.
       </p>
       <Button onClick={() => confirmMutation.mutate()} disabled={confirmMutation.isPending}>

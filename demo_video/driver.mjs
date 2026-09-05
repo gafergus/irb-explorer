@@ -1,4 +1,4 @@
-// Full-flow driver for the packaged IRB Explorer desktop app.
+// Full-flow driver for the packaged VIA desktop app.
 // Drives the real UI end-to-end (setup gate → 6 stages → admin → branding →
 // docs), recording video and logging every step with timing so errors surface.
 //
@@ -245,7 +245,7 @@ try {
   await titleCard(
     "intro",
     "Desktop application · live walkthrough",
-    "IRB Explorer",
+    "VIA",
     "Automated IRB review — confirmed by a human at every step"
   );
 
@@ -563,7 +563,7 @@ try {
   await titleCard(
     "outro",
     "Six stages · pinned regulation · full audit trail",
-    "IRB Explorer",
+    "VIA",
     "A human analyst confirms every determination"
   );
 

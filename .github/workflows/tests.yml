@@ -85,4 +85,35 @@ jobs:
         env:
           PYTHONPATH: src
           TEST_DATABASE_URL: postgresql+psycopg://irb:irbtest@localhost:5432/irb_test
+          # Without this the job's failure mode is silence: an unset or
+          # misspelled TEST_DATABASE_URL makes the suite fall back to SQLite
+          # and pass, and a required check reports Postgres coverage it never
+          # had. `tests/conftest.py::pytest_configure` turns that into a
+          # collection error.
+          REQUIRE_POSTGRES: "1"
         run: pytest -q
+
+      # Direct evidence, from the server rather than from the suite: the two
+      # files that build their own schema inside TEST_DATABASE_URL leave those
+      # schemas behind. `populated_upgrade` is the only place migrations 0030
+      # and 0031 meet real rows — the run that matters most here, and the one
+      # that spent a release reporting a SQLite pass under a Postgres job.
+      - name: Confirm the Postgres-only paths really executed
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://irb:irbtest@localhost:5432/irb_test
+        run: |
+          python - <<'PY'
+          import os
+          import sqlalchemy as sa
+
+          engine = sa.create_engine(os.environ["TEST_DATABASE_URL"])
+          with engine.connect() as conn:
+              schemas = set(sa.inspect(conn).get_schema_names())
+              people = conn.execute(
+                  sa.text("SELECT count(*) FROM populated_upgrade.users")
+              ).scalar()
+          missing = {"populated_upgrade", "percent_url"} - schemas
+          assert not missing, f"never built on Postgres: {sorted(missing)}"
+          assert people, "populated_upgrade.users is empty — the upgrade test seeded nothing"
+          print(f"ok: schemas present, populated_upgrade.users has {people} rows")
+          PY

@@ -42,7 +42,7 @@ pg-down:
 	-docker stop irb-pg-test
 
 test-pg:
-	PYTHONPATH=src TEST_DATABASE_URL=$(PG_TEST_URL) $(PYTEST)
+	PYTHONPATH=src TEST_DATABASE_URL=$(PG_TEST_URL) REQUIRE_POSTGRES=1 $(PYTEST)
 
 # One command: bring Postgres up, run the suite, tear it down either way.
 test-pg-docker: pg-up

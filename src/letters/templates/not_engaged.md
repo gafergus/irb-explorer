@@ -94,6 +94,6 @@ Sincerely,
 
 ---
 
-*This determination letter was prepared by the IRB Explorer pre-review
+*This determination letter was prepared by the VIA pre-review
 system and confirmed by the named analyst. Submission `{{ submission_id }}`
 was determined Institution Not Engaged on {{ determination_date }}.*

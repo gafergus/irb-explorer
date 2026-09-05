@@ -8,7 +8,7 @@
 
 ## Context
 
-IRB Explorer is currently shipped with a single neutral shadcn/ui theme.
+VIA is currently shipped with a single neutral shadcn/ui theme.
 Every institution that deploys it sees the same chrome — same gray
 header, same indigo-leaning primary, same default Inter type. For a
 workflow tool that analysts use 6+ hours/day on behalf of their
@@ -18,7 +18,7 @@ institution, that's both an adoption risk (the product doesn't feel
 The goal is to make the frontend **extremely adaptive to an
 institution's branding**, taking the institution's public website URL as
 input and producing a complete, accessible theme — colors, typography,
-logo, radius/density, and light/dark intent — that the IRB Explorer UI
+logo, radius/density, and light/dark intent — that the VIA UI
 renders in.
 
 This is a "tier-D maximal skin" goal: not just an accent color, but a
@@ -107,7 +107,7 @@ install and for re-extraction.
    the contrast ratio and **must** be replaced before continuing. A
    "custom hex" affordance is itself contrast-checked on entry. Every
    choice writes `brand.token_chosen` with original + substituted hex.
-4. **Live preview + confirm** — the real IRB Explorer rendered with the
+4. **Live preview + confirm** — the real VIA rendered with the
    draft kit (not a mockup; uses the preview API). Confirm flips
    `active_version_id` atomically; `["brand", "active"]` query is
    invalidated and the chrome re-themes without reload.

@@ -63,7 +63,7 @@ Michale Rossano
 
 ---
 
-*This contingent-approval letter was prepared by the IRB Explorer
+*This contingent-approval letter was prepared by the VIA
 pre-review system and confirmed by the named analyst. Submission
 `7c5e17c2` received contingent approval on June 15, 2026
 under the Full Board (Convened) pathway. 4 stipulations

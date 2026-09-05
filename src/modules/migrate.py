@@ -36,7 +36,7 @@ from resources import resource_root
 #: Resolved through `resource_root()` rather than from `__file__`, because
 #: alembic reads `env.py` off the filesystem and in the frozen app this
 #: package lives inside the PYZ archive, where `__file__` names no real
-#: directory. `IRB Explorer.spec` therefore lists `src/modules/_alembic` in
+#: directory. `VIA.spec` therefore lists `src/modules/_alembic` in
 #: `datas`, and `tests/modules/test_module_migrations.py` holds it there —
 #: without the entry, module migrations work in dev and fail only in the
 #: signed, notarized .app, which is the most expensive place to find out.

@@ -56,7 +56,7 @@ export function SignInPage() {
           animate
         />
         <div className="relative z-10 flex h-full flex-col justify-between p-12 text-white">
-          <span className="font-heading text-lg font-semibold">IRB Explorer</span>
+          <span className="font-heading text-lg font-semibold">VIA — Virtual IRB Assistant</span>
           <div>
             <h1 className="max-w-md font-heading text-4xl leading-tight">
               Every submission, against every criterion.

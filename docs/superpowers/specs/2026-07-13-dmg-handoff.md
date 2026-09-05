@@ -44,7 +44,7 @@ cd frontend && npm install && npm run build && cd ..
 ```
 
 `frontend/dist/` must exist and be current before the PyInstaller build —
-it's bundled as `datas` in `IRB Explorer.spec`.
+it's bundled as `datas` in `VIA.spec`.
 
 ## 2. Run the dev-DB migration check (sanity only — the frozen app migrates its own per-user DB on first launch)
 
@@ -55,10 +55,10 @@ make db-upgrade
 ## 3. Build the `.app` with PyInstaller
 
 ```bash
-.venv/bin/pyinstaller "IRB Explorer.spec" --clean --noconfirm
+.venv/bin/pyinstaller "VIA.spec" --clean --noconfirm
 ```
 
-Output: `dist/IRB Explorer.app`. This picks up the new `src/auth/local.py`,
+Output: `dist/VIA.app`. This picks up the new `src/auth/local.py`,
 `src/api/admin/environment.py`, `src/federal_register_mcp/` (excluded from
 the bundle on purpose — confirmed by `tests/test_pyinstaller_spec.py`), and
 `alembic/versions/0017_local_auth.py`.
@@ -66,7 +66,7 @@ the bundle on purpose — confirmed by `tests/test_pyinstaller_spec.py`), and
 ## 4. Smoke-test the frozen app before signing (cheap, catches bundling mistakes early)
 
 ```bash
-IRB_DATA_DIR=/tmp/irb-frozen-smoketest IRB_SELFTEST=1 "dist/IRB Explorer.app/Contents/MacOS/IRB Explorer"
+IRB_DATA_DIR=/tmp/irb-frozen-smoketest IRB_SELFTEST=1 "dist/VIA.app/Contents/MacOS/VIA"
 ```
 
 Expect `SELFTEST OK: server healthy on :<port>` and exit 0. If it fails,
@@ -84,9 +84,9 @@ identity in your window with the same command).
 codesign --deep --force --options runtime \
   --entitlements entitlements.plist \
   --sign "Developer ID Application: GLEN ALLEN FERGUSON (HP43XW323F)" \
-  "dist/IRB Explorer.app"
+  "dist/VIA.app"
 
-codesign --verify --deep --strict --verbose=2 "dist/IRB Explorer.app"
+codesign --verify --deep --strict --verbose=2 "dist/VIA.app"
 ```
 
 ## 6. Notarize
@@ -97,10 +97,10 @@ environment — that's why I'm not building here). If you have a stored
 profile:
 
 ```bash
-ditto -c -k --keepParent "dist/IRB Explorer.app" "dist/IRB Explorer-app.zip"
-xcrun notarytool submit "dist/IRB Explorer-app.zip" \
+ditto -c -k --keepParent "dist/VIA.app" "dist/VIA-app.zip"
+xcrun notarytool submit "dist/VIA-app.zip" \
   --keychain-profile "<your-profile-name>" --wait
-xcrun stapler staple "dist/IRB Explorer.app"
+xcrun stapler staple "dist/VIA.app"
 ```
 
 If you don't have a profile yet, `xcrun notarytool store-credentials` needs
@@ -112,18 +112,18 @@ per-build.
 
 ```bash
 mkdir -p dist/dmg_stage
-cp -R "dist/IRB Explorer.app" dist/dmg_stage/
+cp -R "dist/VIA.app" dist/dmg_stage/
 ln -s /Applications dist/dmg_stage/Applications
-hdiutil create -volname "IRB Explorer" -srcfolder dist/dmg_stage \
-  -ov -format UDZO "dist/IRB Explorer.dmg"
+hdiutil create -volname "VIA" -srcfolder dist/dmg_stage \
+  -ov -format UDZO "dist/VIA.dmg"
 
-xcrun stapler staple "dist/IRB Explorer.dmg"   # staple the disk image too
+xcrun stapler staple "dist/VIA.dmg"   # staple the disk image too
 ```
 
 ## 8. Verify Gatekeeper is happy
 
 ```bash
-spctl -a -vv "dist/IRB Explorer.app"
+spctl -a -vv "dist/VIA.app"
 ```
 
 Should say `accepted`, `source=Notarized Developer ID`.
@@ -140,5 +140,5 @@ branding flag later without re-running setup.
 
 If someone forgets the password: quit the app, run it once with
 `--reset-admin` (via Terminal:
-`"dist/IRB Explorer.app/Contents/MacOS/IRB Explorer" --reset-admin`), then
+`"dist/VIA.app/Contents/MacOS/VIA" --reset-admin`), then
 relaunch normally — `/setup` reappears.

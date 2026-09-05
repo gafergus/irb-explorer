@@ -10,7 +10,7 @@ export const segments = [
     id: "s01_open",
     type: "title",
     title: {
-      kicker: "IRB Explorer — SME walkthrough",
+      kicker: "VIA — SME walkthrough",
       title: "An advisory system around the canonical 6-stage IRB workflow",
       subtitle:
         "Intake → Jurisdictional → Triage → Review → Determination → Post-Approval",
@@ -21,7 +21,7 @@ export const segments = [
       ],
     },
     narration:
-      "This is IRB Explorer, the in-progress system built around the canonical six-stage I-R-B workflow. I'll walk through what's wired up today, what the subject-matter experts are being asked to validate, and where the human-in-the-loop gates are. Every finding traces back to specific document text and a specific regulatory section. Letters stay drafts until the analyst confirms — the analyst owns every transition.",
+      "This is VIA, the in-progress system built around the canonical six-stage I-R-B workflow. I'll walk through what's wired up today, what the subject-matter experts are being asked to validate, and where the human-in-the-loop gates are. Every finding traces back to specific document text and a specific regulatory section. Letters stay drafts until the analyst confirms — the analyst owns every transition.",
   },
   {
     id: "s01b_workflow",

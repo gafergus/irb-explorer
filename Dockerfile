@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# IRB Explorer — single image, three stages:
+# VIA — single image, three stages:
 #   1. frontend-builder  — npm ci + vite build → frontend/dist
 #   2. python-builder    — pip install into a venv
 #   3. runtime           — slim base, non-root user, copies venv + src + dist

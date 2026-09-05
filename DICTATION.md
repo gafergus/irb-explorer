@@ -21,7 +21,7 @@ Pick the archive matching this Mac:
 | Apple Silicon (M1–M4) | `whisper-small-en-1.1.0-darwin-arm64.tar.gz` |
 | Intel | `whisper-small-en-1.1.0-darwin-x86_64.tar.gz` |
 
-They are in the **IRB Explorer ML packs** folder you were given. About 500 MB,
+They are in the **VIA ML packs** folder you were given. About 500 MB,
 and it installs in under a minute.
 
 There is no Download button: publishing a pack by URL requires a pinned

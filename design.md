@@ -1684,7 +1684,7 @@ were settled in the 2026-08-15 SME answer packet, §8.
 
 Given an institution's public website URL, derive a complete UI theme —
 colors, typography, logo, radius, light/dark intent — and apply it to
-the entire IRB Explorer chrome. Validated WCAG-AA. Reversible.
+the entire VIA chrome. Validated WCAG-AA. Reversible.
 
 The institution is a single tenant per deployment (multi-tenant is out
 of scope; see §3.2). The brand kit is therefore a singleton at runtime,

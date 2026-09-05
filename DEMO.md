@@ -136,7 +136,7 @@ and admin beats, not the live-stage walk.
 
 ### (0:00–0:30) Open
 
-> "This is IRB Explorer, the in-progress system around the canonical
+> "This is VIA, the in-progress system around the canonical
 > 6-stage IRB workflow. The big news in this cut: Stages 1 through 4 are
 > built — I'll walk an actual submission through the jurisdictional
 > gates, triage, and the §46.111 review live. I'll show where the
@@ -574,7 +574,7 @@ Three things in one email/Slack:
    is the canonical short form.
 
 Suggested subject line:
-*"IRB Explorer — Stages 1–4 now live; open asks E2/D4/B3 for SME review"*
+*"VIA — Stages 1–4 now live; open asks E2/D4/B3 for SME review"*
 
 ---
 

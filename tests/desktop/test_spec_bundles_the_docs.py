@@ -1,7 +1,7 @@
 """The PyInstaller spec and the in-app docs viewer must agree.
 
 This exists because of a real failure. Deleting the three SME documents on
-2026-08-15 broke the packaged build — `IRB Explorer.spec` still listed them as
+2026-08-15 broke the packaged build — `VIA.spec` still listed them as
 data files, and PyInstaller failed with "Unable to find ... SME_REVIEW.md".
 The Python suite was fully green at the time; nothing in it reads the spec.
 
@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SPEC = REPO_ROOT / "IRB Explorer.spec"
+SPEC = REPO_ROOT / "VIA.spec"
 
 #: Lines like `    ("README.md", "."),` inside the `datas` list.
 _ROOT_MD_DATA = re.compile(r'\(\s*"([A-Za-z0-9_.-]+\.md)"\s*,\s*"\."\s*\)')
@@ -49,7 +49,7 @@ def test_every_doc_the_viewer_serves_is_bundled() -> None:
     missing = _viewer_markdown() - _spec_bundled_markdown()
     assert not missing, (
         f"{sorted(missing)} are served by /api/docs but not bundled by "
-        "IRB Explorer.spec — they will be missing from the packaged app with "
+        "VIA.spec — they will be missing from the packaged app with "
         "no error"
     )
 
@@ -67,7 +67,7 @@ def test_every_bundled_doc_is_on_disk(filename: str) -> None:
     """PyInstaller hard-fails on a missing data file. This is that check, run
     in seconds instead of at the end of a ten-minute signed build."""
     assert (REPO_ROOT / filename).is_file(), (
-        f"IRB Explorer.spec bundles {filename}, which does not exist — the "
+        f"VIA.spec bundles {filename}, which does not exist — the "
         "DMG build will fail with 'Unable to find ...'"
     )
 

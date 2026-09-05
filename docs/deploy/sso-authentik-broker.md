@@ -8,7 +8,7 @@ Explorer.
 ## Architecture
 
 ```
-   Partner IdP ──SAML──► Authentik ──OIDC──► IRB Explorer app
+   Partner IdP ──SAML──► Authentik ──OIDC──► VIA app
 ```
 
 ## Steps
@@ -25,7 +25,7 @@ In the Authentik admin UI (`https://<APP_HOSTNAME>/if/admin/`):
      `https://<APP_HOSTNAME>/api/auth/callback`
    - Signing key: `authentik Self-signed Certificate`
 2. **Applications → Applications → Create**:
-   - Name: `IRB Explorer`
+   - Name: `VIA`
    - Slug: `irb-explorer`
    - Provider: the one created above
 3. Note the **Issuer URL**, **Client ID**, and **Client Secret** from
@@ -59,7 +59,7 @@ In **Directory → Property mappings**, create:
 
 Attach these to the SAML source.
 
-### 4. Point IRB Explorer at Authentik
+### 4. Point VIA at Authentik
 
 Sign in to the IRB admin panel → **Authentication** tab:
 

@@ -1,6 +1,6 @@
 # LLM provider setup
 
-IRB Explorer's gateway supports five providers; pick whichever the
+VIA's gateway supports five providers; pick whichever the
 institution already has an enterprise relationship with. Switching is a
 one-field change in the admin panel — call sites are provider-agnostic.
 

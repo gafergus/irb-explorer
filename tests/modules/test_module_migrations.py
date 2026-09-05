@@ -35,7 +35,7 @@ def test_the_shared_env_is_on_disk_and_bundled() -> None:
     from modules.migrate import _SHARED_ENV
 
     assert (_SHARED_ENV / "env.py").is_file()
-    spec = (Path(__file__).resolve().parents[2] / "IRB Explorer.spec").read_text()
+    spec = (Path(__file__).resolve().parents[2] / "VIA.spec").read_text()
     assert '("src/modules/_alembic", "src/modules/_alembic")' in spec
 
 

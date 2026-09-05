@@ -5,7 +5,7 @@ This exists because the shipped .app would not start.
 `llm/prompts/check_shared.py` builds its registry at import time by calling
 `importlib.import_module` for each of the eleven check modules. PyInstaller
 finds imports by static analysis, so it cannot see those — they reach the
-bundle only via `collect_submodules("llm")` in `IRB Explorer.spec`.
+bundle only via `collect_submodules("llm")` in `VIA.spec`.
 
 That call was returning `[]`. `collect_submodules` imports the package using
 the *live* `sys.path` at spec-evaluation time, and neither build script put
@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SPEC = REPO_ROOT / "IRB Explorer.spec"
+SPEC = REPO_ROOT / "VIA.spec"
 
 #: First-party flat packages under `src/`. Each is a candidate for the
 #: silent-empty failure, so each is checked under build conditions.
@@ -140,7 +140,7 @@ def test_the_spec_bootstraps_sys_path() -> None:
     """
     source = SPEC.read_text()
     assert "sys.path.insert" in source, (
-        "IRB Explorer.spec no longer puts src/ on sys.path. collect_submodules "
+        "VIA.spec no longer puts src/ on sys.path. collect_submodules "
         "will silently collect nothing for the flat first-party packages and "
         "the app will die on launch with ModuleNotFoundError."
     )
@@ -155,7 +155,7 @@ def test_the_spec_refuses_to_build_on_an_empty_collection() -> None:
     """
     source = SPEC.read_text()
     assert "SystemExit" in source, (
-        "IRB Explorer.spec has no hard guard against a first-party package "
+        "VIA.spec has no hard guard against a first-party package "
         "collecting zero submodules"
     )
 

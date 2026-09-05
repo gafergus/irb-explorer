@@ -1,6 +1,6 @@
 # Evals
 
-SME-reviewable test cases that exercise IRB Explorer behavior end-to-end.
+SME-reviewable test cases that exercise VIA behavior end-to-end.
 Unlike unit tests under `tests/`, eval cases are YAML the SME can read
 and amend without touching Python.
 
@@ -22,7 +22,7 @@ Human-readable report for SME review:
   required-documents check shape. Cases live in
   `evals/document_requirements/cases.yaml`.
 
-- **head_to_head** — the same synthetic submission through IRB Explorer,
+- **head_to_head** — the same synthetic submission through VIA,
   raw Claude, and raw ChatGPT, scored against SME ground truth. This is
   the answer to "why not just paste it into ChatGPT?", expressed as
   measurements rather than assertions.
@@ -102,7 +102,7 @@ de-identified submission per review type to serve as ground truth:
 
 And, independent of C1:
 
-- `evals/head_to_head/` — IRB Explorer vs. raw Claude vs. raw ChatGPT on
+- `evals/head_to_head/` — VIA vs. raw Claude vs. raw ChatGPT on
   the same protocol, scored on hallucinated-citation rate, finding
   precision/recall, register conformance, and auditability. Replay-based
   so CI costs nothing; `--mode=record` for the real comparison.

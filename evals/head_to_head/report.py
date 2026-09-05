@@ -1,6 +1,6 @@
 """The markdown report — the positioning artifact, generated from measurements.
 
-Written so the numbers speak and the prose does not oversell. If IRB Explorer
+Written so the numbers speak and the prose does not oversell. If VIA
 loses on a metric, the report says so: a comparison that only ever flatters the
 author is not evidence, and anyone evaluating this product professionally will
 notice within a minute.
@@ -11,7 +11,7 @@ from __future__ import annotations
 from evals.head_to_head.metrics import CaseScore, SystemSummary
 
 _LABEL = {
-    "irb_explorer": "IRB Explorer",
+    "irb_explorer": "VIA",
     "raw_claude": "Claude (raw)",
     "raw_chatgpt": "ChatGPT (raw)",
 }
@@ -88,7 +88,7 @@ def render_report(
     lines.append("")
     lines.append(
         "**Hallucinated citations** counts findings citing a CFR section that "
-        "does not resolve against the pinned corpus. IRB Explorer is "
+        "does not resolve against the pinned corpus. VIA is "
         "structurally 0 here: its citations come from "
         "`corpus/check_to_section.yaml`, validated in CI, not from the model."
     )

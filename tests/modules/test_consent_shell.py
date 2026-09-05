@@ -81,7 +81,7 @@ def test_the_chain_directory_is_carried_into_the_frozen_bundle() -> None:
     this package lives in the PYZ archive where no such directory exists.
     Without the spec entry, activating Consent works in dev and fails only in
     the notarized build — the most expensive place to find out."""
-    spec = (Path(__file__).resolve().parents[2] / "IRB Explorer.spec").read_text()
+    spec = (Path(__file__).resolve().parents[2] / "VIA.spec").read_text()
     assert (
         '("src/modules/consent/migrations", "src/modules/consent/migrations")' in spec
     )

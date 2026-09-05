@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One command → two signed, notarized, stapled .dmgs on your Desktop:
-#   • IRB Explorer (Apple Silicon).dmg   — arm64, modern native toolchain
-#   • IRB Explorer (Intel).dmg           — x86_64, Rosetta + x86-compatible stack
+#   • VIA (Apple Silicon).dmg   — arm64, modern native toolchain
+#   • VIA (Intel).dmg           — x86_64, Rosetta + x86-compatible stack
 #
 # The two builds deliberately use DIFFERENT tooling (that's the fix for the
 # Intel dependency problem — see docs/BUILD_RELEASE.md Part C):
@@ -73,13 +73,13 @@ release_arch() {
   case "$arch" in
     arm64)
       label="Apple Silicon"; dist="dist"
-      dmg="dist/IRB Explorer (Apple Silicon).dmg"; volname="IRB Explorer" ;;
+      dmg="dist/VIA (Apple Silicon).dmg"; volname="VIA" ;;
     x86_64)
       label="Intel"; dist="dist-x86"
-      dmg="dist-x86/IRB Explorer (Intel).dmg"; volname="IRB Explorer (Intel)" ;;
+      dmg="dist-x86/VIA (Intel).dmg"; volname="VIA (Intel)" ;;
     *) echo "unknown arch: $arch" >&2; return 2 ;;
   esac
-  app="$dist/IRB Explorer.app"
+  app="$dist/VIA.app"
 
   echo "[$label] 1/6 build"
   if [ -z "${REUSE_BUILD:-}" ] || [ ! -d "$app" ]; then
@@ -95,8 +95,8 @@ release_arch() {
       # PyInstaller replaces its own output under --noconfirm, so the only
       # thing the wipe bought was tidiness, at the price of eating unrelated
       # work that lived next door.
-      rm -rf build "$dist/IRB Explorer.app" "$dist/IRB Explorer"
-      .venv/bin/pyinstaller "IRB Explorer.spec" --clean --noconfirm \
+      rm -rf build "$dist/VIA.app" "$dist/VIA"
+      .venv/bin/pyinstaller "VIA.spec" --clean --noconfirm \
         --distpath dist --workpath build
     else
       bash scripts/build_intel_app.sh
@@ -124,10 +124,10 @@ release_arch() {
   # x86_64 runs under Rosetta on an Apple Silicon build host; arm64 runs native.
   if [ "$arch" = x86_64 ]; then
     (cd / && IRB_DATA_DIR="/tmp/irb-smoke-$arch" IRB_SELFTEST=1 \
-      arch -x86_64 "$abs_app/Contents/MacOS/IRB Explorer") | tail -1
+      arch -x86_64 "$abs_app/Contents/MacOS/VIA") | tail -1
   else
     (cd / && IRB_DATA_DIR="/tmp/irb-smoke-$arch" IRB_SELFTEST=1 \
-      "$abs_app/Contents/MacOS/IRB Explorer") | tail -1
+      "$abs_app/Contents/MacOS/VIA") | tail -1
   fi
   local rc=${PIPESTATUS[0]}
   [ "$rc" = 0 ] || { echo "[$label] ERROR: smoke-test failed (rc=$rc)" >&2; return 1; }

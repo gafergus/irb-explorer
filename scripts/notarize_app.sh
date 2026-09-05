@@ -5,7 +5,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-APP="${APP_PATH:-dist/IRB Explorer.app}"
+APP="${APP_PATH:-dist/VIA.app}"
 PROFILE="${NOTARY_PROFILE:-irb-notary}"
 # Derive the submission zip from the app path so parallel arm64 + x86_64 runs
 # don't clobber a shared file (dist/…zip vs dist-x86/…zip). Overridable.
