@@ -8,6 +8,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from api.admin import router as admin_router
 from api.admin import any_admin_router as admin_any_admin_router
 from api.auth import router as auth_router
+from api.body_limit import MAX_REQUEST_BODY_BYTES, BodySizeLimitMiddleware
 from api.desktop import router as desktop_router
 from api.desktop import setup_router
 from api.docs import router as docs_router
@@ -142,6 +143,13 @@ def create_app() -> FastAPI:
         log.warning("ML pack activation failed; packs stay inactive", exc_info=True)
 
     app = FastAPI(title="IRB Explorer", version="0.3.0")
+
+    # First thing on the request, before any route and before Starlette spools
+    # an upload to disk. `modules/pack.py::write_capped` caps what the module
+    # installer WRITES, which is a different question and cannot answer this
+    # one: by the time a route body runs, the whole request has already been
+    # read. See api/body_limit.py.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 
     static_dir = WEB_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)

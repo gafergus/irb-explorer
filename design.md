@@ -5,6 +5,41 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.8.5 — The last three caveats closed (2026-09-05, branch
+`feat/identity-and-module-roles`).** No new migration and no schema change.
+Amends the three v0.8.4 paragraphs below that recorded these as open.
+
+**Migration 0031's Postgres arm has now executed against real rows.**
+`tests/auth/test_upgrade_from_a_populated_install.py` hardcoded
+`sqlite3.connect` and a `sqlite:///` URL, so `make test-pg` ran the one
+migration test that matters on SQLite — a Postgres job reporting a pass it had
+not performed. It now builds its populated install wherever the suite points:
+a temp file on SQLite, a schema of its own inside `TEST_DATABASE_URL` on
+Postgres (`_pg_fk_name` resolves against `current_schema()`, which is what
+lets that separation work without touching a migration). A new assertion,
+`test_a_person_can_be_deleted_and_their_work_still_names_them`, is what turns a
+skipped constraint drop into a failure — every other assertion in the file
+passes whether or not 0031 dropped anything, which is precisely that arm's
+silent failure mode. See `docs/postgres.md`.
+
+**The vendor-tier tripwire now watches every file that serves a route.** Its
+scan read `src/api/**` plus `web/brand_routes.py`, leaving
+`modules/consent/api.py`, `web/routes.py`, `mockidp/server.py` and `app.py`
+outside it — and a module's own `api.py` is the likeliest place a vendor-gated
+surface would ever land. The scan is now AST-driven over all of `src/`,
+catching both `APIRouter(...)` and `include_router(...)`, and pins its own
+coverage.
+
+**The request body is capped at the transport, not just at the route.**
+`MAX_PACK_BYTES` prevented the second copy and the install; it could not
+prevent the first, because `UploadFile` spools the whole body to disk before a
+route body runs. `api/body_limit.py::BodySizeLimitMiddleware` counts the body
+as it arrives and refuses over `MAX_REQUEST_BODY_BYTES`, so the application
+below never asks for the next chunk. That cap is deliberately LOOSER than
+`MAX_PACK_BYTES` — an envelope's worth — so an oversized pack still gets the
+readable 422 that names the limit rather than a bare 413 from a layer that has
+never heard of a module pack.
+
 **v0.8.4 — Review fixes: the upgrade escalation, and four numbers that were
 wrong (2026-09-05, branch `feat/identity-and-module-roles`).** No new
 migration and no schema change. §15.8, §16.2a, §16.4, §22.9 and §23.6 amended.
@@ -22,19 +57,21 @@ docstrings described a live `super_admin_grants` row as conferring access;
 `LastSystemAdminError` went further and offered it as a recovery path from a
 lost system administrator, which it cannot be. `tests/auth/
 test_router_scoping.py::test_the_vendor_tier_gates_no_route_yet` pins the
-emptiness, so mounting it is a deliberate act.
+emptiness, so mounting it is a deliberate act. *Its scan reached only
+`src/api/**` at the time; widened to every route-serving file in v0.8.5.*
 
 **Two migrations stopped being able to destroy what they created.** 0031's
 downgrade dropped all seventeen `*_name` snapshot columns — the only surviving
 record of an actor who has since been deleted — and now refuses. Its Postgres
-arm, which has never executed, had a schema-unqualified FK lookup and a `None`
-result that skipped the drop while reporting success; both are fixed
-statically and the arm is marked UNPROVEN with what a real Postgres run still
-owes.
+arm had a schema-unqualified FK lookup and a `None` result that skipped the
+drop while reporting success; both were fixed statically here and marked
+UNPROVEN. *That arm has since executed against a populated Postgres install —
+see v0.8.5 above; the UNPROVEN note is discharged.*
 
 **`POST /modules/{id}/install-file` is capped** at `MAX_PACK_BYTES` like the
 URL path. It is the door where an unpinned archive is allowed, so it is the
-less-verified of the two, not the more.
+less-verified of the two, not the more. *That cap governed what the route
+wrote, not what arrived; the spool is capped at the transport as of v0.8.5.*
 
 **Four figures in this document were wrong** and are corrected with their
 counting methods: §16.4's gate table said "four factories" and listed the

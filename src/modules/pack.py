@@ -197,9 +197,18 @@ def write_capped(source: BinaryIO, destination: BinaryIO) -> None:
 
     That reasoning applies MORE to an upload than to a download, not less.
     `POST /modules/{id}/install-file` is the one door where an unpinned
-    archive is allowed at all, so it is the less-verified of the two, and
-    `UploadFile` spools to disk before a route body ever sees it. FastAPI
-    imposes no size limit of its own.
+    archive is allowed at all, so it is the less-verified of the two.
+
+    **The spool is now capped too, and not here — it cannot be.** `UploadFile`
+    writes the whole request body to a temp file before a route body ever runs,
+    so this function, which is a route body, was never in a position to stop
+    it: it prevented the second copy and the install while the first copy had
+    already filled the disk. That half is closed by
+    `api/body_limit.py::BodySizeLimitMiddleware`, which counts the body as it
+    arrives and refuses at the transport. This cap stays, deliberately, and
+    stays the TIGHTER of the two — the transport cap allows an envelope's worth
+    more, so an oversized pack still gets the readable 422 below rather than a
+    bare 413 from a layer that knows nothing about packs.
 
     Raises `ArchiveError`, which both callers turn into a 422 — the same
     answer a bad archive gets, because from the administrator's side this is
