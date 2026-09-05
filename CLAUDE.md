@@ -848,10 +848,22 @@ detail, not a fact the institution has any use for.
 and validated by `POST /api/admin/modules/catalog/refresh` before it replaces
 the cached copy. The whole catalog is listed to **any** administrator,
 including modules the institution has not bought — showing them is how an
-administrator learns those modules exist — and every row reports three
-separate facts, `installed` / `enabled` / `availability`, because they fail
-independently and have three different fixes: a deployment, a click, and a
-purchase order. Reading the list is `require_any_module_admin()`
+administrator learns those modules exist — and every row reports **five**
+separate facts, because they fail independently and a combined status hides
+which one is false: `installed` (the code is here and not removed),
+`code_present` (the code is reachable at all — differs from `installed` only
+on a row somebody removed, and is the difference between needing the pack back
+and needing a click), `enabled` (an entitlement row says yes), `availability`
+(anybody has ever decided about this module), and `installable` (a pack could
+be installed *here* — false for a catalog entry a later release will carry,
+which both install endpoints 404 for). The fixes are a deployment, a click,
+and a purchase order. An unowned row is greyed on screen and its action reads
+"Add to this install" rather than "Enable" — presentation only; the control
+stays live, because enabling is what creates ownership, and the server never
+consults `availability`. A module whose migrations refuse is a 422 carrying
+alembic's own words (`activation.ModuleMigrationError`), never a 500: install →
+migrate → entitle means that failure leaves the module off and the app serving.
+Reading the list is `require_any_module_admin()`
 (`catalog_router`); every write — enable, disable, install, uninstall, catalog
 refresh — is `require_system_admin()`. An unowned module is still not mounted,
 so listing it grants nothing. The pack format, the catalog entry shape and how

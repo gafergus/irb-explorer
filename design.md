@@ -55,7 +55,16 @@ the endpoints 404 and the screen says "not installed". IRB Review is
 **The catalog is a sales surface.** Every module is listed to every
 administrator, including ones the institution has not bought; reading the list
 is `require_any_module_admin`, every write is `require_system_admin`, and a
-listed module that is not entitled is still not mounted.
+listed module that is not entitled is still not mounted. An unowned row is
+greyed and its action reads "Add to this install" — presentation only, and
+the control stays live, because enabling is what creates ownership. Each row
+carries **five** facts, not three: `code_present` and `installable` say what
+may be done about a row, `installed` / `enabled` / `availability` what is true
+of it. A pack whose migrations refuse is a **422 carrying alembic's own
+words** (`activation.ModuleMigrationError`) — install → migrate → entitle
+means that failure leaves the module off and the app serving, so a 500 would
+be untrue and would send the operator to support instead of to their version
+scripts.
 
 **v0.8.2 — The audit trail is scoped by module (2026-09-04, branch
 `feat/identity-and-module-roles`).** §22.9 is new; §16.4 and §22.1 amended.
@@ -3275,12 +3284,42 @@ configuration, not an error.
 **The whole catalog is listed to every administrator, including modules the
 institution has not bought.** That reverses the earlier rule that the list
 must not reveal what was purchased: showing an administrator a module they do
-not have is how they learn it exists. Each row reports three facts separately
-— `installed`, `enabled`, `availability` — because they fail independently and
-have three different fixes: a deployment, a click, and a purchase order. The
-response carries no URL, no checksum and no pricing; `url_installable` is one
-bit, and the key set is pinned by test so a field cannot join it without
+not have is how they learn it exists.
+
+**Each row reports five facts separately**, because a combined status is
+exactly what hides which one is false:
+
+| Fact | What it answers | The fix when it is false |
+|---|---|---|
+| `installed` | is the code here and not removed | a deployment, or the pack |
+| `code_present` | is the code reachable at all, whatever an administrator did | a deployment (only this one) |
+| `enabled` | is there an entitlement row saying yes | a click |
+| `availability` | has anybody ever decided about this module | a purchase order |
+| `installable` | could a pack for it be installed *here* | a later release |
+
+`code_present` and `installed` differ on exactly one kind of row — one an
+administrator removed — and that difference is what tells a removal needing
+the pack back from one needing a click. Without it the screen had to treat
+both as terminal, which made Remove a one-way door out of IRB Review: its code
+ships in the release, so there is no pack to reinstall from. `installable` is
+false for a catalog entry a later release will carry; both install endpoints
+404 for it, so it is what the screen must not offer a button for.
+
+The response carries no URL, no checksum and no pricing; `url_installable` is
+one bit, and the key set is pinned by test so a field cannot join it without
 somebody deciding to.
+
+**An unowned row is greyed and its action asks rather than operates** — "Add
+to this install", not "Enable". That is presentation and nothing else: the
+control stays live, because enabling is what CREATES ownership and greying out
+the one button that ends the greying would be a dead end. Nothing on the
+server consults `availability`.
+
+**A module whose migrations refuse is a 422 carrying alembic's own words**, not
+a 500. Install → migrate → entitle means that failure leaves the module off and
+the app serving, so nothing broke; `activation.ModuleMigrationError` is the
+type that lets the API say so while every genuine bug keeps its 500, and the
+revision that refused is the only part of it the operator can act on.
 
 | Surface | Gate |
 |---|---|

@@ -17,8 +17,10 @@
  *   contributes. Everything it returns is active; a module that is absent or
  *   switched off simply is not in it.
  * - `GET /api/admin/modules` — every module that EXISTS, from the release and
- *   from the vendor's catalog both, with `installed`, `enabled` and
- *   `availability` as three separate facts. Readable by any administrator
+ *   from the vendor's catalog both, with `installed`, `code_present`,
+ *   `enabled`, `availability` and `installable` as five separate facts — they
+ *   fail independently, and a combined status is exactly what would hide
+ *   which one is false. Readable by any administrator
  *   (2026-09-05, a deliberate reversal: showing an administrator the modules
  *   they have not bought is how they learn those modules exist), while every
  *   write on it stays with the system tier. Neither rule is decided here —
@@ -42,7 +44,8 @@ export interface ActiveModule {
   nav: ModuleNavItem[];
 }
 
-/** A module on the administrator's screen: three facts, plus what may be done. */
+/** A module on the administrator's screen: three facts about what is true,
+ *  two about what may be done. The key set is pinned by a server-side test. */
 export interface ModuleState {
   id: string;
   display_name: string;
