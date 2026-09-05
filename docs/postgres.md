@@ -121,6 +121,32 @@ The one remaining unsynchronised path is the `head is None` fallback in
 database, and an `ON CONFLICT` upsert there would hide a broken migration state
 rather than fix anything.
 
+## The migration test that used to lie
+
+`tests/auth/test_upgrade_from_a_populated_install.py` builds a *populated*
+pre-branch install and migrates 0027 -> 0032 over it. Until 2026-09-05 it
+hardcoded `sqlite3.connect` and a `sqlite:///` URL, so `make test-pg` ran it on
+SQLite — a green Postgres job reporting a pass it had not performed.
+
+It now builds its install wherever the suite points: a temp file on SQLite, a
+schema of its own (`populated_upgrade`) inside `TEST_DATABASE_URL` on Postgres.
+A separate schema because the session fixture owns and truncates `public`;
+migration 0031's `_pg_fk_name` resolves against `current_schema()`, which is
+what makes that work without touching the migrations.
+
+Two things it can now prove that nothing could before:
+
+- Migration **0031's non-SQLite arm against real rows** — seventeen
+  `add_column`s and fourteen `drop_constraint`s resolved by `_pg_fk_name`.
+  Verified by mutation: making that arm `continue` instead of dropping leaves
+  the migration reporting success, `alembic current` saying 0031, and only
+  `test_a_person_can_be_deleted_and_their_work_still_names_them` failing.
+- **`%` in a database URL breaks `alembic/env.py`.** `env.py` hands the URL to
+  `config.set_main_option`, which is configparser, which interpolates: a
+  percent-escaped query value (or a password containing `%`) dies with "invalid
+  interpolation syntax" before a migration runs. Worked around in the test by
+  leaving `options=-csearch_path=...` unescaped; NOT fixed in `env.py`.
+
 ---
 
 ## The generalisable lesson
