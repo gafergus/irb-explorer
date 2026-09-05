@@ -39,18 +39,23 @@ def consent_code_absent(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Both modules are bundled today, so the "enabled a module before deploying
     the image that carries it" case cannot be staged by deleting a directory —
-    the code is in the release. `discover` is therefore patched at the two
-    places that ask it, and it has to be both: `activation` decides the refusal
+    the code is in the release. Presence is therefore patched at the two places
+    that ask about it, and it has to be both: `activation` decides the refusal
     and the API decides what the screen shows, so patching one would leave the
     other reporting the opposite of what the test is about.
+
+    `registry.present` is the one patched, not `discover`: `discover` reads it,
+    so this stages a module whose code is genuinely absent rather than one that
+    has merely been marked removed — which is the distinction the API now
+    reports and this fixture must not blur.
     """
-    from modules.registry import discover as real_discover
+    from modules.registry import present as real_present
 
     def only_irb():
-        return {m: d for m, d in real_discover().items() if m is not Module.CONSENT}
+        return {m: d for m, d in real_present().items() if m is not Module.CONSENT}
 
-    monkeypatch.setattr("modules.activation.discover", only_irb)
-    monkeypatch.setattr("api.admin.modules.discover", only_irb)
+    monkeypatch.setattr("modules.registry.present", only_irb)
+    monkeypatch.setattr("api.admin.modules.present", only_irb)
 
 
 def _audit_types() -> list[str]:
@@ -226,10 +231,12 @@ def test_the_list_leaks_nothing_beyond_name_description_and_availability(
             "display_name",
             "description",
             "installed",
+            "code_present",
             "enabled",
             "availability",
             "version",
             "url_installable",
+            "installable",
         }
 
 
@@ -426,6 +433,76 @@ def test_an_uninstalled_module_can_be_switched_back_on(
     assert response.status_code == 200
     assert response.json()["state"]["enabled"] is True
     assert "consent_documents" in sa.inspect(db_engine).get_table_names()
+
+
+def test_a_removed_module_reports_its_code_as_still_present(
+    client_factory, seeded_users
+) -> None:
+    """The field the screen was missing, and the reason Remove was a one-way
+    door out of the flagship product.
+
+    IRB Review's code ships in the release, so removing it can only ever set
+    the marker — the bytes are still here and `activate` clears the marker and
+    finds them. `installed` says "not installed", which is the product decision
+    and what the institution sees; `code_present` says the removal is undoable
+    from this screen, which is what the screen has to know in order to offer
+    the button that undoes it.
+
+    Mutation: report `code_present` from the same expression as `installed`
+    (or drop the field). The screen goes back to disabling Enable on a row that
+    `test_an_uninstalled_module_can_be_switched_back_on` proves the server
+    would accept, and an administrator who removed IRB Review cannot get it
+    back without a database edit.
+    """
+    client = client_factory(is_system_admin=True)
+    state = client.delete("/api/admin/modules/irb_review").json()["state"]
+
+    assert state["installed"] is False
+    assert state["code_present"] is True
+    assert client.post("/api/admin/modules/irb_review/enable").status_code == 200
+
+
+def test_a_module_whose_code_never_arrived_reports_no_code_present(
+    client_factory, consent_code_absent
+) -> None:
+    """The other direction, and the one that keeps the field honest.
+
+    Nothing was removed here; the image carrying Consent was never deployed.
+    Both fields are False, the screen has nothing to offer, and the enable
+    endpoint agrees — `test_enabling_a_module_with_no_code_is_refused` is the
+    422 this row would earn.
+
+    Mutation: hardcode `code_present: True`, or compute it from the catalog
+    rather than from `registry.present()`. Enable becomes live on a row whose
+    only possible outcome is that 422.
+    """
+    client = client_factory(is_system_admin=True)
+    listed = {m["id"]: m for m in client.get("/api/admin/modules").json()}
+
+    assert listed["consent"]["installed"] is False
+    assert listed["consent"]["code_present"] is False
+    assert listed["irb_review"]["code_present"] is True
+
+
+def test_a_catalog_only_module_is_reported_as_not_installable_here(
+    client_factory, extra_catalog_module
+) -> None:
+    """The bit that stops the screen offering a door the server answers 404 at.
+
+    Billing is a module a LATER release will carry. Both install endpoints
+    refuse it (`test_a_catalog_only_module_is_listed_and_is_not_installable`),
+    including the offline one — so an "Install from file" control on that row
+    can only ever hand an administrator a 404 about a file that was fine.
+
+    Mutation: hardcode `installable: True`, or derive it from the catalog
+    alone. Billing then reads as installable, which is the one thing this
+    release certainly cannot do with it.
+    """
+    client = client_factory(is_system_admin=True)
+    listed = {m["id"]: m for m in client.get("/api/admin/modules").json()}
+
+    assert listed["billing"]["installable"] is False
+    assert listed["consent"]["installable"] is True
 
 
 # --- what the trail says -----------------------------------------------------

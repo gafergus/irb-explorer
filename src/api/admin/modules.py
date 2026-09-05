@@ -25,6 +25,16 @@ An operator debugging "why is Consent missing" needs to know which one is
 false, and they have three different fixes: a deployment, a click, and a
 purchase order. A single combined status is exactly what hides that.
 
+**And a fourth, which is about what may be DONE rather than what is true.**
+`code_present` is `installed` before the removal marker, and it differs from it
+only on a row an administrator removed. It is there because "removed" is one
+word for two situations: a pack whose directory is gone and needs the pack
+back, and a module whose code ships in the release and is one click from
+running again. Without it the screen has to treat both as terminal, and for
+IRB Review — which has no pack to reinstall from, only a release — that made
+Remove a one-way door out of the product. See `ModuleState.code_present` and
+`registry.present`.
+
 **What this surface deliberately does NOT say.** No pricing, no customer data,
 no internal identifier beyond the module id itself, and never the catalog's
 download URL or checksum — `url_installable` is the one bit of that the screen
@@ -70,7 +80,7 @@ from modules.activation import activate, deactivate, refuse_downgrade, uninstall
 from modules.catalog import ModulePackSpec, get_spec, load_catalog, refresh_catalog
 from modules.entitlement import current_version, entitlement_recorded, is_enabled
 from modules.pack import install_module_pack
-from modules.registry import discover
+from modules.registry import is_uninstalled, present
 
 #: Reading the catalogue. Every administrator sees every module — see the
 #: module docstring for why that is a decision rather than a leak.
@@ -96,6 +106,19 @@ class ModuleState(BaseModel):
     #: Code present — bundled in this release or installed as a pack — and not
     #: removed by an administrator (`registry.is_uninstalled`).
     installed: bool
+    #: Code reachable on this machine, whatever an administrator did about it
+    #: (`registry.present`). Identical to `installed` on every row EXCEPT one
+    #: somebody removed, and there it is the difference between two removals
+    #: that look the same and are not: a pack's directory is gone and getting
+    #: it back needs the pack, while a module whose code ships in the release
+    #: is one click from running again.
+    #:
+    #: The screen needs this or it has to treat both as terminal — which is a
+    #: dead end for the one module that has no pack to reinstall from. It is
+    #: not the institution's business which of ours a module came from, and
+    #: this does not tell them: it says whether the thing they just removed can
+    #: be put back from here, which is the only part they can act on.
+    code_present: bool
     #: An entitlement row saying yes. False includes "nobody ever decided".
     enabled: bool
     #: `owned` once anybody has decided about this module either way; otherwise
@@ -110,6 +133,12 @@ class ModuleState(BaseModel):
     #: a URL: a module is executable code, so an unpinned URL install is
     #: refused and the button must not be offered.
     url_installable: bool
+    #: Whether a pack could be installed for this module HERE at all: the id
+    #: names a module this release knows, and the catalog describes it. False
+    #: for a catalog entry a later release will carry — listed so an
+    #: administrator learns the product exists, and answered 404 by both
+    #: install endpoints, which is what the screen must not offer a button for.
+    installable: bool
 
 
 class EnableResult(BaseModel):
@@ -137,9 +166,16 @@ def _display(spec: ModulePackSpec | None, descriptor: ModuleDescriptor | None, f
     return fallback
 
 
-def _state(module_id: str, present: dict[Module, ModuleDescriptor]) -> ModuleState:
-    """One row. ``present`` is `discover()`, passed in because it imports code
-    and a list of N modules must not do that N times."""
+def _state(module_id: str, on_disk: dict[Module, ModuleDescriptor]) -> ModuleState:
+    """One row. ``on_disk`` is `registry.present()`, passed in because it
+    imports code and a list of N modules must not do that N times.
+
+    `present()` rather than `discover()` so the removal marker is applied HERE,
+    once, and both sides of it stay reportable. `discover()` has already thrown
+    that away, and a screen built on it cannot tell "nobody deployed this" from
+    "an administrator removed this" — which is the difference between a row
+    that needs a pack and a row that needs a click.
+    """
     spec = get_spec(module_id)
     try:
         module: Module | None = Module(module_id)
@@ -147,17 +183,20 @@ def _state(module_id: str, present: dict[Module, ModuleDescriptor]) -> ModuleSta
         # A catalog entry this release has never heard of. Offered, and not
         # installable here — `_module_or_404` refuses every write path for it.
         module = None
-    descriptor = present.get(module) if module else None
+    descriptor = on_disk.get(module) if module else None
     recorded = entitlement_recorded(module) if module else False
+    removed = bool(module and is_uninstalled(module))
     return ModuleState(
         id=module_id,
         display_name=_display(spec, descriptor, module_id),
         description=spec.description if spec else "",
-        installed=descriptor is not None,
+        installed=descriptor is not None and not removed,
+        code_present=descriptor is not None,
         enabled=is_enabled(module) if module else False,
         availability="owned" if recorded else "available",
         version=current_version(module) if module else None,
         url_installable=bool(spec and spec.url_installable),
+        installable=module is not None and spec is not None,
     )
 
 
@@ -199,14 +238,14 @@ def list_modules() -> list[ModuleState]:
     catalog, a module the institution has not bought would never appear, and
     they would have no way to learn it exists.
     """
-    present = discover()
+    on_disk = present()
     ids = [m.value for m in Module]
     ids += [spec.id for spec in load_catalog() if spec.id not in ids]
-    return [_state(module_id, present) for module_id in ids]
+    return [_state(module_id, on_disk) for module_id in ids]
 
 
 def _result(module: Module, *, changed: bool) -> EnableResult:
-    return EnableResult(state=_state(module.value, discover()), restart_required=changed)
+    return EnableResult(state=_state(module.value, present()), restart_required=changed)
 
 
 @router.post("/{module_id}/enable", response_model=EnableResult)

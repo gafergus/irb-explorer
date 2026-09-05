@@ -169,6 +169,45 @@ def test_a_directory_that_names_no_module_is_ignored(modules_root: Path) -> None
     assert discover().keys() == {Module.IRB_REVIEW, Module.CONSENT}
 
 
+def test_a_killed_install_leaves_debris_that_is_skipped_without_a_warning(
+    modules_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`archives.install_archive` extracts to `<id>.staging` and swaps the
+    outgoing tree to `<id>.previous`, cleaning both up on the way out of a
+    successful install AND a failed one — but not out of a killed one, and a
+    process can be killed mid-install.
+
+    What was left behind is debris, and it used to be logged as "not a known
+    module id" on every boot for the rest of the install's life. That is the
+    warning that trains an operator to ignore warnings — the same line means
+    "somebody dropped a pack here for a module you have never heard of", which
+    is worth reading.
+
+    Mutation: drop the `LEFTOVER_SUFFIXES` skip. `consent.staging` reaches
+    `Module(child.name)`, raises `ValueError`, and warns forever. Mutation the
+    other way: skip anything with a dot in it, and a genuinely unknown pack
+    named `billing.pack` stops being reported at all — which is why the second
+    half of this test still expects a warning.
+    """
+    import modules.registry as registry_module
+
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        registry_module.log,
+        "warning",
+        lambda msg, *args, **kwargs: warnings.append(msg % args if args else msg),
+    )
+
+    (modules_root / "consent.staging").mkdir()
+    (modules_root / "consent.previous").mkdir()
+    assert _installed_descriptors() == {}
+    assert warnings == []
+
+    (modules_root / "billing").mkdir()
+    assert _installed_descriptors() == {}
+    assert any("billing" in w for w in warnings)
+
+
 def test_an_installed_package_that_will_not_import_is_skipped(
     modules_root: Path,
 ) -> None:
@@ -274,6 +313,33 @@ def test_installed_root_is_under_the_data_dir(
     monkeypatch.delenv("MODULES_DIR", raising=False)
     monkeypatch.setenv("IRB_DATA_DIR", str(tmp_path))
     assert installed_root() == tmp_path / "modules"
+
+
+def test_a_removed_module_leaves_discovery_but_not_presence(
+    fake_installed_module: Path,
+) -> None:
+    """`present()` is `discover()` before the removal marker, and the two
+    answers are what let the admin screen tell "nobody deployed this" from "an
+    administrator removed this" — one needs a pack, the other needs a click.
+
+    Nothing MOUNTS from `present()`: `app.py` mounts `active()`, which reads
+    `discover()`, so a removed module still contributes no routes.
+
+    Mutation: have `present()` apply the marker too (or have `discover()` skip
+    it). The first pair of assertions collapses into the second, the screen
+    loses the distinction, and removing the bundled module becomes a one-way
+    door again.
+    """
+    from modules.registry import mark_uninstalled, present
+
+    assert Module.IRB_REVIEW in present()
+    assert Module.IRB_REVIEW in discover()
+
+    mark_uninstalled(Module.IRB_REVIEW)
+
+    assert Module.IRB_REVIEW in present()
+    assert Module.IRB_REVIEW not in discover()
+    assert Module.IRB_REVIEW not in active()
 
 
 def test_discovery_does_not_create_the_installed_root(
