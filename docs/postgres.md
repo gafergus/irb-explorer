@@ -1,7 +1,10 @@
 # Postgres: from "ready" to proven
 
-**Status as of 2026-08-04: both backends are supported and both are tested on
-every push.**
+**Status as of 2026-09-05: both backends are supported, both run the WHOLE
+suite on every push, and the Postgres job can no longer pass by falling back
+to SQLite.** 2314 passed, 5 skipped on Postgres 17 — the 5 skips are 4
+SQLite-pragma tests that do not apply and 1 eval needing recorded LLM
+responses. No test is skipped *because* it is on Postgres.
 
 SQLite ships inside the signed desktop app. Postgres backs the Docker
 deployment. Until 2026-08-04 only SQLite was ever executed — the Postgres code
@@ -141,13 +144,94 @@ Two things it can now prove that nothing could before:
   Verified by mutation: making that arm `continue` instead of dropping leaves
   the migration reporting success, `alembic current` saying 0031, and only
   `test_a_person_can_be_deleted_and_their_work_still_names_them` failing.
-- **`%` in a database URL breaks `alembic/env.py`.** `env.py` hands the URL to
-  `config.set_main_option`, which is configparser, which interpolates: a
-  percent-escaped query value (or a password containing `%`) dies with "invalid
-  interpolation syntax" before a migration runs. Worked around in the test by
-  leaving `options=-csearch_path=...` unescaped; NOT fixed in `env.py`.
+- **`%` in a database URL used to break `alembic/env.py` — fixed 2026-09-05.**
+  `env.py` handed the URL to `config.set_main_option`, which is configparser,
+  which interpolates: a percent-escaped query value (or a password containing
+  `%`) died with "invalid interpolation syntax" before a migration ran, naming
+  neither the URL nor the `%` nor the fact that no config file was involved.
+  See "The `%` that stopped migrations" below.
 
 ---
+
+## The `%` that stopped migrations
+
+**Fixed 2026-09-05.** `alembic/env.py` line 14 was
+
+```python
+config.set_main_option("sqlalchemy.url", get_settings().database_url)
+```
+
+`set_main_option` is configparser, and configparser interpolates `%`. So a
+Postgres password containing one — `p%40ss`, which is what a generated
+password looks like once it is URL-encoded — or a percent-escaped query value
+like `options=-csearch_path%3Dfoo` raised
+
+```
+ValueError: invalid interpolation syntax in '...' at position 18
+```
+
+before a single migration ran. The traceback ends inside `configparser.py` and
+names neither the URL, nor the `%`, nor the fact that no config file was
+involved at all.
+
+The fix is not `%%`. Escaping at that one call site would have left the same
+trap for the next person to reach for `set_main_option`, and the URL had no
+business being in the ini in the first place — `sqlalchemy.url` in
+`alembic.ini` had been dead text since env.py started overriding it.
+`env.py::database_url()` now resolves the URL itself, from
+`config.attributes["database_url"]` if an embedder set one (a plain dict, not
+configparser) and from settings otherwise. There is no interpolated value left
+to escape.
+
+Held by `tests/alembic/test_percent_in_database_url.py`, which runs the real
+entrypoint — `alembic upgrade head` in a subprocess — against a URL with a
+literal `%` in it on whichever backend the suite is on: a directory named
+`pct%40dir` under SQLite, `options=-csearch_path%3Dpercent_url` under Postgres.
+`tests/auth/test_upgrade_from_a_populated_install.py` now writes its own `=`
+escaped properly rather than routing around the bug.
+
+## A failed module migration: two dialects, one guarantee
+
+`tests/modules/test_activation.py::test_a_failing_migration_records_no_version_either`
+asserted `module_version(...) == "c001"` after a chain whose second revision
+raises. That is SQLite's answer, and it is not Postgres's:
+
+| | SQLite | Postgres |
+|---|---|---|
+| `consent_documents` (created by `c001`) | present | gone |
+| `alembic_version_consent` | `c001` | empty |
+| Why | DDL is not rolled back | transactional DDL; alembic's one transaction takes the chain back out |
+
+Neither is wrong, and `modules/migrate.py` deliberately does not impose one on
+the other (an outer `engine.begin()` was tried and made SQLite *worse* — it
+rolled back the version stamps while leaving the tables, so every retry died on
+"table already exists").
+
+The guarantee that actually matters is dialect-neutral: **the schema and the
+version table agree, and the revision that raised is never recorded**, so a
+fixed pack resumes. The test now asserts that, with each dialect's behaviour
+spelled out in its docstring, and `test_a_fixed_pack_resumes_the_chain` proves
+the consequence directly — ship a broken `c002`, fail, ship a working `c002`,
+activate again, and it finishes on both backends.
+
+## Making the Postgres job impossible to fake
+
+The `pytest (Postgres 17)` job's failure mode was never a red tick; it was a
+green one. `TEST_DATABASE_URL` is opt-in *by absence* — unset it, misspell it,
+or lose it to a step that did not export it, and the suite falls back to SQLite
+and passes, reporting Postgres coverage it never performed. That is precisely
+what `test_upgrade_from_a_populated_install.py` did for a release.
+
+Two guards, because they catch different halves:
+
+- `REQUIRE_POSTGRES=1` (set by the job and by `make test-pg`) makes
+  `tests/conftest.py::pytest_configure` refuse to collect at all when
+  `TEST_DATABASE_URL` is empty. Covers the whole-suite fallback.
+- A post-suite step asks the *server*, not the suite, whether the
+  Postgres-only paths ran: `populated_upgrade` and `percent_url` are schemas
+  that only exist if those two files built them there, and
+  `populated_upgrade.users` is only non-empty if the seeding really executed.
+  Covers a single file quietly going its own way.
 
 ## The generalisable lesson
 
