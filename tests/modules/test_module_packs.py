@@ -430,6 +430,42 @@ def test_installing_from_a_file_installs_migrates_then_entitles(
     assert "consent_documents" in sa.inspect(db_engine).get_table_names()
 
 
+def test_an_upload_bigger_than_the_cap_is_refused_before_it_fills_the_disk(
+    client_factory, seeded_users, tmp_path, monkeypatch, consent_not_bundled
+) -> None:
+    """The URL path has capped since it was written; this door had nothing.
+
+    `pack.py`'s own reasoning applies identically here — a checksum is
+    computed from a file already on the disk, so it cannot refuse the bytes
+    that filled it — and it applies MORE here, not less: this is the one door
+    where an UNPINNED archive is allowed at all, and `UploadFile` spools to
+    disk before the route body ever runs. FastAPI imposes no limit of its own,
+    so a plain `copyfileobj` wrote whatever was sent.
+
+    Mutation: put `shutil.copyfileobj(file.file, tmp)` back. The oversized
+    upload lands, `install_module_pack` rejects it for being an unrecognised
+    archive rather than for its size, and the disk it took is gone either way
+    — so this asserts the scratch file too, not just the status code.
+    """
+    import tempfile as _tempfile
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(_tempfile, "tempdir", str(scratch))
+    monkeypatch.setattr(pack, "MAX_PACK_BYTES", 4096)
+
+    oversized = tmp_path / "big.tar.gz"
+    oversized.write_bytes(b"x" * 40_000)
+
+    client = client_factory(is_system_admin=True)
+    response = _upload(client, oversized)
+
+    assert response.status_code == 422, response.text
+    assert "larger than" in response.json()["detail"]
+    assert not pack.is_pack_installed("consent")
+    assert list(scratch.iterdir()) == []
+
+
 def test_a_bad_archive_is_422_and_entitles_nothing(
     client_factory, seeded_users, tmp_path
 ) -> None:

@@ -74,6 +74,7 @@ import shutil
 import tempfile
 import urllib.request
 from pathlib import Path
+from typing import BinaryIO
 
 from archives import ArchiveError, flatten_single_wrapper, install_archive
 from modules.catalog import ModulePackSpec
@@ -183,6 +184,37 @@ def _download(spec: ModulePackSpec) -> Path:
         destination.unlink(missing_ok=True)
         raise
     return destination
+
+
+def write_capped(source: BinaryIO, destination: BinaryIO) -> None:
+    """Copy ``source`` into ``destination``, refusing past :data:`MAX_PACK_BYTES`.
+
+    The upload half of :func:`_fetch_capped`, and it exists for the reason
+    that function's docstring gives: a checksum is computed from a file that
+    has already been written, so it cannot help against bytes that fill the
+    disk on the way in — and the disk they fill is the one running the
+    institution's reviews.
+
+    That reasoning applies MORE to an upload than to a download, not less.
+    `POST /modules/{id}/install-file` is the one door where an unpinned
+    archive is allowed at all, so it is the less-verified of the two, and
+    `UploadFile` spools to disk before a route body ever sees it. FastAPI
+    imposes no size limit of its own.
+
+    Raises `ArchiveError`, which both callers turn into a 422 — the same
+    answer a bad archive gets, because from the administrator's side this is
+    one: the file they chose is not something this install will take.
+    """
+    written = 0
+    for chunk in iter(lambda: source.read(1 << 20), b""):
+        written += len(chunk)
+        if written > MAX_PACK_BYTES:
+            raise ArchiveError(
+                f"refusing this upload: it is larger than {MAX_PACK_BYTES} "
+                "bytes, and a module pack is source code. Nothing was "
+                "installed."
+            )
+        destination.write(chunk)
 
 
 def _fetch_capped(url: str, destination: Path) -> None:

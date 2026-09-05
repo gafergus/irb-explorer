@@ -171,3 +171,69 @@ def test_the_upgrade_leaves_no_foreign_key_on_an_actor_column(tmp_path):
             f"{table}.user_id lost its FK — access must not outlive the account"
         )
     con.close()
+
+
+def _migration_0031():
+    """The migration module, loaded by path — `alembic/versions/` is not a
+    package on `sys.path`."""
+    import importlib.util
+
+    path = REPO_ROOT / "alembic" / "versions" / "0031_attribution_snapshots.py"
+    spec = importlib.util.spec_from_file_location("_m0031", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_downgrade_refuses_rather_than_dropping_the_snapshots():
+    """`alembic downgrade` on 0031 would drop all seventeen `*_name` columns.
+
+    For any row whose actor has since been deleted — which this migration is
+    what made possible — that column is the ONLY surviving record of who
+    acted. Dropping it destroys evidence, not schema, and it does so under a
+    command whose name promises to undo something.
+
+    Mutation: restore the old body (recreate the FKs, `op.drop_column` each
+    name). It runs green on a database where nobody has been deleted, having
+    silently erased every historical actor's name; on one where somebody has,
+    it fails halfway with the constraint, after the drops.
+
+    Second mutation: make the body `pass`. Alembic reports success and stamps
+    0030 while the schema is still at 0031 — a quieter lie than the first.
+    """
+    import pytest
+
+    with pytest.raises(NotImplementedError, match="cannot be downgraded"):
+        _migration_0031().downgrade()
+
+
+def test_the_postgres_fk_lookup_refuses_to_report_success_on_nothing():
+    """The Postgres arm's silent-skip defect, pinned without a Postgres.
+
+    `_pg_fk_name` returned `None` when it found no constraint, and the caller
+    skipped the drop and carried on. A Postgres upgrade could therefore finish
+    with every attribution FK still in place: `alembic current` says 0031, and
+    a user still cannot be deleted, which is the entire thing 0031 exists to
+    change.
+
+    Driven with a stub connection because `pg_constraint` does not exist on
+    SQLite and this branch has never executed anywhere. It pins the contract —
+    no name, no success — not the SQL, which still needs a real Postgres run.
+
+    Mutation: return `names[0] if names else None`. This stops raising, and
+    the migration goes back to being able to no-op its way to green.
+    """
+    import pytest
+
+    class _Empty:
+        def execute(self, *_args, **_kwargs):
+            return self
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return []
+
+    with pytest.raises(RuntimeError, match="expected exactly one foreign key"):
+        _migration_0031()._pg_fk_name(_Empty(), "findings", "analyst_user_id")
