@@ -11,7 +11,7 @@ is then invisible), and a rejected archive destroying a working install (which
 
 from __future__ import annotations
 
-import shutil
+import io
 import tarfile
 import zipfile
 from pathlib import Path
@@ -97,6 +97,32 @@ def _targz(tmp_path: Path, tree: Path, *, name: str, wrap: bool = False) -> Path
             for child in sorted(tree.iterdir()):
                 tar.add(child, arcname=child.name)
     return archive
+
+
+class _Served:
+    """The bytes a catalog URL hands back, read in chunks like a real one.
+
+    A file-like standing in for `urllib.request.urlopen`'s response, because
+    the download is now streamed with a cap rather than handed to
+    `urlretrieve` — and a cap that is only ever given a whole small file is a
+    cap no test has watched work.
+    """
+
+    def __init__(self, payload: bytes) -> None:
+        self._buffer = io.BytesIO(payload)
+
+    def read(self, size: int = -1) -> bytes:
+        return self._buffer.read(size)
+
+    def __enter__(self) -> _Served:
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+
+def _serving(monkeypatch, payload: bytes) -> None:
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, **kw: _Served(payload))
 
 
 @pytest.fixture
@@ -245,10 +271,7 @@ def test_a_url_install_with_a_matching_checksum_succeeds(
     archive = _targz(tmp_path, _pack_tree(tmp_path / "build"), name="c.tar.gz")
     spec.url = "https://packs.example.test/consent.tar.gz"
     spec.sha256 = sha256_of(archive)
-    monkeypatch.setattr(
-        "urllib.request.urlretrieve",
-        lambda url, dest, **kw: (shutil.copyfile(archive, dest), (dest, None))[1],
-    )
+    _serving(monkeypatch, archive.read_bytes())
     pack.install_module_pack(spec)
     assert Module.CONSENT in discover()
 
@@ -263,13 +286,41 @@ def test_a_url_install_with_a_wrong_checksum_installs_nothing(
     archive = _targz(tmp_path, _pack_tree(tmp_path / "build"), name="c.tar.gz")
     spec.url = "https://packs.example.test/consent.tar.gz"
     spec.sha256 = "0" * 64
-    monkeypatch.setattr(
-        "urllib.request.urlretrieve",
-        lambda url, dest, **kw: (shutil.copyfile(archive, dest), (dest, None))[1],
-    )
+    _serving(monkeypatch, archive.read_bytes())
     with pytest.raises(ArchiveError, match="checksum mismatch"):
         pack.install_module_pack(spec)
     assert not pack.is_pack_installed("consent")
+
+
+def test_a_download_bigger_than_the_cap_is_refused_before_it_fills_the_disk(
+    spec, tmp_path, monkeypatch, consent_not_bundled
+) -> None:
+    """The checksum cannot save the disk: it is computed from a file that has
+    already been written. A URL that streams forever therefore fills the
+    machine running the institution's reviews BEFORE anything gets to verify
+    anything, and the pin the catalog publishes never gets a look in.
+
+    Mutation: drop the cap from `pack._fetch_capped` (or check
+    `Content-Length` instead of what was actually written — a hostile server
+    is free to understate that header). The refusal disappears, and so does
+    the scratch file: this test asserts both, because a cap that gives up
+    while leaving a half-gigabyte temp file behind has only moved the problem.
+    """
+    import tempfile
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    monkeypatch.setattr(pack, "MAX_PACK_BYTES", 4096)
+
+    spec.url = "https://packs.example.test/consent.tar.gz"
+    spec.sha256 = "0" * 64
+    _serving(monkeypatch, b"x" * 40_000)
+
+    with pytest.raises(ArchiveError, match="larger than"):
+        pack.install_module_pack(spec)
+    assert not pack.is_pack_installed("consent")
+    assert list(scratch.iterdir()) == []
 
 
 def test_a_hand_delivered_archive_is_still_checked_against_a_pin(
@@ -499,8 +550,87 @@ def test_a_download_that_cannot_happen_is_a_502_not_a_500(
     def boom(*args, **kwargs):
         raise urllib.error.URLError("nobody home")
 
-    monkeypatch.setattr("urllib.request.urlretrieve", boom)
+    monkeypatch.setattr("urllib.request.urlopen", boom)
     client = client_factory(is_system_admin=True)
     response = client.post("/api/admin/modules/consent/install")
     assert response.status_code == 502
     assert is_enabled(Module.CONSENT) is False
+
+
+def test_uninstalling_a_pack_installed_module_really_deletes_its_code(
+    client_factory, seeded_users, good_archive, consent_not_bundled, db_engine
+) -> None:
+    """Decision 2's actual claim: consent really uninstalls, the code is
+    removed from disk. Nothing asserted it.
+
+    Every other uninstall test runs against BUNDLED Consent, where
+    `remove_pack` is deliberately a no-op and the assertion is
+    `code_removed is False` — so `remove_pack` could `return False` and delete
+    nothing at all, and the whole suite would stay green while the one
+    behaviour the decision turns on had quietly stopped happening. This is the
+    non-bundled case: a pack was installed through the endpoint an
+    administrator uses, so there IS a directory, and it has to be gone.
+
+    The second half is the rule that makes the first half safe. Module tables
+    are never dropped, so a reinstall RESUMES rather than restarts — the data a
+    determination relied on is still there to explain it. Retention governs how
+    long anything is kept; uninstalling is not retention.
+
+    Mutations, one for each half:
+      - `remove_pack` returns False without deleting (or `shutil.rmtree` on a
+        path that is not the pack). `pack_dir` survives and the first
+        assertion fails — as does the audit payload, which would be claiming a
+        deletion that never happened.
+      - `uninstall` drops the module's tables, or runs a downgrade.
+        `consent_documents` disappears and the second assertion fails.
+    """
+    import sqlalchemy as sa
+
+    from db.models import AuditEvent
+    from db.session import SessionLocal
+
+    client = client_factory(is_system_admin=True)
+    assert _upload(client, good_archive).status_code == 200
+    assert pack.pack_dir("consent").is_dir()
+
+    response = client.delete("/api/admin/modules/consent")
+
+    assert response.status_code == 200
+    assert not pack.pack_dir("consent").exists()
+    assert response.json()["state"]["installed"] is False
+    assert response.json()["state"]["code_present"] is False
+    assert "consent_documents" in sa.inspect(db_engine).get_table_names()
+
+    with SessionLocal() as session:
+        row = (
+            session.query(AuditEvent)
+            .filter(AuditEvent.event_type == "module.uninstalled")
+            .one()
+        )
+    assert row.payload["code_removed"] is True
+
+
+def test_a_removed_pack_cannot_simply_be_switched_back_on(
+    client_factory, seeded_users, good_archive, consent_not_bundled
+) -> None:
+    """The other side of `code_present`, and the reason it is not cosmetic.
+
+    A BUNDLED module's removal is undone by a click — the code never left. A
+    PACK's removal deleted the directory, so switching it on again finds
+    nothing and says so, and the screen must not offer a button whose only
+    outcome is this 422. Same word on the screen, two different remedies.
+
+    Mutation: report `code_present` from the catalog, or from `installed`
+    before the marker rather than after `remove_pack` ran. This row would then
+    claim the module is one click from running, and the click would 422.
+    """
+    client = client_factory(is_system_admin=True)
+    _upload(client, good_archive)
+    client.delete("/api/admin/modules/consent")
+
+    listed = {m["id"]: m for m in client.get("/api/admin/modules").json()}
+    assert listed["consent"]["code_present"] is False
+
+    response = client.post("/api/admin/modules/consent/enable")
+    assert response.status_code == 422
+    assert "no code is installed" in response.json()["detail"]
