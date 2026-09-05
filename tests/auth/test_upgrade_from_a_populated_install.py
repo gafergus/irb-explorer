@@ -25,25 +25,49 @@ and asserts exactly who ends up in `system_admins`. Along the way it is also
 the only place 0030's scope backfill and 0031's attribution backfill meet
 real rows in the same database, and the only place `verify_chain` is asked
 whether four schema migrations left the trail verifiable.
+
+**It runs on whichever database the suite is pointed at.** Until 2026-09-05
+this file hardcoded `sqlite3.connect` and a `sqlite:///` URL, so `make
+test-pg` ran it on SQLite — inside a Postgres job, reporting a Postgres pass
+it had not performed. 0031 is the only dialect-branching migration on this
+branch, and its Postgres arm (`_pg_fk_name`, seventeen non-batch
+`add_column`s, fourteen `drop_constraint`s) had therefore never met a row.
+That arm is exactly the one whose failure mode is *silent*: a skipped
+constraint drop leaves `alembic current` saying 0031 while a user still
+cannot be deleted.
+
+So the seeding is dialect-neutral (typed `sa.Table` inserts, not raw SQL with
+SQLite's string-to-timestamp permissiveness) and the install is built at
+`_target_url`: a temp file under SQLite, a schema of its own inside
+`TEST_DATABASE_URL` under Postgres. A schema rather than `public` because
+`conftest.py`'s session fixture owns `public` and truncates it between tests;
+`_pg_fk_name` asks `current_schema()`, which is what makes that separation
+work at all.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import sqlite3
 import subprocess
 import sys
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+import sqlalchemy as sa
+from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
 
 from audit.chain import GENESIS_HASH, compute_row_hash, verify_chain
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+#: The Postgres schema this file builds its install in, when it has a Postgres
+#: to build it in. Not `public`: `conftest.py`'s session fixture migrates and
+#: truncates that one, and a file that migrates 0001 -> 0027 underneath it
+#: would leave every other test in the session on a schema two revisions old.
+UPGRADE_SCHEMA = "populated_upgrade"
 
 #: The state of the world one revision before this branch. `role` is the
 #: pre-branch source of truth about install-wide authority, and the only
@@ -85,60 +109,273 @@ EVENTS = [
     ("e-6", "2026-01-02 09:31:00", "priya@uni.test", "u-priya", None, "settings.updated"),
 ]
 
+#: The seed, as typed columns rather than as SQL text.
+#:
+#: The previous raw-SQL seeding relied on SQLite storing `'2026-01-01 09:00:00'`
+#: in a DATETIME column and `1` in a BOOLEAN one without complaint. Postgres
+#: rejects both, and would have rejected them as a *seeding* error — the one
+#: failure this file must never be able to report, because it looks exactly
+#: like the migration break it exists to catch. Declaring the types lets
+#: SQLAlchemy render each value the way the dialect in front of it wants.
+_META = sa.MetaData()
 
-def _alembic(db: Path, target: str) -> None:
+
+def _table(name: str, **columns: sa.types.TypeEngine) -> sa.Table:
+    return sa.Table(name, _META, *(sa.Column(c, t) for c, t in columns.items()))
+
+
+USERS = _table(
+    "users",
+    id=sa.String,
+    subject_id=sa.String,
+    email=sa.String,
+    display_name=sa.String,
+    institution=sa.String,
+    role=sa.String,
+    created_at=sa.DateTime,
+)
+STUDIES = _table(
+    "studies",
+    id=sa.String,
+    title=sa.String,
+    pi_name=sa.String,
+    status=sa.String,
+    created_at=sa.DateTime,
+    updated_at=sa.DateTime,
+)
+SUBMISSIONS = _table(
+    "submissions",
+    id=sa.String,
+    study_id=sa.String,
+    kind=sa.String,
+    status=sa.String,
+    created_at=sa.DateTime,
+    analyst_user_id_fk=sa.String,
+)
+REVIEW_CHECKS = _table(
+    "review_checks",
+    id=sa.String,
+    submission_id=sa.String,
+    check_id=sa.String,
+    outcome=sa.String,
+    created_at=sa.DateTime,
+)
+FINDINGS = _table(
+    "findings",
+    id=sa.String,
+    submission_id=sa.String,
+    check_id=sa.String,
+    review_check_id=sa.String,
+    severity=sa.String,
+    status=sa.String,
+    finding_text=sa.Text,
+    created_at=sa.DateTime,
+    analyst_user_id=sa.String,
+)
+DETERMINATIONS = _table(
+    "determinations",
+    id=sa.String,
+    submission_id=sa.String,
+    outcome=sa.String,
+    decided_by=sa.String,
+    created_at=sa.DateTime,
+)
+KB_DOCUMENTS = _table(
+    "kb_documents",
+    id=sa.String,
+    title=sa.String,
+    kind=sa.String,
+    filename=sa.String,
+    original_path=sa.Text,
+    parse_status=sa.String,
+    deid_status=sa.String,
+    active=sa.Boolean,
+    uploaded_by=sa.String,
+    created_at=sa.DateTime,
+)
+AUDIT_EVENTS = _table(
+    "audit_events",
+    id=sa.String,
+    timestamp=sa.DateTime,
+    user_id=sa.String,
+    user_id_fk=sa.String,
+    submission_id=sa.String,
+    event_type=sa.String,
+    payload=sa.JSON,
+    seq=sa.Integer,
+    prev_hash=sa.String,
+    row_hash=sa.String,
+)
+
+
+def _stamp(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+def _postgres_base_url() -> str | None:
+    """The suite's Postgres URL, or None when the suite is on SQLite.
+
+    Read from the environment rather than imported from `conftest.py` for one
+    reason: `_alembic` below hands the URL to a subprocess, so it has to be a
+    string this file composed, not a fixture value.
+    """
+    return os.environ.get("TEST_DATABASE_URL", "").strip() or None
+
+
+def _target_url(tmp_dir: Path) -> str:
+    """Where to build the populated install: a temp file, or a schema of ours.
+
+    `options=-csearch_path=...` puts every statement alembic and the seeding
+    issue inside `UPGRADE_SCHEMA` without a single `SET search_path` anywhere
+    in the migrations — which matters because 0031's `_pg_fk_name` resolves
+    constraint names against `current_schema()`, and that is precisely the
+    query this parameterisation exists to execute for the first time.
+    """
+    base = _postgres_base_url()
+    if base is None:
+        return f"sqlite:///{tmp_dir / 'populated.db'}"
+    joiner = "&" if "?" in base else "?"
+    # `=` left unescaped on purpose. `alembic/env.py` feeds the URL to
+    # `config.set_main_option`, which is configparser, which performs `%`
+    # interpolation on the value — so a percent-escaped `%3D` dies with
+    # "invalid interpolation syntax" before a single migration runs.
+    # `parse_qsl` splits a query value on its FIRST `=`, so the raw form
+    # round-trips through SQLAlchemy's URL parser intact.
+    return f"{base}{joiner}options=-csearch_path={UPGRADE_SCHEMA}"
+
+
+def _prepare_schema() -> None:
+    """Postgres only: an empty schema, dropped first so a half-migrated leftover
+    from an interrupted run cannot pass for a clean install."""
+    base = _postgres_base_url()
+    if base is None:
+        return
+    engine = create_engine(base)
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa.text(f"DROP SCHEMA IF EXISTS {UPGRADE_SCHEMA} CASCADE"))
+            conn.execute(sa.text(f"CREATE SCHEMA {UPGRADE_SCHEMA}"))
+    finally:
+        engine.dispose()
+
+
+def _alembic(url: str, target: str) -> None:
     """Run alembic through the interpreter running the suite (CI installs into
     the system environment; a hardcoded .venv/bin/alembic assumes a checkout)."""
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", target],
         cwd=REPO_ROOT,
-        env={**os.environ, "DATABASE_URL": f"sqlite:///{db}", "PYTHONPATH": "src"},
+        env={**os.environ, "DATABASE_URL": url, "PYTHONPATH": "src"},
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, result.stderr
 
 
-def _seed_people_and_work(con: sqlite3.Connection) -> None:
-    con.executemany(
-        "INSERT INTO users (id, subject_id, email, display_name, institution, "
-        "role, created_at) VALUES (?, ?, ?, ?, 'TU', ?, '2026-01-01 09:00:00')",
-        PEOPLE,
+def _seed_people_and_work(conn: sa.Connection) -> None:
+    conn.execute(
+        USERS.insert(),
+        [
+            {
+                "id": uid,
+                "subject_id": subject,
+                "email": email,
+                "display_name": display_name,
+                "institution": "TU",
+                "role": role,
+                "created_at": _stamp("2026-01-01 09:00:00"),
+            }
+            for uid, subject, email, display_name, role in PEOPLE
+        ],
     )
-    con.executescript(
-        """
-        INSERT INTO studies (id, title, pi_name, status, created_at, updated_at)
-        VALUES ('st-1', 'A study', 'PI', 'active', '2026-01-01 09:00:00',
-                '2026-01-01 09:00:00');
-        INSERT INTO submissions (id, study_id, kind, status, created_at,
-                                 analyst_user_id_fk)
-        VALUES ('sub-1', 'st-1', 'initial', 'deidentified',
-                '2026-01-01 09:00:00', 'u-dana');
-        INSERT INTO review_checks (id, submission_id, check_id, outcome,
-                                   created_at)
-        VALUES ('rc-1', 'sub-1', 'risks_minimized', 'fail_major',
-                '2026-01-02 09:05:00');
-        INSERT INTO findings (id, submission_id, check_id, review_check_id,
-                              severity, status, finding_text, created_at,
-                              analyst_user_id)
-        VALUES ('f-1', 'sub-1', 'risks_minimized', 'rc-1', 'major',
-                'accepted', 'text', '2026-01-02 09:06:00', 'u-sam'),
-               ('f-2', 'sub-1', 'risks_minimized', 'rc-1', 'minor',
-                'accepted', 'text', '2026-01-02 09:07:00', 'u-lee');
-        INSERT INTO determinations (id, submission_id, outcome, decided_by,
-                                    created_at)
-        VALUES ('d-1', 'sub-1', 'approved', 'u-dana', '2026-01-02 09:20:00');
-        -- The reviewer's actual job on `main`: teaching the model.
-        INSERT INTO kb_documents (id, title, kind, filename, original_path,
-                                  parse_status, deid_status, active,
-                                  uploaded_by, created_at)
-        VALUES ('kb-1', 'HRPP policy', 'policy', 'p.pdf', '/tmp/p.pdf',
-                'parsed', 'deidentified', 1, 'u-sam', '2026-01-01 10:00:00');
-        """
+    conn.execute(
+        STUDIES.insert(),
+        {
+            "id": "st-1",
+            "title": "A study",
+            "pi_name": "PI",
+            "status": "active",
+            "created_at": _stamp("2026-01-01 09:00:00"),
+            "updated_at": _stamp("2026-01-01 09:00:00"),
+        },
+    )
+    conn.execute(
+        SUBMISSIONS.insert(),
+        {
+            "id": "sub-1",
+            "study_id": "st-1",
+            "kind": "initial",
+            "status": "deidentified",
+            "created_at": _stamp("2026-01-01 09:00:00"),
+            "analyst_user_id_fk": "u-dana",
+        },
+    )
+    conn.execute(
+        REVIEW_CHECKS.insert(),
+        {
+            "id": "rc-1",
+            "submission_id": "sub-1",
+            "check_id": "risks_minimized",
+            "outcome": "fail_major",
+            "created_at": _stamp("2026-01-02 09:05:00"),
+        },
+    )
+    conn.execute(
+        FINDINGS.insert(),
+        [
+            {
+                "id": "f-1",
+                "submission_id": "sub-1",
+                "check_id": "risks_minimized",
+                "review_check_id": "rc-1",
+                "severity": "major",
+                "status": "accepted",
+                "finding_text": "text",
+                "created_at": _stamp("2026-01-02 09:06:00"),
+                "analyst_user_id": "u-sam",
+            },
+            {
+                "id": "f-2",
+                "submission_id": "sub-1",
+                "check_id": "risks_minimized",
+                "review_check_id": "rc-1",
+                "severity": "minor",
+                "status": "accepted",
+                "finding_text": "text",
+                "created_at": _stamp("2026-01-02 09:07:00"),
+                "analyst_user_id": "u-lee",
+            },
+        ],
+    )
+    conn.execute(
+        DETERMINATIONS.insert(),
+        {
+            "id": "d-1",
+            "submission_id": "sub-1",
+            "outcome": "approved",
+            "decided_by": "u-dana",
+            "created_at": _stamp("2026-01-02 09:20:00"),
+        },
+    )
+    # The reviewer's actual job on `main`: teaching the model.
+    conn.execute(
+        KB_DOCUMENTS.insert(),
+        {
+            "id": "kb-1",
+            "title": "HRPP policy",
+            "kind": "policy",
+            "filename": "p.pdf",
+            "original_path": "/tmp/p.pdf",
+            "parse_status": "parsed",
+            "deid_status": "deidentified",
+            "active": True,
+            "uploaded_by": "u-sam",
+            "created_at": _stamp("2026-01-01 10:00:00"),
+        },
     )
 
 
-def _seed_a_valid_chain(con: sqlite3.Connection) -> str:
+def _seed_a_valid_chain(conn: sa.Connection) -> str:
     """Write `EVENTS` with real hashes, and point the head at the last one.
 
     A chain of invented digests would make `verify_chain` fail for a reason
@@ -153,60 +390,76 @@ def _seed_a_valid_chain(con: sqlite3.Connection) -> str:
         row_hash = compute_row_hash(
             prev_hash=prev,
             event_id=eid,
-            timestamp=datetime.fromisoformat(stamp),
+            timestamp=_stamp(stamp),
             user_id=user_id,
             user_id_fk=fk,
             submission_id=submission,
             event_type=event_type,
             payload=payload,
         )
-        con.execute(
-            "INSERT INTO audit_events (id, timestamp, user_id, user_id_fk, "
-            "submission_id, event_type, payload, seq, prev_hash, row_hash) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                eid,
-                stamp,
-                user_id,
-                fk,
-                submission,
-                event_type,
-                json.dumps(payload),
-                seq,
-                prev,
-                row_hash,
-            ),
+        conn.execute(
+            AUDIT_EVENTS.insert(),
+            {
+                "id": eid,
+                "timestamp": _stamp(stamp),
+                "user_id": user_id,
+                "user_id_fk": fk,
+                "submission_id": submission,
+                "event_type": event_type,
+                "payload": payload,
+                "seq": seq,
+                "prev_hash": prev,
+                "row_hash": row_hash,
+            },
         )
         prev = row_hash
-    con.execute(
-        "UPDATE audit_chain_head SET head_hash = ?, seq = ? WHERE id = 1",
-        (prev, len(EVENTS)),
+    conn.execute(
+        sa.text("UPDATE audit_chain_head SET head_hash = :h, seq = :s WHERE id = 1"),
+        {"h": prev, "s": len(EVENTS)},
     )
     return prev
 
 
-@pytest.fixture
-def upgraded(tmp_path) -> Path:
-    """A populated pre-branch install, migrated through 0032."""
-    db = tmp_path / "populated.db"
-    _alembic(db, "0027_clarification_letters")
+@pytest.fixture(scope="module")
+def upgraded(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
+    """A populated pre-branch install, migrated through 0032.
 
-    con = sqlite3.connect(db)
-    _seed_people_and_work(con)
-    _seed_a_valid_chain(con)
-    con.commit()
-    con.close()
+    Module-scoped, and safe to be: every test below only reads. Function scope
+    cost nothing on a SQLite file and costs six full 0001->0032 runs against a
+    Postgres server, which is the difference between a job people run and one
+    they switch off.
+    """
+    _prepare_schema()
+    url = _target_url(tmp_path_factory.mktemp("populated"))
+    _alembic(url, "0027_clarification_letters")
 
-    _alembic(db, "0032_module_entitlements")
-    return db
-
-
-def _rows(db: Path, sql: str) -> list[tuple]:
-    con = sqlite3.connect(db)
+    engine = create_engine(url)
+    # SQLite does not enforce foreign keys unless asked, and `db/session.py`
+    # asks on every product connection. Without this, the delete test below
+    # would pass on SQLite whether or not 0031 dropped anything, and the whole
+    # point of that test is the constraint.
+    if engine.dialect.name == "sqlite":
+        sa.event.listen(
+            engine,
+            "connect",
+            lambda dbapi_conn, _rec: dbapi_conn.execute("PRAGMA foreign_keys=ON"),
+        )
     try:
-        return con.execute(sql).fetchall()
+        with engine.begin() as conn:
+            _seed_people_and_work(conn)
+            _seed_a_valid_chain(conn)
+        # Disposed before the migration so no pooled connection is holding a
+        # lock on a table alembic is about to rewrite.
+        engine.dispose()
+        _alembic(url, "0032_module_entitlements")
+        yield engine
     finally:
-        con.close()
+        engine.dispose()
+
+
+def _rows(engine: Engine, sql: str) -> list[tuple]:
+    with engine.connect() as conn:
+        return [tuple(row) for row in conn.execute(sa.text(sql))]
 
 
 def test_only_the_pre_branch_admins_administer_the_upgraded_install(upgraded):
@@ -314,12 +567,8 @@ def test_the_audit_trail_still_verifies_after_all_four_migrations(upgraded):
     adds that column to rows already hashed without it, and the same break
     appears.
     """
-    engine = create_engine(f"sqlite:///{upgraded}")
-    try:
-        with Session(engine) as session:
-            report = verify_chain(session)
-    finally:
-        engine.dispose()
+    with Session(upgraded) as session:
+        report = verify_chain(session)
 
     assert report.ok, f"chain broke at {report.first_divergent_id}"
     assert report.rows_checked == len(EVENTS)
@@ -341,3 +590,63 @@ def test_the_upgrade_switches_nothing_on(upgraded):
     product acquires a licence it was never sold.
     """
     assert _rows(upgraded, "SELECT module FROM module_entitlements") == []
+
+
+#: The rows that ARE live access and must go with the account, in FK order —
+#: the same four `desktop/main.py::_reset_admin` deletes, and the four foreign
+#: keys to `users.id` that migration 0031 deliberately leaves standing.
+_ACCESS_TABLES = [
+    "user_sessions",
+    "super_admin_grants",
+    "system_admins",
+    "user_module_roles",
+]
+
+
+def test_a_person_can_be_deleted_and_their_work_still_names_them(upgraded):
+    """0031's whole purpose, asked of a populated install: `_reset_admin`.
+
+    Before 0031, fourteen foreign keys made this `IntegrityError` on any
+    install where the person had done anything — which is every install where
+    a forgotten password matters. The four gates below check the two halves
+    separately: the delete succeeds, and Lee's finding survives it still
+    saying who wrote it, from the snapshot rather than from a join.
+
+    **This is the assertion that gives the Postgres run something the SQLite
+    run cannot give.** 0031 branches on dialect, and its non-SQLite arm drops
+    fourteen constraints by name via `_pg_fk_name`. Every other test in this
+    file passes whether or not those drops happened; this one is what turns a
+    skipped drop into a failure.
+
+    Rolled back rather than committed, so the module-scoped fixture stays the
+    read-only artefact every other test here treats it as.
+
+    Mutation (Postgres): in 0031's `else` arm, `continue` instead of calling
+    `op.drop_constraint`. The migration still reports success, `alembic
+    current` still says 0031, and this is the only thing that fails.
+
+    Mutation (SQLite): drop the `batch.drop_constraint` loop. Same failure,
+    because the fixture's engine turns `PRAGMA foreign_keys` on the way the
+    product does.
+    """
+    with upgraded.connect() as conn:
+        trans = conn.begin()
+        try:
+            for table in _ACCESS_TABLES:
+                conn.execute(
+                    sa.text(f"DELETE FROM {table} WHERE user_id = 'u-lee'")
+                )
+            conn.execute(sa.text("DELETE FROM users WHERE id = 'u-lee'"))
+
+            survived = conn.execute(
+                sa.text(
+                    "SELECT analyst_user_id, analyst_user_name FROM findings "
+                    "WHERE id = 'f-2'"
+                )
+            ).one()
+            assert survived == ("u-lee", "lee@uni.test")
+            assert conn.execute(
+                sa.text("SELECT count(*) FROM users WHERE id = 'u-lee'")
+            ).scalar() == 0
+        finally:
+            trans.rollback()
