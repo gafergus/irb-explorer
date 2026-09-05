@@ -27,6 +27,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The dev extra pulls torch, spaCy and the docling stack; the free
+      # runner's disk fills before pip finishes and the job dies with "No
+      # space left on device" during install, not during a test.
+      # build-image.yml has needed this since PR #5 for the same reason.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -68,6 +81,19 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
+      # The dev extra pulls torch, spaCy and the docling stack; the free
+      # runner's disk fills before pip finishes and the job dies with "No
+      # space left on device" during install, not during a test.
+      # build-image.yml has needed this since PR #5 for the same reason.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
