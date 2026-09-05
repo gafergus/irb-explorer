@@ -56,6 +56,30 @@ def running_on_postgres() -> bool:
     return _postgres_url() is not None
 
 
+#: Set alongside `TEST_DATABASE_URL` by the Postgres CI job. Turns "the suite
+#: quietly ran on SQLite" into a failure instead of a green tick.
+REQUIRE_PG_ENV = "REQUIRE_POSTGRES"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Refuse to run as SQLite when the caller said Postgres.
+
+    `TEST_DATABASE_URL` is opt-in by absence: unset it, misspell it, or lose it
+    to a shell that did not export it, and the suite falls back to SQLite and
+    passes. In a job whose entire purpose is Postgres coverage that is the
+    worst possible outcome — a required check reporting a pass it never
+    performed, which is exactly what
+    `tests/auth/test_upgrade_from_a_populated_install.py` did until 2026-09-05.
+    """
+    if os.environ.get(REQUIRE_PG_ENV, "").strip().lower() in ("", "0", "false"):
+        return
+    if not running_on_postgres():
+        raise pytest.UsageError(
+            f"{REQUIRE_PG_ENV} is set but {PG_TEST_URL_ENV} is empty — the "
+            "suite would have run on SQLite and reported a Postgres pass."
+        )
+
+
 @pytest.fixture(scope="session")
 def _pg_schema_ready() -> Iterator[None]:
     """Migrate the Postgres test database ONCE per session.
@@ -274,7 +298,11 @@ def _apply_migrations() -> None:
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])
+    # On `attributes`, not `set_main_option`: the latter is configparser and
+    # interpolates `%`, which is the trap `env.py::database_url` exists to
+    # close. A checkout under a directory containing a `%` would otherwise
+    # fail every test in the suite with "invalid interpolation syntax".
+    cfg.attributes["database_url"] = os.environ["DATABASE_URL"]
     command.upgrade(cfg, "head")
 
 
