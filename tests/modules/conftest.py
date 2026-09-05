@@ -199,6 +199,39 @@ def downgrade() -> None:
     pass
 '''
 
+#: The same revision, from the vendor's next pack — the one that works. Written
+#: over `_C002_FAILING` in place, because a fixed pack is the *same* chain with
+#: the same revision id, not a new one: resuming has to mean re-running `c002`,
+#: not routing around it.
+_C002_FIXED = '''
+"""A revision that applies.
+
+Revision ID: c002
+Revises: c001
+"""
+
+import sqlalchemy as sa
+
+from alembic import op
+
+revision = "c002"
+down_revision = "c001"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "consent_signatures",
+        sa.Column("id", sa.String(), primary_key=True),
+        sa.Column("document_id", sa.String(), nullable=False),
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("consent_signatures")
+'''
+
 
 def _write_chain(directory: Path, scripts: dict[str, str]) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
@@ -281,10 +314,26 @@ def seeded_admin(seeded_users: dict[str, str]) -> str:
     return seeded_users["admin"]
 
 
+class _FailingPack:
+    """The installed pack, plus the vendor shipping a fix for it.
+
+    `repair()` overwrites `c002` with a revision that applies, which is what a
+    corrected pack actually is: the same chain, the same revision id, a
+    different body. Tests that only need the failure ignore it.
+    """
+
+    def __init__(self, descriptor) -> None:
+        self.descriptor = descriptor
+
+    def repair(self) -> None:
+        assert self.descriptor.migrations_dir is not None
+        (self.descriptor.migrations_dir / "c002.py").write_text(_C002_FIXED.lstrip())
+
+
 @pytest.fixture
 def failing_installed_module(
     failing_descriptor, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> _FailingPack:
     """Consent, present but carrying a chain whose second revision raises.
 
     This is the one place a double is unavoidable. `activate` asks
@@ -300,6 +349,7 @@ def failing_installed_module(
         "modules.activation.discover",
         lambda: {Module.CONSENT: failing_descriptor},
     )
+    return _FailingPack(failing_descriptor)
 
 
 @pytest.fixture(autouse=True)
@@ -320,6 +370,10 @@ def _drop_module_tables():
     engine = get_engine()
     present = set(sa.inspect(engine).get_table_names())
     with engine.begin() as conn:
-        for table in ("consent_documents", "alembic_version_consent"):
+        for table in (
+            "consent_signatures",
+            "consent_documents",
+            "alembic_version_consent",
+        ):
             if table in present:
                 conn.execute(sa.text(f'DROP TABLE "{table}"'))

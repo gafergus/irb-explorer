@@ -77,17 +77,62 @@ def test_a_failing_migration_records_no_version_either(
     failing_installed_module, seeded_admin, db_engine
 ) -> None:
     """The other half of "off": `set_enabled` never ran, so there is no
-    entitlement row claiming a version was installed — while the revision that
-    DID apply is on disk and recorded, so a fixed pack resumes.
+    entitlement row claiming a version was installed.
 
     Without this, `activate` could have flipped the version and not the boolean
     and the test above would still pass.
+
+    **How much of the chain survives is a dialect difference, and both answers
+    are correct.** Postgres has transactional DDL, so alembic's single
+    transaction takes the whole chain back out: no `consent_documents`, no
+    stamp, an install that never started. SQLite does not roll DDL back, so
+    `c001`'s table and `c001`'s stamp both survive; the chain stopped one
+    revision in and says so.
+
+    What must hold on both — and what `test_a_fixed_pack_resumes_the_chain`
+    then exercises — is that **the version table and the schema agree**. A
+    stamp without its table, or a table without its stamp, is the state a
+    fixed pack cannot resume from: the retry either dies on "table already
+    exists" or silently skips a revision that never ran. This asserts the
+    agreement rather than either dialect's accident, and asserts in both cases
+    that the revision which RAISED was never recorded.
     """
     with pytest.raises(RuntimeError):
         activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
     assert current_version(Module.CONSENT) is None
-    assert module_version(Module.CONSENT) == "c001"
-    assert "consent_documents" in sa.inspect(db_engine).get_table_names()
+
+    stamped = module_version(Module.CONSENT)
+    table_present = "consent_documents" in sa.inspect(db_engine).get_table_names()
+    assert stamped != "c002", "the revision that raised must never be recorded"
+    assert stamped in (None, "c001")
+    assert table_present == (stamped == "c001"), (
+        f"schema and version table disagree: stamped={stamped!r}, "
+        f"consent_documents present={table_present}"
+    )
+
+
+def test_a_fixed_pack_resumes_the_chain(
+    failing_installed_module, seeded_admin, db_engine
+) -> None:
+    """Inactive but *resumable* is the guarantee; this is the half that says
+    resumable out loud, and it is dialect-neutral by construction.
+
+    The vendor ships a broken `c002`, the install fails, the vendor ships a
+    fixed `c002`, and the same `activate` call must now finish — on SQLite
+    picking up from the `c001` that survived, on Postgres re-running a chain
+    that left nothing behind. Neither path is spelled out here on purpose:
+    what the customer cares about is that the second attempt works.
+    """
+    with pytest.raises(RuntimeError):
+        activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
+
+    failing_installed_module.repair()
+
+    activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
+    assert is_enabled(Module.CONSENT) is True
+    assert module_version(Module.CONSENT) == "c002"
+    tables = set(sa.inspect(db_engine).get_table_names())
+    assert {"consent_documents", "consent_signatures"} <= tables
 
 
 def test_a_failing_activation_is_audited(failing_installed_module, seeded_admin) -> None:
