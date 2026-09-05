@@ -1,11 +1,12 @@
 /**
  * Two things this file proves that nothing else did:
  *
- * 1. Nav is genuinely driven by the caller's `module_roles`, not a fixed
- *    list — `useNav` (hook-level, with an injected routes map that covers
- *    Consent too, since Consent has no shipped page yet to assert a link
- *    against) and `AppShell` itself (render-level, against the real
- *    `MODULE_ROUTES`).
+ * 1. Nav is genuinely server data — `GET /api/modules`, which answers with the
+ *    modules that are BOTH switched on and enterable by this caller — and not
+ *    a list the frontend keeps. It used to be built from `module_roles`
+ *    against a `MODULE_ROUTES` map here, which knew nothing about entitlement
+ *    and so offered links to disabled modules; these tests were rewritten with
+ *    that change, and now stub the endpoint rather than injecting a route map.
  * 2. The elevation banner is actually mounted where "every page" requires
  *    it — through `AppShell`, for an elevated caller — and does NOT appear
  *    for an ordinary one. `ElevatedBanner.test.tsx` only proved the pure
@@ -32,7 +33,17 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-const SYNTHETIC_ROUTES = { irb_review: "/studies", consent: "/consent" };
+/** What `GET /api/modules` answers for an install running both modules. */
+const BOTH_MODULES = [
+  {
+    id: "irb_review",
+    display_name: "IRB Review",
+    nav: [{ label: "IRB Review", path: "/studies" }],
+  },
+  { id: "consent", display_name: "Consent", nav: [{ label: "Consent", path: "/consent" }] },
+];
+
+const ONLY_IRB = [BOTH_MODULES[0]];
 
 function baseUser(overrides: Partial<CurrentUser> = {}): CurrentUser {
   return {
@@ -71,62 +82,65 @@ const APP_INFO = { corpus_version: "2026-08-01", corpus_pinned_at: "2026-08-01" 
 describe("useNav", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("lists only the modules the caller actually holds a role in", async () => {
-    mockFetchRoutes({ "/auth/me": baseUser({ module_roles: { irb_review: "analyst" } }) });
-    const { result } = renderHook(() => useNav(SYNTHETIC_ROUTES), { wrapper });
-
-    const labels = () => result.current.map((i) => i.label);
-    await waitFor(() => expect(labels()).toContain("IRB Review"));
-    expect(labels()).not.toContain("Consent");
-  });
-
-  it("lists every module with a console for a system admin who holds no module role", async () => {
-    // The waterfall, in nav. A system administrator's `module_roles` is
-    // empty and the server's `require_module_member` lets them into every
-    // module anyway, so nav built from `module_roles` alone would show the
-    // person who runs the install no consoles at all.
+  it("lists exactly what the server says this caller may enter", async () => {
+    // The server has already applied both facts — entitlement and this
+    // caller's roles — so the hook renders the answer rather than recomputing
+    // it from `module_roles`.
     //
-    // Mutation: drop the third argument from `navItemsForModules` in
-    // `useNav`, or make it read `moduleRoles` regardless. Both labels go.
+    // Mutation: derive the list from `data.module_roles` again. This caller's
+    // roles say `irb_review` only, so Consent would vanish even though the
+    // server offered it.
     mockFetchRoutes({
-      "/auth/me": baseUser({ module_roles: {}, is_system_admin: true }),
+      "/api/modules": BOTH_MODULES,
+      "/auth/me": baseUser({ module_roles: { irb_review: "analyst" } }),
     });
-    const { result } = renderHook(() => useNav(SYNTHETIC_ROUTES), { wrapper });
+    const { result } = renderHook(() => useNav(), { wrapper });
 
-    await waitFor(() => {
-      const labels = result.current.map((i) => i.label);
-      expect(labels).toContain("IRB Review");
-      expect(labels).toContain("Consent");
-    });
+    await waitFor(() => expect(result.current.map((i) => i.label)).toContain("Consent"));
+    expect(result.current.map((i) => i.label)).toContain("IRB Review");
   });
 
-  it("does not list a module for a caller who is neither a member nor a system admin", async () => {
-    // The other half, so "show everything" would not pass the test above.
+  it("does not list a module the server withheld, even one the caller holds a role in", async () => {
+    // The property the old client-side map could not have: a role may be held
+    // in a module the institution switched off, and `app.py` mounts nothing
+    // for it — so a nav item would be a link to a 404.
+    //
+    // Mutation: fall back to `module_roles` when `/api/modules` is empty or
+    // still loading. Consent reappears and this fails.
     mockFetchRoutes({
-      "/auth/me": baseUser({
-        module_roles: { irb_review: "admin" },
-        is_system_admin: false,
-      }),
+      "/api/modules": ONLY_IRB,
+      "/auth/me": baseUser({ module_roles: { irb_review: "analyst", consent: "analyst" } }),
     });
-    const { result } = renderHook(() => useNav(SYNTHETIC_ROUTES), { wrapper });
+    const { result } = renderHook(() => useNav(), { wrapper });
 
-    await waitFor(() => expect(result.current.length).toBeGreaterThan(0));
+    await waitFor(() => expect(result.current.map((i) => i.label)).toContain("IRB Review"));
     expect(result.current.map((i) => i.label)).not.toContain("Consent");
   });
 
-  it("lists every module the caller holds a role in, when there is more than one", async () => {
+  it("lists every module a system admin may enter, holding no module role", async () => {
+    // The waterfall, decided server-side by `AuthUser.has_module` — which is
+    // the point of moving nav there. A system administrator's `module_roles`
+    // is empty and they reach every module anyway.
     mockFetchRoutes({
-      "/auth/me": baseUser({
-        module_roles: { irb_review: "analyst", consent: "analyst" },
-      }),
+      "/api/modules": BOTH_MODULES,
+      "/auth/me": baseUser({ module_roles: {}, is_system_admin: true }),
     });
-    const { result } = renderHook(() => useNav(SYNTHETIC_ROUTES), { wrapper });
+    const { result } = renderHook(() => useNav(), { wrapper });
 
     await waitFor(() => {
       const labels = result.current.map((i) => i.label);
       expect(labels).toContain("IRB Review");
       expect(labels).toContain("Consent");
     });
+  });
+
+  it("shows no module destinations at all while /auth/me is unresolved", async () => {
+    // Fail-closed: no session, no destinations — not even ones the modules
+    // endpoint might have answered from a warm cache.
+    mockFetchRoutes({ "/api/modules": BOTH_MODULES });
+    const { result } = renderHook(() => useNav(), { wrapper });
+
+    await waitFor(() => expect(result.current).toEqual([]));
   });
 });
 
@@ -135,6 +149,7 @@ describe("AppShell", () => {
 
   it("shows IRB Review (and no Administration) for an ordinary irb_review caller, against the real route map", async () => {
     mockFetchRoutes({
+      "/api/modules": ONLY_IRB,
       "/auth/me": baseUser({ module_roles: { irb_review: "analyst" } }),
       "/app-info": APP_INFO,
     });
@@ -146,10 +161,12 @@ describe("AppShell", () => {
     expect(screen.queryByRole("link", { name: "Administration" })).not.toBeInTheDocument();
   });
 
-  it("shows no IRB Review link for a caller who holds no role in it — proof this is not the old hardcoded pair", async () => {
+  it("shows no IRB Review link when the server offers none — proof this is not the old hardcoded pair", async () => {
     mockFetchRoutes({
-      // No `irb_review` in module_roles at all — the pre-fix `NAV` constant
-      // would have shown "Studies" regardless of this.
+      // The server returns nothing for this caller: no role, or the module is
+      // switched off. The pre-fix `NAV` constant would have shown "Studies"
+      // regardless of either.
+      "/api/modules": [],
       "/auth/me": baseUser({ module_roles: {} }),
       "/app-info": APP_INFO,
     });
@@ -167,6 +184,7 @@ describe("AppShell", () => {
     //
     // Mutation: gate the link on `isSystemAdmin` instead. The link goes.
     mockFetchRoutes({
+      "/api/modules": ONLY_IRB,
       "/auth/me": baseUser({
         module_roles: { irb_review: "admin" },
         is_system_admin: false,
@@ -187,6 +205,7 @@ describe("AppShell", () => {
     // old `ADMIN in module_roles.values()` derivation — this caller has no
     // module roles, so the link disappears.
     mockFetchRoutes({
+      "/api/modules": BOTH_MODULES,
       "/auth/me": baseUser({ module_roles: {}, is_system_admin: true }),
       "/app-info": APP_INFO,
     });
@@ -222,6 +241,7 @@ describe("AppShell", () => {
         is_system_admin: true,
         is_super_admin: true,
       }),
+      "/api/modules": ONLY_IRB,
       "/app-info": APP_INFO,
       "/vendor/grants": [grant],
       "/admin/users": [
@@ -268,6 +288,7 @@ describe("AppShell", () => {
 
   it("shows no elevation banner for an ordinary, non-elevated caller", async () => {
     mockFetchRoutes({
+      "/api/modules": ONLY_IRB,
       "/auth/me": baseUser({ module_roles: { irb_review: "analyst" } }),
       "/app-info": APP_INFO,
     });

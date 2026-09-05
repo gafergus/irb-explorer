@@ -20,9 +20,9 @@ import { useQuery } from "@tanstack/react-query";
 import { AuroraField, Guilloche, RuledPaper } from "@/components/Ornament";
 import { Button } from "@/components/ui/button";
 import { ElevatedBanner } from "@/components/ElevatedBanner";
-import { isAnyModuleAdmin, isSystemAdmin } from "@/api/admin";
+import { isAnyModuleAdmin } from "@/api/admin";
 import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
-import { navItemsForModules } from "@/api/roles";
+import { useModules } from "@/api/modules";
 import type { components } from "@/api/types.gen";
 
 type AppInfo = components["schemas"]["AppInfo"];
@@ -65,24 +65,24 @@ function useAppInfo() {
 
 /**
  * "Sign in" for a visitor with no session; for a signed-in one, a link per
- * module they actually hold a role in — never a fixed "IRB Review /
- * Consent" pair the frontend decided on its own. Hiding a tab is not a
- * security control (the server enforces access on every route regardless),
- * but a nav item for a module nobody granted this caller reads as an offer
- * the system cannot make good on.
+ * module this install actually runs AND they may enter — never a fixed "IRB
+ * Review / Consent" pair the frontend decided on its own, and no longer a
+ * `module_roles` map either: a role may be held in a module the institution
+ * has switched off, and offering its console would be a link to a route that
+ * is not mounted.
  *
- * Built on the same `navItemsForModules` `AppShell`'s in-app nav uses, so
- * this isn't a third hand-rolled copy of "module_roles -> route".
+ * Reads `useModules()` — the same `GET /api/modules` `AppShell`'s in-app nav
+ * uses, so there is one answer rather than a second hand-rolled copy of it.
  *
- * "Open console" only appears when there is a module to send them to — a
- * signed-in caller with no module role (or one whose only module has no
- * frontend route yet) gets no button rather than one pointed at
- * `/studies` regardless of whether they hold `irb_review` at all. The
- * server would still refuse them there, but the frontend has no business
+ * "Open console" only appears when there is a module to send them to. A
+ * signed-in caller with no module (or whose only module contributes no nav
+ * entry yet) gets no button rather than one pointed at `/studies` regardless.
+ * The server would refuse them there anyway; the frontend has no business
  * offering a destination it was never told the caller may reach.
  */
 function ConsoleNav() {
   const me = useCurrentUser();
+  const modules = useModules();
 
   if (!me.data) {
     return (
@@ -97,17 +97,15 @@ function ConsoleNav() {
     );
   }
 
-  const consoles = navItemsForModules(
-    me.data.module_roles,
-    undefined,
-    isSystemAdmin(me.data),
+  const consoles = (modules.data ?? []).flatMap((m) =>
+    m.nav.map((entry) => ({ id: `${m.id}${entry.path}`, ...entry })),
   );
 
   return (
     <>
       {consoles.map((c) => (
-        <Button key={c.module} asChild variant="ghost" size="sm">
-          <Link to={c.to}>{c.label}</Link>
+        <Button key={c.id} asChild variant="ghost" size="sm">
+          <Link to={c.path}>{c.label}</Link>
         </Button>
       ))}
       {isAnyModuleAdmin(me.data) && (
@@ -117,7 +115,7 @@ function ConsoleNav() {
       )}
       {consoles.length > 0 && (
         <Button asChild size="sm">
-          <Link to={consoles[0].to}>Open console</Link>
+          <Link to={consoles[0].path}>Open console</Link>
         </Button>
       )}
     </>
