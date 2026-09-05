@@ -46,7 +46,30 @@ ARCHIVE_GATEWAYS = {"archives.py", "mlpacks/store.py", "modules/pack.py"}
 SYS_PATH_CALLERS = {"mlpacks/activate.py", "desktop/main.py"}
 
 #: Names that mean "I am unpacking an archive myself".
-_ARCHIVE_NAMES = {"tarfile", "zipfile", "install_archive", "extract", "extractall"}
+#:
+#: `unpack_archive` is `shutil`'s one-liner for exactly this, and it is the
+#: second door somebody adds in good faith — it is in the standard library, it
+#: is already imported half the time, and it applies none of the guarantees
+#: `archives.extract` exists for: no member filter, no staging, no swap.
+_ARCHIVE_NAMES = {
+    "tarfile",
+    "zipfile",
+    "install_archive",
+    "extract",
+    "extractall",
+    "unpack_archive",
+}
+
+#: Names that resolve to a path INSIDE `installed_root()`. Rail 3 used to watch
+#: only `installed_root` itself, which meant `from modules.pack import pack_dir`
+#: followed by a raw write went past all four rails: it unpacks nothing, it
+#: touches no `sys.path`, it never says `installed_root`, and it lands bytes in
+#: a module's package directory anyway.
+#:
+#: Matched by IMPORT rather than by bare name, because `pack_dir` is also
+#: `mlpacks.paths`'s name for the same idea one product over, and those callers
+#: are the ML-pack story with its own gateway and its own tests.
+_MODULES_DIR_NAMES = {"installed_root", "pack_dir"}
 
 
 def _python_files() -> list[pathlib.Path]:
@@ -88,6 +111,94 @@ def parsed() -> list[tuple[str, set[str]]]:
             continue
         out.append((_rel(path), _names_used(tree)))
     return out
+
+
+def _is_sys_path(node: ast.AST) -> bool:
+    """Whether ``node`` is the expression `sys.path`."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "path"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "sys"
+    )
+
+
+def _is_sys_path_mutation(node: ast.AST) -> bool:
+    """Every way a file can add a directory to `sys.path` in one statement.
+
+    Three forms, not one: `sys.path.insert(0, d)`, `sys.path.append(d)` and
+    `sys.path.extend([d])` are method calls, and `sys.path += [d]` is an
+    augmented assignment that is not a call at all. A rail written against the
+    first two spellings leaves the other two as doors nobody has to argue for.
+    """
+    if isinstance(node, ast.AugAssign):
+        return _is_sys_path(node.target)
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"insert", "append", "extend"}
+        and _is_sys_path(node.func.value)
+    )
+
+
+def _reaches_into_the_modules_directory(tree: ast.AST) -> bool:
+    """Whether this file can name a path inside `installed_root()`.
+
+    An import from the `modules` package of a name in `_MODULES_DIR_NAMES`, or
+    an attribute of that name on a `modules` import — `pack.pack_dir(...)`
+    after `from modules import pack`. Scoped to the `modules` package on
+    purpose: `pack_dir` is also what `mlpacks.paths` calls its equivalent, and
+    the ML-pack callers are a different gateway's business.
+    """
+    imports_modules = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            name = node.module or ""
+            if name == "modules" or name.startswith("modules."):
+                imports_modules = True
+                if any(alias.name in _MODULES_DIR_NAMES for alias in node.names):
+                    return True
+        elif isinstance(node, ast.Import):
+            if any(
+                alias.name == "modules" or alias.name.startswith("modules.")
+                for alias in node.names
+            ):
+                imports_modules = True
+    if not imports_modules:
+        return False
+    return any(
+        isinstance(node, ast.Attribute) and node.attr in _MODULES_DIR_NAMES
+        for node in ast.walk(tree)
+    )
+
+
+def test_each_rail_detects_the_line_it_was_widened_for() -> None:
+    """The rails are "no file does X" assertions, so a rail that stopped
+    recognising X would pass forever and silently. Three of them had already
+    stopped — each of these is a door that was open, asserted against the
+    detector directly rather than against the empty offender list, which is the
+    one place the widening can be proven rather than assumed.
+
+    The negative half of each pair is what keeps the widening from being a
+    blunt instrument: `mlpacks.paths.pack_dir` is a different product's path
+    helper with its own gateway, and `somewhere.path.append` is not `sys.path`.
+    """
+    unpack = ast.parse("import shutil\nshutil.unpack_archive(src, dest)\n")
+    assert _names_used(unpack) & _ARCHIVE_NAMES
+
+    for source in ("sys.path.extend([d])", "sys.path += [d]", "sys.path.insert(0, d)"):
+        tree = ast.parse(source)
+        assert any(_is_sys_path_mutation(n) for n in ast.walk(tree)), source
+    innocent = ast.parse("somewhere.path.append(d)")
+    assert not any(_is_sys_path_mutation(n) for n in ast.walk(innocent))
+
+    reaching = ast.parse(
+        "from modules.pack import pack_dir\n"
+        "(pack_dir('consent') / 'x.py').write_text('')\n"
+    )
+    assert _reaches_into_the_modules_directory(reaching)
+    elsewhere = ast.parse("from mlpacks.paths import pack_dir\npack_dir(spec)\n")
+    assert not _reaches_into_the_modules_directory(elsewhere)
 
 
 def test_the_rails_have_something_to_check(parsed) -> None:
@@ -133,6 +244,11 @@ def test_only_the_named_bootstraps_put_a_path_on_sys_path(parsed) -> None:
     Mutation: have `modules/pack.py` insert the installed pack directory on
     `sys.path` "so imports work". Discovery stops being the only loader and a
     pack directory named `consent` shadows anything else called that.
+
+    `sys.path.extend([...])` and `sys.path += [...]` are watched too, and were
+    not: they are the same act written two other ways, and the second one is
+    not even a method call, so a rail that only knew `insert`/`append` had two
+    open doors beside the one it was guarding.
     """
     offenders = []
     for path in _python_files():
@@ -140,15 +256,7 @@ def test_only_the_named_bootstraps_put_a_path_on_sys_path(parsed) -> None:
         if rel in SYS_PATH_CALLERS:
             continue
         for node in ast.walk(ast.parse(path.read_text())):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr in {"insert", "append"}
-                and isinstance(node.func.value, ast.Attribute)
-                and node.func.value.attr == "path"
-                and isinstance(node.func.value.value, ast.Name)
-                and node.func.value.value.id == "sys"
-            ):
+            if _is_sys_path_mutation(node):
                 offenders.append(rel)
     assert sorted(set(offenders)) == []
 
@@ -162,6 +270,12 @@ def test_only_the_gateway_writes_into_the_modules_directory(parsed) -> None:
     Mutation: add a module that writes a pack directory itself — a migration
     helper, a desktop bootstrap "seeding" a module, a test utility promoted
     into `src/`. It appears here and has to justify itself.
+
+    Second mutation, and the one this rail used to miss entirely: `from
+    modules.pack import pack_dir`, then `(pack_dir("consent") / "x.py").
+    write_text(...)`. It extracts nothing, touches no `sys.path`, never names
+    `installed_root` — and puts a file inside a module's package directory,
+    which is the thing all four rails are here to make impossible.
     """
     allowed = {
         "modules/pack.py",  # the gateway
@@ -170,7 +284,13 @@ def test_only_the_gateway_writes_into_the_modules_directory(parsed) -> None:
         "modules/__init__.py",  # docstring only
     }
     offenders = sorted(
-        rel for rel, names in parsed if "installed_root" in names and rel not in allowed
+        _rel(path)
+        for path in _python_files()
+        if _rel(path) not in allowed
+        and (
+            "installed_root" in dict(parsed)[_rel(path)]
+            or _reaches_into_the_modules_directory(ast.parse(path.read_text()))
+        )
     )
     assert offenders == []
 
