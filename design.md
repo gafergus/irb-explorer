@@ -5,6 +5,46 @@ Modules under `src/` import as their directory names.
 
 ## 0. Revision History
 
+**v0.8.4 — Review fixes: the upgrade escalation, and four numbers that were
+wrong (2026-09-05, branch `feat/identity-and-module-roles`).** No new
+migration and no schema change. §15.8, §16.2a, §16.4, §22.9 and §23.6 amended.
+
+**Migration 0029's backfill now reads `users.role`, not `user_module_roles`.**
+Composed with 0028 — which maps every `role != 'user'`, the retired `reviewer`
+included, to `irb_review:admin` — the derived rule made every former content
+reviewer a system administrator on any single-module install, which is every
+install today. Neither migration contains that defect alone, so the test that
+catches it (`tests/auth/test_upgrade_from_a_populated_install.py`) seeds a
+pre-branch install and runs 0028 → 0032 over it.
+
+**The vendor tier is declared and gates no route, and now says so.** Three
+docstrings described a live `super_admin_grants` row as conferring access;
+`LastSystemAdminError` went further and offered it as a recovery path from a
+lost system administrator, which it cannot be. `tests/auth/
+test_router_scoping.py::test_the_vendor_tier_gates_no_route_yet` pins the
+emptiness, so mounting it is a deliberate act.
+
+**Two migrations stopped being able to destroy what they created.** 0031's
+downgrade dropped all seventeen `*_name` snapshot columns — the only surviving
+record of an actor who has since been deleted — and now refuses. Its Postgres
+arm, which has never executed, had a schema-unqualified FK lookup and a `None`
+result that skipped the drop while reporting success; both are fixed
+statically and the arm is marked UNPROVEN with what a real Postgres run still
+owes.
+
+**`POST /modules/{id}/install-file` is capped** at `MAX_PACK_BYTES` like the
+URL path. It is the door where an unpinned archive is allowed, so it is the
+less-verified of the two, not the more.
+
+**Four figures in this document were wrong** and are corrected with their
+counting methods: §16.4's gate table said "four factories" and listed the
+`require_install_admin` that the 2026-09-04 split removed (five, and the
+conflated name is the bug those three escalations came through); "two of the
+four gate no route" (one — Consent's router declares `require_module_member`);
+§22.9's "21 prefixes / two built dynamically" (112 event types across 22
+prefixes; 6 call sites producing 8 event types); §23.6's "three rails" (six).
+§16.2a's 36/15 survives counting and now carries the command that produces it.
+
 **v0.8.3 — The module system: a product is code plus an entitlement
 (2026-09-05, branch `feat/identity-and-module-roles`).** §23 is new; §5.13,
 §8 and §16.4 are unaffected in substance but now read against a spine that
@@ -72,10 +112,11 @@ Closes `OPEN-AUDIT-SCOPE`.
 
 Migration 0030 adds **`audit_events.scope`**: a `Module` value, or the literal
 `install` for rows no module owns. `audit/log.py::record_event` — the one
-sanctioned writer — derives it from the event-type prefix, so it is never a
-parameter and never a per-call-site decision. `audit/scope.py` holds the
-table; a structural test scans `src/` by AST and fails on any event type with
-no entry, in the same shape as `audit/redact.py`'s payload-key classification
+sanctioned writer — derives it from the WHOLE event type, so it is never a
+parameter and never a per-call-site decision. (It was derived from the prefix
+until 2026-09-04; §22.9 has why a prefix was not small enough to be safe.)
+`audit/scope.py` holds the table; a structural test scans `src/` by AST and
+fails on any event type with no entry, in the same shape as `audit/redact.py`'s payload-key classification
 and for the same reason: an unclassified event fails *closed*, and silent
 over-restriction is as invisible as silent over-exposure.
 
@@ -149,7 +190,11 @@ admin** — the product owner's sentence, and the property three test files
 hold at three layers.
 
 `require_install_admin` is replaced, not redefined — renamed so all 36 call
-sites had to be re-read. `require_system_admin()` gates everything
+sites in `src/` had to be re-read — counted as
+`git grep -o "is_install_admin\|require_install_admin" 1ba2cd1 -- src`, which
+is 36 occurrences on 36 lines across 15 files, `src/` only; the whole tree at
+that commit is 85 lines across 29 files, the difference being `tests/` and
+three frontend references. `require_system_admin()` gates everything
 install-wide; `require_any_module_admin()` keeps the old predicate for the one
 surface it was right for, the Users screen. Nine call sites were wrong under
 the old meaning, ML-pack installation and vendor grants among them. The
@@ -1724,11 +1769,15 @@ posture as the eCFR drift check.
 
 ### 15.8 Open dependencies
 
-- **OPEN-B1** (`src/web/brand_routes.py`): the `BRAND_ADMIN_ENABLED`
-  env-flag gate is a placeholder for a real one. Since 2026-09-03 the gate
-  to reach for is a router-level `require_module_admin(Module.IRB_REVIEW)`
-  (or `require_install_admin()` if branding is judged install-wide), not a
-  role read off `users` — that column no longer decides anything (§16.2).
+- **OPEN-B1 is closed and its marker never existed.** `grep OPEN-B1 src/`
+  returns nothing, on this branch and on `main`. Branding was judged
+  install-wide and `brand_routes.admin_router` carries
+  `Depends(require_system_admin())`; `BRAND_ADMIN_ENABLED` stays as a
+  presence flag, checked ahead of the gate so a disabled wizard 404s rather
+  than 403s, and whether to mount it is a product question rather than an
+  open dependency. Listed here as closed rather than deleted, because a
+  reader who met the marker name in an older doc needs to find out what
+  happened to it.
 - **OPEN-B2** (`src/branding/extractor.py`): brand-guidelines PDF
   parsing currently falls through to the existing PDF parsing infra; a
   dedicated SOP-style prompt would lift quality.
@@ -1869,9 +1918,16 @@ fact about what was bought, and an unexplained 404 would leave a module admin
 unable to tell whether they need help or have found a bug.
 
 **Where the gate went, endpoint by endpoint.** `require_install_admin` was
-renamed rather than redefined — 36 call sites across 15 files, so every one
-had to be re-read instead of silently inheriting a new meaning — and split in
-two:
+renamed rather than redefined — 36 call sites across 15 files in `src/`, by
+the count recorded in §16.2a — so every one had to be re-read instead of
+silently inheriting a new meaning — and split in two:
+
+*The counting method is recorded beside the number, the way §16.4 does for the
+route count, because three other figures on this branch turned out to be
+unreproducible. This one reproduces exactly; a 2026-09-05 audit reported it as
+47/22 by counting the whole tree with a different matcher, which is why the
+scope (`src/`) and the command are now written down rather than the number
+alone.*
 
 | Router | Gate | Why |
 |---|---|---|
@@ -1906,13 +1962,30 @@ module's own admin, and its answer moved whenever a module gained or lost its
 last grant (an install-wide permission that changed because somebody was
 hired). It is now a system-admin check and `installed_modules()` is deleted.
 
-**Migration behaviour.** The backfill can only preserve authority, never
-create it: everyone it writes a row for already satisfied "admin of any
-module" the moment before. Admins of *every* module with grants are carried
-across (precisely who satisfied the stand-in gate); if that set is empty and
-module admins exist, all of them are, because leaving an institution unable to
-configure its own install is the worse of the two failures. No install today
-can reach the second branch.
+**Migration behaviour.** The backfill reads `users.role`: every user whose
+pre-branch role is `admin` becomes a system administrator, and nobody else.
+That is the column that decided install-wide authority before this branch
+existed, and the only statement about it the branch did not write itself. An
+install with no `admin` row gets no system administrator, and
+`BOOTSTRAP_ADMIN_EMAIL` is the way in — an install that had no administrator
+had none to preserve.
+
+*This read `user_module_roles` until 2026-09-05, taking everyone who
+administered every module with grants, and justified itself by saying those
+people "already satisfied 'admin of any module' the moment before". The
+reasoning was circular: those rows did not exist one revision earlier —
+migration **0028** wrote them, mapping every `users.role != 'user'` (the
+retired `reviewer` included) to `irb_review:admin`. On a single-module
+install, which is every install today, "admin of every module present" is
+therefore every row 0028 had just written, and every former content reviewer
+— the role that granted knowledge-base authority explicitly WITHOUT admin —
+woke up holding settings, `oidc_issuer`, vendor access and the install-scoped
+audit trail. The multi-module caveat that was supposed to bound the fallback
+never bound anything, because a single-module install has exactly one module.
+Each migration was defensible read alone; the escalation was in the
+composition, which is why the test that holds it
+(`tests/auth/test_upgrade_from_a_populated_install.py`) runs 0028 → 0032
+against a seeded install rather than testing either one.*
 
 ### 16.3 The `reviewer` role was retired — a reversal, and its consequence
 
@@ -1942,22 +2015,32 @@ noticed".
 
 ### 16.4 Gating: on the router, not the route
 
-Four dependency **factories** in `src/auth/dependency.py`, all called with
-parentheses:
+**Five** dependency **factories** in `src/auth/dependency.py`, all called with
+parentheses. `CLAUDE.md`'s table is the same five and is the operational
+quick-ref; this one adds the status codes:
 
 | Gate | Means | 404 / 403 | Mounted on |
 |---|---|---|---|
-| `require_module_member(Module)` | any role in that module | 404 if none | **nothing yet** |
-| `require_module_admin(Module)` | admin of that module | 404 if not in the module, 403 if analyst | `irb_router` |
-| `require_install_admin()` | admin of *any* module | 403 | `router`, `brand_routes.admin_router` |
+| `require_module_member(Module)` | any role in that module, or the system tier | 404 if none | Consent's own router (`src/modules/consent/api.py`) |
+| `require_module_admin(Module)` | admin of that module, or the system tier | 404 if not in the module, 403 if analyst | IRB Review's own content: KB, learning, removed documents |
+| `require_any_module_admin()` | admin of *any* module | 403 | the Users screen, the audit trail, reading the module catalog |
+| `require_system_admin()` | a `system_admins` row | 403 (never 404 — see below) | install-wide: settings, retention, signal, components, environment, vendor, the mock-IdP directory, `system-admins`, the brand wizard, every write on the Modules surface |
 | `require_super_admin()` | a live vendor grant | 403 | **nothing yet** |
 
-**Two of the four gate no route.** `require_module_member` and
-`require_super_admin` are written, exported and unit-tested
-(`tests/auth/test_router_scoping.py`), and no router declares either. That is
-defensible for `require_module_member` — no surface yet is "any role in a
-module" rather than an admin surface — but it has a consequence worth stating
-for `require_super_admin`, because it is not obvious from the events table
+**This table said "four factories" and listed `require_install_admin()` until
+2026-09-05.** There is no such function: it was split on 2026-09-04 into
+`require_system_admin()` and `require_any_module_admin()` precisely because
+"admin of ANY module" had been read as install-wide authority three separate
+times, each read producing a privilege escalation. A document still describing
+the conflated gate is worse than one carrying a stale number, because the
+conflation is the bug. `src/web/brand_routes.py` takes
+`Depends(require_system_admin())`, not the old gate.
+
+**One of the five gates no route**, and it is `require_super_admin`.
+`require_module_member` was in that sentence too and is not: Consent's router
+declares it. The vendor tier is written, exported and unit-tested
+(`tests/auth/test_router_scoping.py`) and no router declares it, which has a
+consequence worth stating, because it is not obvious from the events table
 below:
 
 > **A vendor elevation currently produces two audit events and no evidence of
@@ -1970,6 +2053,18 @@ below:
 > yet unlock anything that would record its use. Whatever surface it is
 > eventually given must mount `require_super_admin()` rather than checking
 > `is_super_admin` inline, because the recording lives in the gate.
+>
+> Since 2026-09-05 the emptiness is pinned by
+> `tests/auth/test_router_scoping.py::test_the_vendor_tier_gates_no_route_yet`,
+> so mounting it is a deliberate act with a failing test attached — and the
+> three docstrings that described a live grant as conferring access say
+> otherwise now. `auth.roles.LastSystemAdminError` was the worst of them: it
+> offered the vendor tier as one of "the two ways back in" from a lost system
+> administrator, which it cannot be. Nothing consults the privilege, and
+> `api/admin/vendor.py` is itself gated on `require_system_admin`, so the
+> install that would need a grant is exactly the install that cannot issue
+> one. Recovery from a lost system tier is direct database access, and only
+> that.
 
 **404 versus 403 divides on knowledge.** An institution that did not buy
 Consent should not learn it exists from an error code, so no role in a
@@ -3022,17 +3117,25 @@ records. `audit_events.scope` says which — a `Module` value, or the literal
 point at, and the set grows with the modules; the structural test is what
 keeps the values honest (each must be a real `Module` value or `install`).
 
-**Assigned at the chokepoint, from the event-type prefix.**
+**Assigned at the chokepoint, from the WHOLE event type.**
 `record_event` stamps `scope_for_event_type(event_type)` and takes no `scope=`
 parameter: over a hundred call sites are over a hundred chances to be wrong,
 and the failure mode — a row visible to people who should not see it — is one
-nobody reports. `audit/scope.py::EVENT_SCOPES` maps the 21 prefixes in use;
-`tests/audit/test_scope.py` scans `src/` by AST and asserts BOTH directions
-(a prefix with no entry fails; an entry no prefix emits fails), plus that
-every `record_event(event_type=...)` resolves to a literal the scan can see —
-two of them are built dynamically and a grep misses both.
+nobody reports. `audit/scope.py::EVENT_SCOPES` maps **112 event types across
+22 distinct prefixes** (counted as `len(EVENT_SCOPES)` and the distinct first
+segments of its keys); `tests/audit/test_scope.py` scans `src/` by AST and
+asserts BOTH directions (an event type with no entry fails; an entry nothing
+emits fails), plus that every `record_event(event_type=...)` resolves to a
+literal the scan can see — **6 call sites build theirs dynamically, producing
+8 event types** a grep misses.
 
-**Unknown prefixes fall to `install`**, which is fail-closed: an
+*This paragraph said "21 prefixes" and "two of them are built dynamically"
+until 2026-09-05, both figures inherited from the prefix-keyed table §22.9
+replaced. Keying by prefix is what let `admin` be classified `irb_review` on
+the strength of one member while `src/api/admin/` also holds settings, vendor
+elevation and system-admin grants — the hole, not a simplification.*
+
+**Unknown event types fall to `install`**, which is fail-closed: an
 install-scoped row is readable by the system administrator only, so a
 classification somebody forgot hides a row rather than exposing one.
 
@@ -3237,18 +3340,30 @@ matches what is on disk, so a fixed pack resumes. Activation flips the
 entitlement only after the chain returns, so **a partly-applied chain leaves
 the module off**: half-migrated is never a state the application runs in.
 
-Three rails (`tests/modules/test_structural_rails.py`) hold the separation,
-asserted against the code as written because each is a claim about migrations
-that will already have run on live installs by the time it is wrong:
+**Six** rails (`tests/modules/test_structural_rails.py`, one test each, named
+`test_rail_*`) hold the separation, asserted against the code as written
+because each is a claim about migrations that will already have run on live
+installs by the time it is wrong:
 
 1. every table a module owns carries its module's prefix (`consent_`);
-2. no core migration references a module table, and no core model declares one
-   or a foreign key to one — the failure that could only ever appear in the
-   field, since on the machine doing the reviewing every module is present;
-3. every module chain has its own version table, and is not a branch of core.
+2. no core migration references a module table;
+2b. no core model declares a foreign key to one;
+2c. no core model declares one — 2, 2b and 2c are the failure that could only
+   ever appear in the field, since on the machine doing the reviewing every
+   module is present, and they are three separate rails because a migration, a
+   relationship and a table declaration are three different ways to write the
+   same entanglement;
+3. every module chain has its own version table;
+3b. a module chain is not a branch of the core chain.
 
-Plus two absences held by text: no pack ships its own alembic env, and there
-is no `downgrade_module`.
+*This said "three rails" until 2026-09-05, counting 2/2b/2c and 3/3b as one
+apiece. The file has always had six, plus `test_the_rails_have_something_to_
+check` — a guard that fails if the walk finds no modules to check, so an empty
+sweep cannot pass as a clean one.*
+
+Plus three absences held by text: no pack ships its own alembic env, there is
+no `downgrade_module`, and nothing outside a module's own downgrade drops its
+tables.
 
 ### 23.7 Nothing drops a module's tables
 

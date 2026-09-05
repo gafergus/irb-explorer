@@ -2,9 +2,13 @@
 
 design.md §16.4 and CLAUDE.md both state how many route decorators the three
 router-level gates cover. That figure has been wrong four times. Each wrong
-answer was plausible — the near-miss is 63, which is what you get from any
-pattern anchored on the literal `@router.`, because `kb.py`'s second router is
-named `_context_router` and one route is decorated `@_context_router.get(...)`.
+answer was plausible — the near-miss is 72, which is what you get from any
+pattern anchored on the literal `@router.`, because two routers in
+`src/api/admin/` are not named plain `router`: `kb.py`'s `_context_router` and
+`modules.py`'s `catalog_router`. `test_the_naive_pattern_still_undercounts`
+below derives that 72 rather than asserting it, and this docstring said 63
+until 2026-09-05 — the figure from before `catalog_router` existed, and the
+fifth wrong number in a file whose subject is wrong numbers.
 
 A number in prose that nobody re-derives is a number that drifts. This
 re-derives it on every run and names both files to update.
