@@ -51,6 +51,11 @@ the live row and then to nothing (``attribution.py::attributed_name``).
 changes the material its stored ``row_hash`` was computed over, and the whole
 table stops verifying.
 
+**This migration does not downgrade, and refuses rather than pretending to.**
+The ``*_name`` columns are, for any row whose actor has since been deleted,
+the only surviving record of who acted -- so ``DROP COLUMN`` on the seventeen
+of them destroys evidence, not schema. See :func:`downgrade`.
+
 Revision ID: 0031_attribution_snapshots
 Revises: 0030_audit_event_scope
 """
@@ -129,24 +134,74 @@ _NAME_EXPR = (
 _NAMING = {"fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"}
 
 
-def _pg_fk_name(conn: Connection, table: str, column: str) -> str | None:
-    """The real constraint name Postgres gave this FK, or None if there is none.
+def _pg_fk_name(conn: Connection, table: str, column: str) -> str:
+    """The real constraint name Postgres gave this FK. Raises if it cannot say.
 
     Batch mode does not recreate tables outside SQLite, so on Postgres the
     constraint has to be dropped by its actual name -- which alembic generated
     when the table was created and never wrote down anywhere we can read.
+
+    Three things this query is careful about, each of which was wrong when it
+    was first written and none of which SQLite could have surfaced:
+
+    - **Schema-qualified.** `pg_class.relname` is not unique across an
+      instance. Without the namespace join, a same-named table in another
+      schema on the search path -- a staging copy, a `pg_dump` restored
+      beside the live one -- could hand back a constraint on the wrong table,
+      and the DROP would land there.
+    - **Restricted to FKs that actually reference `users`,** and to
+      single-column ones. `att.attnum = ANY(con.conkey)` matches a composite
+      FK that merely *includes* this column; dropping that is not the edit
+      this migration means to make.
+    - **Deterministic and asserted single.** `LIMIT 1` with no ORDER BY takes
+      whatever the planner happened to return first. If a table somehow
+      carries two qualifying constraints on one column, silently picking one
+      is a coin flip performed on a production schema.
+
+    Returning `None` was the fourth defect and is why this now raises. The
+    caller skipped the drop on a null and reported success, so a Postgres
+    upgrade could leave every attribution FK in place -- and the migration
+    exists to remove them. `_reset_admin` would still raise `IntegrityError`,
+    a user still could not be deleted, and `alembic current` would say 0031.
+    A migration that cannot do what it claims must stop, loudly, inside its
+    own transaction.
+
+    UNPROVEN ON A REAL SERVER. Everything above is a static fix to code that
+    has never executed: `tests/conftest.py` stands up SQLite unless
+    `TEST_DATABASE_URL` is set, and this branch is unreachable there. What
+    still needs a real Postgres run is the whole `else` arm of `upgrade()` --
+    that the names come back at all, that `op.drop_column`/`op.add_column`
+    outside batch mode do what is expected on these seventeen columns, and
+    that the assertion below never fires on a schema alembic actually built.
+    Minimum credible coverage: the Postgres service job running
+    `tests/attribution/` and `tests/audit/` against a database migrated from
+    0027, not from `head`.
     """
-    return conn.scalar(
+    names = conn.execute(
         sa.text(
             "SELECT con.conname FROM pg_constraint con "
             "JOIN pg_class rel ON rel.oid = con.conrelid "
+            "JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace "
+            "JOIN pg_class ref ON ref.oid = con.confrelid "
             "JOIN pg_attribute att ON att.attrelid = rel.oid "
-            "AND att.attnum = ANY(con.conkey) "
-            "WHERE con.contype = 'f' AND rel.relname = :t AND att.attname = :c "
-            "LIMIT 1"
+            "AND att.attnum = con.conkey[1] "
+            "WHERE con.contype = 'f' "
+            "AND nsp.nspname = current_schema() "
+            "AND rel.relname = :t AND ref.relname = 'users' "
+            "AND att.attname = :c AND array_length(con.conkey, 1) = 1 "
+            "ORDER BY con.conname"
         ),
         {"t": table, "c": column},
-    )
+    ).scalars().all()
+    if len(names) != 1:
+        raise RuntimeError(
+            f"0031: expected exactly one foreign key from {table}.{column} to "
+            f"users.id in the current schema, found {len(names)}: {names}. "
+            "Refusing to guess -- this migration's whole purpose is to remove "
+            "that constraint, and completing without doing so would leave the "
+            "schema claiming 0031 while a user still cannot be deleted."
+        )
+    return names[0]
 
 
 def _by_table() -> dict[str, list[tuple[str, str, bool]]]:
@@ -179,9 +234,13 @@ def upgrade() -> None:
             for id_col, _name_col, had_fk in columns:
                 if not had_fk:
                     continue
-                name = _pg_fk_name(conn, table, id_col)
-                if name:
-                    op.drop_constraint(name, table, type_="foreignkey")
+                # No `if name:` guard: `_pg_fk_name` raises rather than
+                # returning None, because a skipped drop reported as a
+                # success is the failure mode this arm is most likely to
+                # have.
+                op.drop_constraint(
+                    _pg_fk_name(conn, table, id_col), table, type_="foreignkey"
+                )
 
     for table, id_col, name_col, _had_fk in ACTOR_COLUMNS:
         if table in _BACKFILL_EXCLUDED:
@@ -196,28 +255,36 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the snapshots and put the foreign keys back.
+    """Refuses. This migration is not reversible without destroying evidence.
 
-    Restoring the constraints fails on a database where a user has since been
-    deleted -- which is exactly what the upgrade made possible, and the honest
-    failure mode for undoing it.
+    The columns it created are, for some rows, the ONLY surviving record of
+    who acted. That is not a side effect — it is the migration's entire
+    purpose. Dropping the foreign keys is what made a user deletable at all
+    (`desktop/main.py::_reset_admin`), and the moment one is deleted the
+    `*_name` snapshot is all that is left of their name on every finding,
+    determination, letter and KB document they touched. `DROP COLUMN` on all
+    seventeen would erase exactly that, silently, in a command whose name
+    promises to undo something.
+
+    The alternative shape — drop the columns and recreate the FKs — cannot
+    even reach that point on a database where a deletion has happened: the
+    constraint fails on the first orphaned id. So the honest downgrade
+    already only "worked" on the installs that had nothing to lose, and on
+    those it still destroyed the historical names.
+
+    **The deliberate path, if a rollback is genuinely wanted:** restore the
+    database from a backup taken before 0031 ran. That is the operation this
+    would be pretending to be, and doing it explicitly makes the loss a
+    decision somebody made rather than a side effect of a command.
+
+    A refusal rather than an empty body: `alembic downgrade` reporting
+    success while leaving the schema at 0031 would be its own lie, and a
+    quieter one.
     """
-    conn = op.get_bind()
-    sqlite = conn.dialect.name == "sqlite"
-
-    for table, columns in _by_table().items():
-        if sqlite:
-            with op.batch_alter_table(table, naming_convention=_NAMING) as batch:
-                for id_col, name_col, had_fk in columns:
-                    if had_fk:
-                        batch.create_foreign_key(
-                            f"fk_{table}_{id_col}_users", "users", [id_col], ["id"]
-                        )
-                    batch.drop_column(name_col)
-        else:
-            for id_col, name_col, had_fk in columns:
-                if had_fk:
-                    op.create_foreign_key(
-                        f"fk_{table}_{id_col}_users", table, "users", [id_col], ["id"]
-                    )
-                op.drop_column(table, name_col)
+    raise NotImplementedError(
+        "0031_attribution_snapshots cannot be downgraded: the *_name columns "
+        "it created are, for any row whose actor has since been deleted, the "
+        "only surviving record of who acted, and dropping them destroys "
+        "evidence rather than schema. Restore from a backup taken before "
+        "this migration ran."
+    )

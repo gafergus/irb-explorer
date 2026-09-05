@@ -61,7 +61,6 @@ changes here and the mount follows on restart.
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
@@ -90,7 +89,7 @@ from modules.activation import (
 )
 from modules.catalog import ModulePackSpec, get_spec, load_catalog, refresh_catalog
 from modules.entitlement import current_version, entitlement_recorded, is_enabled
-from modules.pack import install_module_pack
+from modules.pack import install_module_pack, write_capped
 from modules.registry import is_uninstalled, present
 
 #: Reading the catalogue. Every administrator sees every module — see the
@@ -469,10 +468,25 @@ async def install_module_from_file(
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".tar.gz") as tmp:
             tmp_path = Path(tmp.name)
-            shutil.copyfileobj(file.file, tmp)
+            # Capped as it arrives, exactly like the URL path — see
+            # `modules/pack.py::write_capped`. A plain `copyfileobj` here
+            # would write whatever was sent, and the checksum that might have
+            # refused it is computed from a file already on the disk. This is
+            # also the door where an UNPINNED archive is allowed, so it is
+            # the less-verified of the two, not the more.
+            write_capped(file.file, tmp)
         return _install_then_activate(
             module, spec, archive=tmp_path, user=current_user, session=session
         )
+    except ArchiveError as exc:
+        # Only the cap reaches here; `install_module_pack`'s own
+        # `ArchiveError` is already answered inside `_install_then_activate`
+        # (with the `module.install_failed` audit row that belongs to it).
+        # Nothing was installed, so there is nothing to record beyond the
+        # refusal the caller is about to read.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
     finally:
         if tmp_path and tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
