@@ -207,8 +207,11 @@ EVENT_SCOPES: dict[str, str] = {
     # pointing the other way. It would not survive its own edge case either: a
     # `module.migration_failed` scoped to a module nobody can enter yet is a
     # row nobody but a system admin could read regardless.
+    "module.catalog_refreshed": INSTALL_SCOPE,
     "module.disabled": INSTALL_SCOPE,
     "module.enabled": INSTALL_SCOPE,
+    "module.install_failed": INSTALL_SCOPE,
+    "module.installed": INSTALL_SCOPE,
     "module.migration_failed": INSTALL_SCOPE,
     "module.uninstalled": INSTALL_SCOPE,
     "mockidp.user_added": INSTALL_SCOPE,

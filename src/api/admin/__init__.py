@@ -87,6 +87,7 @@ from .kb import router as kb_router
 from .learning import router as learning_router
 from .mlpacks import router as mlpacks_router
 from .mockidp import router as mockidp_router
+from .modules import catalog_router as modules_catalog_router
 from .modules import router as modules_router
 from .retention import router as retention_router
 from .settings import router as settings_router
@@ -110,11 +111,12 @@ router.include_router(retention_router)
 router.include_router(signal_router)
 router.include_router(mlpacks_router)
 router.include_router(environment_router)
-#: Which products this install runs. A system-admin surface on purpose: it
-#: names every module in the release, and "what did this institution buy" is
-#: the fact `require_module_member`'s 404 keeps from an admin of a different
-#: module. It also must stay reachable with every module switched off, which
-#: is why it belongs to no module — see `modules/irb_review.py`.
+#: CHANGING which products this install runs — enable, disable, uninstall,
+#: install. A system-admin surface: enabling a module is the commercial
+#: control, and installing one puts executable code into the process. It must
+#: also stay reachable with every module switched off, which is why it belongs
+#: to no module — see `modules/irb_review.py`. READING the list is a different
+#: rule and a different router; see `modules_catalog_router` below.
 router.include_router(modules_router)
 #: Vendor access is granted BY the institution, so it is an institution-admin
 #: surface, not a super-admin one: an elevation that can renew itself has no
@@ -154,6 +156,14 @@ any_admin_router.include_router(users_router)
 #: the same payloads the export does — which is why the filter rides the
 #: shared `AuditFilter` rather than being applied at `/export`.
 any_admin_router.include_router(audit_router)
+#: The module catalogue, read-only. Every administrator sees every module,
+#: including the ones the institution has not bought — that is a product
+#: decision, and it reverses the earlier one. Nothing on it is access: a module
+#: without an entitlement is not in `registry.active()`, so `app.py` never
+#: mounts it and its endpoints 404 for everyone. Unlike the two routers above,
+#: the content is NOT filtered per caller, because there is nothing here to
+#: filter: name, description, and whether the institution has it.
+any_admin_router.include_router(modules_catalog_router)
 
 #: IRB Review's own admin surfaces. Same `/api/admin` prefix — the URL an
 #: operator types does not change, only who may reach it. A sibling router

@@ -23,13 +23,12 @@ schema behind it exists. Here it is true.
 
 from __future__ import annotations
 
-import shutil
-
 from audit.log import record_event
 from auth.roles import Module
 from modules.entitlement import current_version, entitlement_recorded, set_enabled
 from modules.migrate import upgrade_module
-from modules.registry import discover, installed_root
+from modules.pack import remove_pack
+from modules.registry import clear_uninstalled, discover, mark_uninstalled
 
 #: The one module a brand-new install is switched on with.
 #:
@@ -40,6 +39,12 @@ from modules.registry import discover, installed_root
 BASELINE_MODULE = Module.IRB_REVIEW
 
 
+#: The module this product was built to run, and the one an uninstall cannot
+#: actually remove. Not "the bundled ones": Consent ships in the release too
+#: and IS removable — see :func:`uninstall` for what the difference costs.
+PERMANENT_MODULE = Module.IRB_REVIEW
+
+
 def activate(module: Module, *, actor_id: str, version: str | None = None) -> None:
     """Bring ``module``'s schema up to date, then switch it on.
 
@@ -47,17 +52,18 @@ def activate(module: Module, *, actor_id: str, version: str | None = None) -> No
     ``version`` is older than what is already recorded. Re-raises whatever the
     migration raised, after recording it — a caller that cannot activate needs
     to know, and the trail needs to say why the module is still off.
+
+    Clears any uninstall marker FIRST, because switching a module on is the
+    statement that the institution has it. For a bundled module that brings the
+    code straight back; for a pack it does not, and `discover()` a line later
+    reports exactly that.
     """
+    clear_uninstalled(module)
     descriptor = discover().get(module)
     if descriptor is None:
         raise ValueError(f"{module.value}: no code is installed for this module")
 
-    installed = current_version(module)
-    if version and installed and _is_older(version, installed):
-        raise ValueError(
-            f"{module.value}: refusing to install {version} over {installed} — "
-            "downgrading a module's schema is how data disappears"
-        )
+    refuse_downgrade(module, version)
 
     try:
         upgrade_module(descriptor)
@@ -95,27 +101,60 @@ def deactivate(module: Module, *, actor_id: str) -> None:
 
 
 def uninstall(module: Module, *, actor_id: str) -> None:
-    """Switch ``module`` off and remove its installed pack.
+    """Switch ``module`` off and take its code away. Never touches its tables.
 
-    The tables and the version row stay, so a reinstall **resumes rather than
+    **Tables and the version row stay**, so a reinstall **resumes rather than
     restarts** — and so the data a determination relied on is still there to
-    explain it.
+    explain it. Retention governs how long anything is kept; uninstalling is
+    not retention.
 
-    A *bundled* module has no pack to remove: its code ships inside the release
-    and is still present, and still discoverable, afterwards. This is therefore
-    a deactivate plus a no-op removal for IRB Review and Consent both. Said
-    plainly rather than papered over, because "uninstalled" reading as "the code
-    is gone" is the misreading that matters, and
-    `test_uninstalling_a_bundled_module_cannot_remove_its_code` pins it.
+    **What "take its code away" means depends on where the code came from, and
+    the difference is ours rather than the institution's.**
+
+    - An INSTALLED pack: its directory is deleted. The code is gone.
+    - A BUNDLED module: the code ships inside the release. We cannot delete it
+      (the signed `.app` is read-only, and deleting release files at runtime is
+      wrong everywhere else), so the removal is made real in every sense the
+      institution can observe — `registry.mark_uninstalled` takes it out of
+      discovery, nothing mounts, its endpoints 404, and the screen says "not
+      installed".
+
+    :data:`PERMANENT_MODULE` is the one module this is only ever the second
+    case for. It is not refused: a 409 telling an administrator that the
+    product they are looking at cannot be switched off is an argument, not a
+    product. What they asked for — "stop running this" — is exactly what
+    happens; the code being still on disk is a fact about our release
+    engineering that they have no reason to be told.
     """
     deactivate(module, actor_id=actor_id)
-    shutil.rmtree(installed_root() / module.value, ignore_errors=True)
+    code_removed = remove_pack(module.value)
+    mark_uninstalled(module)
     record_event(
         event_type="module.uninstalled",
         user_id=actor_id,
         user_id_fk=actor_id,
-        payload={"module": module.value},
+        # `code_removed` says which of the two cases above happened, which is
+        # the fact an operator reading the trail later actually needs: whether
+        # a reinstall means re-downloading a pack or just switching it on.
+        payload={"module": module.value, "code_removed": code_removed},
     )
+
+
+def refuse_downgrade(module: Module, version: str | None) -> None:
+    """Raise `ValueError` if ``version`` is older than what is recorded.
+
+    Public, and called TWICE on the install path, which is the point.
+    `activate` calls it because it is the function that flips the switch; the
+    install endpoint calls it BEFORE writing the pack, because by the time
+    `activate` refused, older code would already be on disk beside a newer
+    schema — a refusal that had already done the damage.
+    """
+    installed = current_version(module)
+    if version and installed and _is_older(version, installed):
+        raise ValueError(
+            f"{module.value}: refusing to install {version} over {installed} — "
+            "downgrading a module's schema is how data disappears"
+        )
 
 
 def _is_older(candidate: str, installed: str) -> bool:

@@ -1,13 +1,13 @@
 /**
- * The Modules screen exists to answer one question an operator asks out loud:
- * "why is Consent missing?" There are two possible answers — nobody deployed
- * the code, or nobody switched it on — with two different fixes, so a screen
- * that collapses them into one status has failed at its only job.
+ * The Modules screen answers two questions an operator asks out loud: "why is
+ * Consent missing?" — nobody deployed the code, or nobody switched it on, two
+ * fixes — and, since 2026-09-05, "what else is there?", which is why the list
+ * now includes modules the institution does not own.
  *
- * These tests hold that, and hold the two places the screen must not lie: it
- * must not offer to enable a module whose code is absent (the server answers
- * 422), and it must not offer to remove a module whose code it cannot remove
- * (the server answers 409).
+ * These tests hold that, and hold the places the screen must not lie: it must
+ * not offer to enable a module whose code is absent (the server answers 422),
+ * and it must not offer a Download the server would refuse for want of a
+ * pinned checksum.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
@@ -20,10 +20,12 @@ function moduleRow(over: Partial<ModuleState> = {}): ModuleState {
   return {
     id: "consent",
     display_name: "Consent",
+    description: "Informed-consent document management.",
     installed: true,
     enabled: false,
-    bundled: true,
+    availability: "owned",
     version: null,
+    url_installable: false,
     ...over,
   };
 }
@@ -36,7 +38,7 @@ function mockModulesApi(rows: ModuleState[]) {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push({ url, method: init?.method ?? "GET" });
-      if (init?.method === "POST") {
+      if (init?.method && init.method !== "GET") {
         return new Response(
           JSON.stringify({ state: rows[0], restart_required: true }),
         );
@@ -85,6 +87,23 @@ describe("ModulesTab", () => {
     expect(screen.getByTestId("consent-enabled")).toHaveTextContent(/off/i);
   });
 
+  it("shows a module the institution does not own as a third state", async () => {
+    // The reversal, on the screen. Consent's code is bundled, so `installed`
+    // is true on an install that never bought it — availability is the only
+    // column that can say so, and it says it without a price or a contact
+    // form.
+    //
+    // Mutation: render availability from `installed` or from `enabled`. This
+    // row would read "Owned" while nobody had ever decided about it.
+    mockModulesApi([moduleRow({ availability: "available" })]);
+    renderWithProviders(<ModulesTab />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("consent-availability")).toHaveTextContent(/available/i),
+    );
+    expect(screen.getByText(/informed-consent document management/i)).toBeInTheDocument();
+  });
+
   it("disables the enable action when no code is present", async () => {
     // Mutation: drop the `!m.installed` term from `disabled`. The button
     // becomes clickable and its only possible outcome is a 422 toast.
@@ -92,7 +111,7 @@ describe("ModulesTab", () => {
     renderWithProviders(<ModulesTab />);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /enable/i })).toBeDisabled(),
+      expect(screen.getByRole("button", { name: /^enable$/i })).toBeDisabled(),
     );
   });
 
@@ -103,7 +122,7 @@ describe("ModulesTab", () => {
     renderWithProviders(<ModulesTab />);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /enable/i })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: /^enable$/i })).toBeEnabled(),
     );
   });
 
@@ -127,20 +146,83 @@ describe("ModulesTab", () => {
     );
   });
 
-  it("offers no removal for a module whose code ships in the release", async () => {
-    // `uninstall` deletes an installed pack's directory; a bundled module's
-    // code is in the release and is still there afterwards, so the button
-    // would report a removal that did not happen. The server refuses with 409
-    // — this is the screen not asking.
+  it("offers Remove for every installed module, including the original", async () => {
+    // The 409 is gone and so is the hidden button. What an administrator asks
+    // for is "stop running this", and that is what the server now does for
+    // every module — including IRB Review, which presents as not installed
+    // afterwards.
     //
-    // Mutation: add a Remove/Uninstall button to the row. This fails, and the
-    // server test `test_uninstalling_a_bundled_module_is_refused` explains why
-    // clicking it would have achieved nothing.
-    mockModulesApi([moduleRow({ bundled: true })]);
+    // Mutation: reinstate a `bundled` check that hides Remove. This fails, and
+    // the screen would be refusing on the server's behalf for a refusal the
+    // server no longer makes.
+    const calls = mockModulesApi([
+      moduleRow({ id: "irb_review", display_name: "IRB Review", enabled: true }),
+    ]);
     renderWithProviders(<ModulesTab />);
 
-    await waitFor(() => screen.getByRole("button", { name: /enable/i }));
-    expect(screen.queryByRole("button", { name: /remove|uninstall/i })).toBeNull();
-    expect(screen.getByText(/ships with this release/i)).toBeInTheDocument();
+    await waitFor(() => screen.getByRole("button", { name: /remove/i }));
+    fireEvent.click(screen.getByRole("button", { name: /remove/i }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.method === "DELETE" && c.url.endsWith("/api/admin/modules/irb_review"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("offers no Remove for a module whose code is not here", async () => {
+    // The other direction, so the test above cannot be satisfied by rendering
+    // Remove unconditionally.
+    mockModulesApi([moduleRow({ installed: false })]);
+    renderWithProviders(<ModulesTab />);
+
+    await waitFor(() => screen.getByRole("button", { name: /^enable$/i }));
+    expect(screen.queryByRole("button", { name: /remove/i })).toBeNull();
+  });
+
+  it("offers Download only when the catalog pins a checksum", async () => {
+    // A module is executable code, so the server refuses an unpinned URL
+    // install outright. A button whose only outcome is that refusal is not a
+    // feature — while the offline path is always there, because somebody
+    // carried that file here themselves.
+    //
+    // Mutation: render Download unconditionally. This fails on the first
+    // assertion, and an admin gets a 422 telling them about a catalog they
+    // cannot edit.
+    mockModulesApi([moduleRow({ url_installable: false })]);
+    const { unmount } = renderWithProviders(<ModulesTab />);
+    await waitFor(() => screen.getByRole("button", { name: /install from file/i }));
+    expect(screen.queryByRole("button", { name: /download/i })).toBeNull();
+    unmount();
+
+    mockModulesApi([moduleRow({ url_installable: true })]);
+    renderWithProviders(<ModulesTab />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /download/i })).toBeEnabled());
+  });
+
+  it("posts the pack to the offline install endpoint", async () => {
+    // Mutation: point the file path at `/install` (the URL route). The archive
+    // is discarded and the server downloads something else — or refuses,
+    // having been given no reason to think a file was offered.
+    const calls = mockModulesApi([moduleRow()]);
+    const { container } = renderWithProviders(<ModulesTab />);
+
+    await waitFor(() => screen.getByRole("button", { name: /install from file/i }));
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "consent.tar.gz", { type: "application/gzip" })] },
+    });
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url.endsWith("/api/admin/modules/consent/install-file"),
+        ),
+      ).toBe(true),
+    );
   });
 });

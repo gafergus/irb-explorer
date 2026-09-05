@@ -20,7 +20,7 @@ SRC = ROOT / "src"
 
 #: The count design.md §16.4 and CLAUDE.md both state. Change this only
 #: together with those two files — that is the point of the test.
-DOCUMENTED_ADMIN_ROUTES = 71
+DOCUMENTED_ADMIN_ROUTES = 74
 
 #: The counting method, in one place. `[A-Za-z_0-9]*` before `router` is
 #: load-bearing: it matches `@router.`, `@admin_router.` and
@@ -58,19 +58,24 @@ def test_the_naive_pattern_really_does_undercount():
     """Pins WHY the documented method is written the way it is.
 
     Without this, someone simplifying `_DECORATOR` to the obvious
-    `^@router\\.` would still see 64 pass today (kb.py's one odd route would
-    be missing, and they would have "fixed" the constant to 63), and the
-    fifth wrong number would be indistinguishable from a real route being
-    deleted. This says out loud that the two patterns disagree, and by how
-    much.
+    `^@router\\.` would still see the suite pass after "fixing" the constant
+    downward, and the next wrong number would be indistinguishable from a real
+    route being deleted. This says out loud that the two patterns disagree,
+    and by how much.
+
+    Two routes are missed by the naive pattern now, not one: `kb.py`'s
+    `@_context_router.get(...)`, and `modules.py`'s `@catalog_router.get("")`
+    — the module catalogue, which any administrator may read while every write
+    beside it stays with the system tier (2026-09-05).
     """
     naive = re.compile(r"^@router\.(get|post|put|patch|delete)\(", re.MULTILINE)
     files = list((SRC / "api" / "admin").glob("*.py"))
     naive_total = sum(len(naive.findall(p.read_text())) for p in files)
     real_total = sum(_count_route_decorators(files).values())
-    assert real_total - naive_total == 1, (
-        "The documented method exists because a router in src/api/admin/ is "
-        "not named plain `router`. If that is no longer true, simplify "
+    assert real_total - naive_total == 2, (
+        "The documented method exists because two routers in src/api/admin/ "
+        "are not named plain `router` (`kb._context_router` and "
+        "`modules.catalog_router`). If that is no longer true, simplify "
         "_DECORATOR and the design.md §16.4 note along with it."
     )
 

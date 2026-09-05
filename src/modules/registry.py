@@ -61,14 +61,66 @@ def installed_root() -> Path:
     return Path(os.environ.get("STORAGE_DIR", "./data")) / "modules"
 
 
+#: Where an uninstall records itself. A hidden directory beside the packs, so
+#: `_installed_descriptors` skips it for the same reason it skips every other
+#: dot-name, and so the marker travels with the data dir rather than with the
+#: database — "is this module's code reachable" is a filesystem fact.
+_UNINSTALLED_DIR = ".uninstalled"
+
+
+def _marker(module: Module) -> Path:
+    return installed_root() / _UNINSTALLED_DIR / module.value
+
+
+def is_uninstalled(module: Module) -> bool:
+    """Whether an administrator removed this module.
+
+    Separate from "there is no code": an INSTALLED module's uninstall really
+    deletes its directory, and this marker would be redundant. It exists for
+    the module whose code ships inside the release, which we cannot delete and
+    must not pretend to — see :func:`mark_uninstalled`.
+    """
+    return _marker(module).exists()
+
+
+def mark_uninstalled(module: Module) -> None:
+    """Record that this module is removed, and make :func:`discover` mean it.
+
+    A pack's uninstall deletes its directory and this changes nothing. A
+    BUNDLED module has no directory to delete — its code is in the release, and
+    deleting release files at runtime is impossible in the signed .app and
+    wrong everywhere else. So the removal is made real in the only sense the
+    institution can observe: the code stops being discoverable, nothing mounts,
+    the endpoints 404, and the admin screen says "not installed".
+
+    That the release still carries the bytes is OUR distinction, not theirs.
+    """
+    path = _marker(module)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("uninstalled")
+
+
+def clear_uninstalled(module: Module) -> None:
+    """Undo the marker. Called by `activation.activate` before it looks for
+    code, because switching a module on is the statement that the institution
+    has it — and for a pack, discovery will still find nothing until somebody
+    reinstalls it, which is the honest outcome."""
+    _marker(module).unlink(missing_ok=True)
+
+
 def discover() -> dict[Module, ModuleDescriptor]:
-    """Every module whose code is present, bundled or installed.
+    """Every module whose code is present AND not removed.
 
     Says nothing about entitlement — see :func:`active`.
+
+    The uninstall marker is applied HERE rather than only at the admin screen,
+    so that "uninstalled" is one fact with one meaning: `app.py` mounts
+    `active()`, which is a subset of this, so a removed module contributes no
+    routes even if an entitlement row somehow said yes.
     """
     found = _installed_descriptors()
     found.update(_bundled_descriptors())
-    return found
+    return {mod: desc for mod, desc in found.items() if not is_uninstalled(mod)}
 
 
 def active() -> dict[Module, ModuleDescriptor]:
@@ -80,18 +132,6 @@ def active() -> dict[Module, ModuleDescriptor]:
     """
     enabled = enabled_modules()
     return {mod: desc for mod, desc in discover().items() if mod in enabled}
-
-
-def bundled_ids() -> set[Module]:
-    """The modules whose code ships inside this release.
-
-    A public answer to a question the admin surface has to ask and cannot
-    infer: `uninstall` removes an installed pack's directory, and a bundled
-    module has no such directory — its code is in the release and is still
-    there, still discoverable, afterwards. `api/admin/modules.py` refuses the
-    removal rather than performing one that cannot do what its name says.
-    """
-    return set(_bundled_descriptors())
 
 
 def _bundled_descriptors() -> dict[Module, ModuleDescriptor]:

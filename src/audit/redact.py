@@ -187,6 +187,13 @@ REVIEWED_SAFE_KEYS = frozenset(
         "closed_at",
         "completed_at",
         "count",
+        # `module.uninstalled` (src/modules/activation.py). A boolean saying
+        # whether a pack directory was actually deleted, or whether the code
+        # was bundled and the removal is the discovery marker instead. It
+        # describes our release engineering, not any person — and it is the
+        # fact that tells a later reader whether a reinstall means re-
+        # downloading a pack or just switching the module back on.
+        "code_removed",
         "created_at",
         "cycle",
         "decision",

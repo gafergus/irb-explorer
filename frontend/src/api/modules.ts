@@ -16,10 +16,14 @@
  * - `GET /api/modules` — what THIS caller may enter, with the nav each module
  *   contributes. Everything it returns is active; a module that is absent or
  *   switched off simply is not in it.
- * - `GET /api/admin/modules` — every module the release knows about, with
- *   `installed` and `enabled` as SEPARATE facts, for the system administrator
- *   who has to tell "not deployed" from "not bought". Gated on the system
- *   tier server-side; this file does not decide that.
+ * - `GET /api/admin/modules` — every module that EXISTS, from the release and
+ *   from the vendor's catalog both, with `installed`, `enabled` and
+ *   `availability` as three separate facts. Readable by any administrator
+ *   (2026-09-05, a deliberate reversal: showing an administrator the modules
+ *   they have not bought is how they learn those modules exist), while every
+ *   write on it stays with the system tier. Neither rule is decided here —
+ *   the server gates both, and a module the institution does not have 404s at
+ *   its own endpoints whatever this list says.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,17 +42,26 @@ export interface ActiveModule {
   nav: ModuleNavItem[];
 }
 
-/** A module on the administrator's screen: two facts, plus what may be done. */
+/** A module on the administrator's screen: three facts, plus what may be done. */
 export interface ModuleState {
   id: string;
   display_name: string;
-  /** Code present — bundled in this release or installed as a pack. */
+  /** Catalog copy — what the module is. Never customer data. */
+  description: string;
+  /** Code present, and not removed by an administrator. */
   installed: boolean;
   /** An entitlement row saying yes. False includes "nobody ever decided". */
   enabled: boolean;
-  /** Ships inside the release, so its code cannot be removed from here. */
-  bundled: boolean;
+  /**
+   * `owned` once anybody decided about this module either way; `available`
+   * otherwise — offered, and this institution does not have it. Driven by the
+   * entitlement record rather than by code presence, because a module bundled
+   * in the release is on disk at installs that never bought it.
+   */
+  availability: "owned" | "available";
   version: string | null;
+  /** A download exists AND its checksum is pinned. Not the URL — a bit. */
+  url_installable: boolean;
 }
 
 export interface ModuleChange {
@@ -78,7 +91,7 @@ export function useModules() {
   });
 }
 
-/** Every module the release knows about. System administrators only. */
+/** Every module that exists. Any administrator may read it. */
 export function useAdminModules() {
   return useQuery({
     queryKey: ["admin", "modules"],
@@ -109,5 +122,73 @@ export function useSetModuleEnabled() {
       qc.invalidateQueries({ queryKey: ["admin", "modules"] });
       qc.invalidateQueries({ queryKey: ["modules"] });
     },
+  });
+}
+
+/**
+ * Remove a module: switch it off and take its code away. Its tables stay.
+ *
+ * There is no bundled/installed distinction here any more. The server used to
+ * answer 409 for a module whose code ships in the release, and the screen hid
+ * the button on the strength of it; what an administrator asks for is "stop
+ * running this", and that is what happens for every module now. Whether the
+ * bytes are still in the release is our detail, not theirs.
+ */
+export function useUninstallModule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) =>
+      jsonOrThrow<ModuleChange>(
+        await fetch(`/api/admin/modules/${id}`, { method: "DELETE" }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "modules"] });
+      qc.invalidateQueries({ queryKey: ["modules"] });
+    },
+  });
+}
+
+/**
+ * Install a module's code, then switch it on.
+ *
+ * Two doors to one endpoint pair. `file` is the offline path — an archive the
+ * administrator already has — and is the only one that may be unpinned, since
+ * somebody carried it here. Without a file, the pack is downloaded from the
+ * catalog, which the server refuses unless the catalog pins its SHA-256.
+ */
+export function useInstallModule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, file }: { id: string; file?: File }) => {
+      if (file) {
+        const body = new FormData();
+        body.append("file", file);
+        return jsonOrThrow<ModuleChange>(
+          await fetch(`/api/admin/modules/${id}/install-file`, {
+            method: "POST",
+            body,
+          }),
+        );
+      }
+      return jsonOrThrow<ModuleChange>(
+        await fetch(`/api/admin/modules/${id}/install`, { method: "POST" }),
+      );
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "modules"] });
+      qc.invalidateQueries({ queryKey: ["modules"] });
+    },
+  });
+}
+
+/** Re-read the vendor's catalog, so a new module can appear without a release. */
+export function useRefreshModuleCatalog() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      jsonOrThrow<{ module_count: number }>(
+        await fetch("/api/admin/modules/catalog/refresh", { method: "POST" }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "modules"] }),
   });
 }

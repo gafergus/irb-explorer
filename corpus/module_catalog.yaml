@@ -1,0 +1,59 @@
+# The module catalog — which products exist, and where each one's pack lives.
+#
+# VENDOR-OWNED, release-managed (same class as corpus/ml_packs.yaml): code may
+# regenerate it, but the id/version list and the pinned checksums are ours to
+# publish. Fill `sha256` before publishing a `url`.
+#
+# This file is the release's DEFAULT answer. `catalog_url` below is the live
+# one: `POST /api/admin/modules/catalog/refresh` fetches it, validates it
+# through `modules.catalog.ModulePackSpec`, and caches it beside the installed
+# packs — so we can list a new module, or re-point a download, without shipping
+# a release. `MODULE_CATALOG_URL` overrides it for an institution running an
+# internal mirror (and for an air-gapped install, which refreshes nothing and
+# installs from a file).
+#
+# WHY EVERY ENTRY IS LISTED, INCLUDING THE ONES AN INSTITUTION HAS NOT BOUGHT:
+# the admin Modules screen shows the whole catalog on purpose. A module the
+# institution does not have appears as "available", is not entitled, is not
+# mounted, and its endpoints 404. Being visible is a sales surface; it is not
+# access, and `src/app.py` mounts `registry.active()` — never this file.
+#
+# THE PACK FORMAT. A module pack is a .tar.gz / .tgz / .tar / .zip archive of
+# the CONTENTS of a Python package directory:
+#
+#     consent-0.2.0.tar.gz
+#     ├── __init__.py        # exposes DESCRIPTOR: modules.ModuleDescriptor
+#     ├── api.py             # whatever else the module needs
+#     └── migrations/        # the module's OWN alembic chain, version scripts
+#         └── c001_consent_shell.py    #   only — no env.py, no alembic.ini
+#
+# It is extracted to `<data dir>/modules/<module id>/`, which is the package
+# directory `modules.registry._load_installed` imports by file location. A
+# single wrapping directory is lifted for you, so `tar -czf pack.tgz consent/`
+# works too. The `DESCRIPTOR.id` must equal the directory name, and a URL
+# install ALWAYS requires the pinned sha256 below — a module is executable
+# application code, so an unpinned URL install is arbitrary code execution
+# against the institution's own install. An unpinned archive can only be
+# installed from a file an administrator hand-delivered.
+
+catalog_url: ""
+
+modules:
+  - id: irb_review
+    name: IRB Review
+    description: >-
+      Human-subjects protocol review end to end: intake and de-identification,
+      the jurisdictional gates, triage, the § 46.111 review checks, and
+      determination letters.
+    version: ""
+    url: ""
+    sha256: ""
+
+  - id: consent
+    name: Consent
+    description: >-
+      Informed-consent document management. A shell today — the schema is in
+      place and no consent workflow has been built on it yet.
+    version: "0.1.0"
+    url: ""
+    sha256: ""
