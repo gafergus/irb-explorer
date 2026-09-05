@@ -228,18 +228,22 @@ export function useUsers() {
   });
 }
 
-/** Both mutations below invalidate this too, on top of `["admin", "users"]`.
+/** Both mutations below invalidate these two, on top of `["admin", "users"]`.
  *
- * `["auth", "me"]` is `useCurrentUser()`'s cache — the same query
- * `navItemsForModules` (`@/api/roles`) reads to build nav, and
- * `isAnyModuleAdmin` reads to gate the admin panel itself. Nav is *meant* to be server-driven
- * precisely so it cannot lie about what a session can still reach; an admin
- * who revokes their OWN module role would otherwise keep seeing that
- * module's nav item (and keep passing `isAnyModuleAdmin`, if this was their
- * last admin grant) until an unrelated reload happened to refetch `/auth/me`.
- * Invalidating it here is what makes the revoke take effect on screen at
- * the moment it takes effect on the server, not later. */
+ * `["auth", "me"]` is `useCurrentUser()`'s cache, which `isAnyModuleAdmin`
+ * reads to gate the admin panel itself; `["modules"]` is `useModules()`
+ * (`@/api/modules`), which is what nav is built from since it became server
+ * data. Both have to move, and for one reason: an admin who revokes their OWN
+ * module role would otherwise keep the nav item for that module (a link the
+ * server now refuses) and keep passing `isAnyModuleAdmin`, if it was their
+ * last admin grant, until an unrelated reload happened to refetch.
+ *
+ * Nav is server-driven precisely so it cannot lie about what a session can
+ * still reach — and a cached answer to a server question is the same lie,
+ * arriving later. Invalidating both is what makes the revoke take effect on
+ * screen at the moment it takes effect on the server. */
 const CURRENT_USER_KEY = ["auth", "me"];
+const MODULE_NAV_KEY = ["modules"];
 
 /** `PUT /api/admin/users/{id}/modules/{module}` — grant, or change, a
  * person's role in one module. Refuses with 409 (surfaced as the server's
@@ -259,6 +263,7 @@ export function useGrantModuleRole() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin", "users"] });
       qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+      qc.invalidateQueries({ queryKey: MODULE_NAV_KEY });
     },
   });
 }
@@ -277,6 +282,7 @@ export function useRevokeModuleRole() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin", "users"] });
       qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+      qc.invalidateQueries({ queryKey: MODULE_NAV_KEY });
     },
   });
 }

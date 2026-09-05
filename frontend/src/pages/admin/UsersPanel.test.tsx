@@ -17,6 +17,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import type { AdminUser, SystemAdminRow } from "@/api/admin";
+import { useModules } from "@/api/modules";
 import { UsersPanel } from "./UsersPanel";
 
 const ME = {
@@ -81,6 +82,7 @@ function mockUsersApi(initialUsers: AdminUser[]) {
   const putCalls: { userId: string; module: string; role: string }[] = [];
   const deleteCalls: { userId: string; module: string }[] = [];
   let meCalls = 0;
+  let navCalls = 0;
   let putFailure: { status: number; detail: string } | null = null;
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -90,6 +92,12 @@ function mockUsersApi(initialUsers: AdminUser[]) {
     if (method === "GET" && url.pathname === "/api/auth/me") {
       meCalls += 1;
       return jsonResponse(200, ME);
+    }
+    // Nav's source since it became server data (`@/api/modules`). Counted for
+    // the same reason `/auth/me` is: a role change has to reach it.
+    if (method === "GET" && url.pathname === "/api/modules") {
+      navCalls += 1;
+      return jsonResponse(200, []);
     }
     if (method === "GET" && url.pathname === "/api/admin/users") {
       return jsonResponse(200, users);
@@ -125,16 +133,30 @@ function mockUsersApi(initialUsers: AdminUser[]) {
     putCalls,
     deleteCalls,
     meCallCount: () => meCalls,
+    navCallCount: () => navCalls,
     failNextPut: (status: number, detail: string) => {
       putFailure = { status, detail };
     },
   };
 }
 
-function renderPanel() {
+/** Holds the nav query the way `AppShell` does in the real app.
+ *
+ *  `invalidateQueries` only refetches a query something is observing, and
+ *  `UsersPanel` on its own observes `["modules"]` never — so without a
+ *  subscriber the invalidation is real and invisible. In the app the panel is
+ *  always rendered inside `AppShell`, whose `useNav` holds exactly this query;
+ *  this is that, and nothing else. */
+function NavProbe() {
+  useModules();
+  return null;
+}
+
+function renderPanel({ withNav = false } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
+      {withNav && <NavProbe />}
       <UsersPanel />
     </QueryClientProvider>,
   );
@@ -304,9 +326,33 @@ describe("UsersPanel", () => {
     await waitFor(() => expect(api.putCalls).toHaveLength(1));
     // A grant/revoke that invalidates only `["admin", "users"]` (as this
     // code did before this fix) would leave `meCallCount()` unchanged here
-    // — nav would keep reading the stale `/auth/me` response until some
-    // unrelated refetch happened.
+    // — the admin panel's own door (`isAnyModuleAdmin`) would keep reading
+    // the stale `/auth/me` response until some unrelated refetch happened.
     await waitFor(() => expect(api.meCallCount()).toBeGreaterThan(before));
+  });
+
+  it("invalidates the module list too, since that is where nav comes from", async () => {
+    // Nav moved off `module_roles` and onto `GET /api/modules`, so
+    // invalidating `["auth", "me"]` alone stopped being enough: an admin who
+    // revokes their own role in a module would keep that module's nav item —
+    // a link the server now refuses — until an unrelated refetch.
+    //
+    // Mutation: drop the `MODULE_NAV_KEY` invalidation from either mutation in
+    // `useAdmin.ts`. The test above still passes; this one fails.
+    const api = mockUsersApi([ALICE, BOB]);
+    renderPanel({ withNav: true });
+
+    await screen.findByRole("combobox", { name: /bob@e\.com role in IRB Review/i });
+    await waitFor(() => expect(api.navCallCount()).toBeGreaterThan(0));
+    const before = api.navCallCount();
+
+    fireEvent.change(
+      screen.getByRole("combobox", { name: /bob@e\.com role in IRB Review/i }),
+      { target: { value: "analyst" } },
+    );
+
+    await waitFor(() => expect(api.putCalls).toHaveLength(1));
+    await waitFor(() => expect(api.navCallCount()).toBeGreaterThan(before));
   });
 });
 
