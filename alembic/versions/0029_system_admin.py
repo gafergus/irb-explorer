@@ -12,26 +12,38 @@ super-admin is not one. Modelled on `super_admin_grants` minus the expiry and
 minus `revoked_at`: a vendor grant's history is the point, while this is a
 standing privilege whose revocation is a delete plus an audit event.
 
-**The backfill can only preserve authority, never create it.** Every user it
-writes a row for already satisfied "admin of any module" the moment before
-this migration ran, which is exactly the authority `require_install_admin`
-handed them. Without it a live install wakes up with no system administrator
-and no in-product way back in -- the recovery paths (`BOOTSTRAP_ADMIN_EMAIL`,
-the vendor tier, direct database access) all assume somebody made a mistake,
-not that an upgrade locked the door.
+**The backfill reads `users.role`, not the rows migration 0028 just wrote.**
+That distinction is the whole safety of this migration. 0028 maps every
+`users.role != 'user'` to `irb_review:admin` — `admin` AND the retired
+`reviewer` — because retiring a role downward would silently remove access
+somebody had yesterday. On a single-module install (every install today) that
+makes *every* module admin an admin of every module present, so deriving this
+tier from `user_module_roles` would hand the install-wide tier to every
+former `reviewer`: settings, `oidc_issuer`, vendor access and the
+install-scoped audit trail. `reviewer` was explicitly the role that granted
+knowledge-base and house-voice authority WITHOUT admin
+(`require_content_reviewer` on `main`). Promoting it here would be exactly the
+escalation this tier exists to make impossible.
 
-Who gets carried across, in order:
+An earlier draft of this file justified the derived backfill by saying its
+recipients "already satisfied 'admin of any module' the moment before this
+migration ran". That reasoning is circular: the rows it read did not exist one
+revision earlier, and the authority it pointed at was one 0028 had just
+manufactured. `users.role == 'admin'` is the pre-branch source of truth — the
+role that gated `/api/admin/*` and `/admin/brand` before either table existed
+— and it is the only statement about install-wide authority that this branch
+did not write itself.
 
-1. Anyone who is admin of EVERY module that has any grants. That set is
-   precisely who satisfied `_authorize_identity_change` -- the stand-in for
-   this tier that `api/admin/settings.py` added on 2026-09-04 -- so it is the
-   set already trusted with the install-wide decision this tier exists for.
-2. If (1) is empty and module admins exist at all, every module admin. Only
-   reachable on a multi-module install whose admins are disjoint, which no
-   install has today; it re-states the old (wrong) privilege for that install
-   rather than leaving it unadministered, and an administrator can then narrow
-   it through the Users screen. Leaving an institution locked out is the worse
-   failure of the two.
+So: **every user whose pre-upgrade `users.role` is `admin` becomes a system
+administrator, and nobody else.** That preserves authority without creating
+any. Without it a live install wakes up with no system administrator and no
+in-product way back in — the recovery paths (`BOOTSTRAP_ADMIN_EMAIL`, direct
+database access) all assume somebody made a mistake, not that an upgrade
+locked the door.
+
+If an install genuinely has no `admin` row, it gets no system administrator,
+and `BOOTSTRAP_ADMIN_EMAIL` is the way in. That is the honest outcome: an
+install with no administrator before the upgrade had none to preserve.
 
 No audit event is written here. `record_event` chains under a lock against a
 live `audit_chain_head`, and a migration is not a request: the honest record
@@ -56,24 +68,16 @@ depends_on = None
 
 
 def _backfill_user_ids(conn: Connection) -> list[str]:
-    """Which existing users become system administrators. See the module
-    docstring for why these and not others."""
+    """Which existing users become system administrators.
+
+    `users.role == 'admin'` and nothing else. See the module docstring for why
+    this reads the pre-branch column rather than the `user_module_roles` rows
+    migration 0028 wrote one revision ago.
+    """
     rows = conn.execute(
-        sa.text("SELECT user_id, module, role FROM user_module_roles")
+        sa.text("SELECT id FROM users WHERE role = 'admin'")
     ).fetchall()
-    if not rows:
-        return []
-
-    modules = {module for _uid, module, _role in rows}
-    admin_modules: dict[str, set[str]] = {}
-    for user_id, module, role in rows:
-        if role == "admin":
-            admin_modules.setdefault(user_id, set()).add(module)
-    if not admin_modules:
-        return []
-
-    complete = [uid for uid, held in admin_modules.items() if held == modules]
-    return sorted(complete) if complete else sorted(admin_modules)
+    return sorted(user_id for (user_id,) in rows)
 
 
 def upgrade() -> None:
@@ -90,7 +94,10 @@ def upgrade() -> None:
         sa.Column("granted_by", sa.String(36), sa.ForeignKey("users.id")),
         sa.Column("granted_at", sa.DateTime, nullable=False),
     )
-    op.create_index("ix_system_admins_user_id", "system_admins", ["user_id"])
+    # No secondary index on `user_id`: the column is already UNIQUE, and a
+    # unique constraint is backed by an index on both SQLite and Postgres. A
+    # second non-unique index over the same single column adds write cost and
+    # answers no query the first one cannot.
 
     conn = op.get_bind()
     for user_id in _backfill_user_ids(conn):
@@ -107,5 +114,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_system_admins_user_id", "system_admins")
     op.drop_table("system_admins")
