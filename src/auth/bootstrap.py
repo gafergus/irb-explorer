@@ -29,8 +29,10 @@ configure that install — and `_an_admin_already_exists` still answers "an
 admin exists" about it, so bootstrap stays shut. Opening it would turn every
 install with a module admin into one where control of an email address is
 control of the whole install, which is a larger hole than the one it would
-fix. Recovery from a lost system tier is the vendor grant or direct database
-access, as recorded in `roles.LastSystemAdminError`.
+fix. Recovery from a lost system tier is direct database access, and only
+that — the vendor grant is NOT a second route, because `require_super_admin`
+gates nothing today and a live grant therefore confers no access. See
+`roles.LastSystemAdminError`, which named it until 2026-09-05.
 
 It is reachable outside the product — a restored database, a hand-run DELETE,
 a migration that goes wrong — and that is exactly the situation in which
@@ -99,8 +101,9 @@ def _an_admin_already_exists(session: Session) -> bool:
     That is the intended reading, argued in the module docstring: widening
     this to the system tier would make control of `BOOTSTRAP_ADMIN_EMAIL`
     control of any install that has a module admin, which is a larger hole
-    than the lockout it would close. Recovery from a lost system tier is the
-    vendor grant or direct database access.
+    than the lockout it would close. Recovery from a lost system tier is
+    direct database access; the vendor grant is not an alternative to it (see
+    `roles.LastSystemAdminError`).
 
     Within the module tier, one table is the whole answer.
     `user_module_roles` is what the request-layer gates consult, and it is

@@ -120,11 +120,21 @@ class LastSystemAdminError(LastAdminError):
     **Recovery when every system admin is gone is deliberately outside the
     product.** This guard means the last one cannot be removed through any
     endpoint, including by themselves. If the rows are lost anyway — a
-    restored database, a hand-run DELETE — the two ways back in are the vendor
-    tier (`super_admin_grants`, granted by the institution) and direct
-    database access. There is no self-service escalation, on purpose: one
-    would be a standing path from module admin to system admin, which is the
-    exact escalation this tier exists to close.
+    restored database, a hand-run DELETE — the way back in is **direct
+    database access**, and today it is the only one. There is no self-service
+    escalation, on purpose: one would be a standing path from module admin to
+    system admin, which is the exact escalation this tier exists to close.
+
+    **The vendor tier is NOT a second way back in, whatever its name
+    suggests.** This paragraph used to name it as one. It is not:
+    `require_super_admin` (`auth/dependency.py`) gates no route in the
+    product, so a live `super_admin_grants` row buys its holder no access to
+    anything and could not restore a lost system administrator. Nor is the
+    grant reachable in that state — `api/admin/vendor.py` is itself gated on
+    `require_system_admin`, so an install with no system administrator cannot
+    issue one. Naming a recovery path that cannot execute is worse than
+    naming none: it is the sentence an operator reads at the moment they most
+    need it to be true.
     """
 
 
