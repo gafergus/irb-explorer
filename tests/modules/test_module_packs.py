@@ -470,3 +470,37 @@ def _spec(version: str):
     from modules.catalog import ModulePackSpec
 
     return ModulePackSpec(id="consent", name="Consent", version=version)
+
+
+def test_a_download_that_cannot_happen_is_a_502_not_a_500(
+    client_factory, seeded_users, monkeypatch, extra_catalog_module
+) -> None:
+    """A vendor URL that is down is a fault at the far end, and the
+    administrator is the person who can act on it — retry, check the mirror,
+    install from a file. A 500 puts that message in a log they cannot read.
+
+    Mutation: catch only `ArchiveError` around the gateway. `urllib`'s
+    `URLError` escapes and FastAPI answers 500.
+    """
+    import urllib.error
+
+    import yaml
+
+    from modules.catalog import cache_file
+
+    cache_file().write_text(
+        yaml.safe_dump(
+            {"modules": [{"id": "consent", "name": "Consent", "version": "0.2.0",
+                          "url": "https://packs.example.test/c.tgz",
+                          "sha256": "a" * 64}]}
+        )
+    )
+
+    def boom(*args, **kwargs):
+        raise urllib.error.URLError("nobody home")
+
+    monkeypatch.setattr("urllib.request.urlretrieve", boom)
+    client = client_factory(is_system_admin=True)
+    response = client.post("/api/admin/modules/consent/install")
+    assert response.status_code == 502
+    assert is_enabled(Module.CONSENT) is False

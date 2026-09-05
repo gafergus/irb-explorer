@@ -319,7 +319,12 @@ def _install_then_activate(
         ) from exc
     try:
         install_module_pack(spec, archive=archive)
-    except ArchiveError as exc:
+    except (ArchiveError, OSError) as exc:
+        # `OSError` covers `urllib.error.URLError` and everything under it: a
+        # download that could not happen is the administrator's problem to see,
+        # not a 500 in a log they cannot read. It is a different fault from a
+        # bad archive, so it gets a different status — 502, because the failure
+        # is at the far end of a URL the catalog named.
         record_event(
             event_type="module.install_failed",
             user_id=user.email,
@@ -328,9 +333,12 @@ def _install_then_activate(
             session=session,
         )
         session.commit()
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
+        code = (
+            status.HTTP_422_UNPROCESSABLE_ENTITY
+            if isinstance(exc, ArchiveError)
+            else status.HTTP_502_BAD_GATEWAY
+        )
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
     _record_install(session, user=user, spec=spec, source=source)
 
     was_enabled = is_enabled(module)
