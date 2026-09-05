@@ -17,7 +17,7 @@ from pathlib import Path
 #: The on-disk data directory name — a storage identifier, not the product
 #: name. VIA kept it at the 2026-09 rename so existing installs keep their
 #: key material and database. See ``desktop/main.py::DATA_DIR_NAME``.
-DATA_DIR_NAME = "IRB Explorer"
+DATA_DIR_NAME = "VIA"
 
 
 def data_dir() -> Path:
