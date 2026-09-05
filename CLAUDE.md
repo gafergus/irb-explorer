@@ -187,10 +187,12 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**Tests passing** — 2292 Python tests, 2291 passing and 1 skipped
+**Tests passing** — 2307 Python tests collected, 2306 passing and 1 skipped
 (`tests/evals/test_head_to_head_eval.py` skips until someone records real
 competitor-model responses; nothing in this repo fabricates them). Frontend:
-110 vitest tests across 17 files, plus `tsc -b --noEmit`.
+116 vitest tests across 17 files, plus `tsc -b --noEmit`. Both figures are
+what `PYTHONPATH=src pytest -q` and `npx vitest run` printed on 2026-09-05 on
+`feat/identity-and-module-roles`; the previous 2292/110 were stale.
 The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
@@ -540,8 +542,9 @@ parentheses:
 **`require_install_admin()` is gone (2026-09-04) — renamed, not redefined.**
 It meant admin of *any* module, so administering one product silently
 conferred authority over the whole install, and three privilege escalations
-arrived through it. Renaming forced all 36 call sites to be re-read rather
-than inherit a new meaning. Its replacements are named for what they ask:
+arrived through it. Renaming forced all 36 call sites in `src/` (36 lines across 15 files, by
+`git grep -o "is_install_admin\|require_install_admin" 1ba2cd1 -- src`) to be
+re-read rather than inherit a new meaning. Its replacements are named for what they ask:
 `require_system_admin()` for install-wide surfaces, `require_any_module_admin()`
 for the one surface where "admin of something" was genuinely right (staffing).
 The defining property of the new tier — **holding `irb_review:admin` AND
@@ -712,7 +715,9 @@ serving each of them everything.
 `scope_for_event_type(event_type)` and has no `scope=` parameter — the same
 single-writer discipline the chain has, for the same reason: a hundred call
 sites are a hundred chances to be wrong, and a row visible to the wrong
-people is not a bug anyone reports. The prefix table is
+people is not a bug anyone reports. The table is keyed by the WHOLE event
+type, not by its prefix (see :1110 and `audit/scope.py`'s docstring for why a
+prefix was not small enough), and lives in
 [`src/audit/scope.py`](src/audit/scope.py); `tests/audit/test_scope.py` scans
 `src/` by AST and fails on an event type with no entry, on an entry no event
 type uses, and on a `record_event(event_type=<not a literal>)` the scan cannot
@@ -749,9 +754,14 @@ their own module's reviews made, since the same gateway serves branding vision
 calls. If it becomes a real complaint the fix is a third scope, not a widening
 of this one.
 
-`OPEN-B1` markers in `src/web/brand_routes.py` and `src/config.py` are
-the temporary `BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard
-until a module-admin check supplants it.
+**There is no `OPEN-B1` marker in `src/`** — only B2 and B3 — and there was
+none on `main` either, so this was never a marker this branch removed. The
+access half of what it described is done: `src/web/brand_routes.py`'s
+`admin_router` carries `Depends(require_system_admin())`. `BRAND_ADMIN_ENABLED`
+remains beside it and is not a placeholder for that check: it decides whether
+the wizard is mounted at all, is checked first so a disabled wizard is a 404
+rather than a 403, and whether an institution wants the wizard present is a
+product question, not an open dependency.
 
 ## Modules: a product is code plus an entitlement
 
@@ -819,11 +829,12 @@ is whoever controls the catalog URL.
 version table and need merge revisions, which is exactly the entanglement a
 separately-sellable module must not create. `alembic upgrade head` and `make
 db-upgrade` move core and nothing else — a module's schema is applied by
-enabling it. Three rails in `tests/modules/test_structural_rails.py` hold the
-separation: every module table carries its module's prefix (`consent_`), no
-core migration or model references a module table or FKs one, and every module
-chain has its own version table. Rail 2 is the one that could only ever fail
-in the field — a core migration touching a module's table works perfectly on
+enabling it. Six rails in `tests/modules/test_structural_rails.py` (one test
+each, `test_rail_*`) hold the separation: every module table carries its
+module's prefix (`consent_`); no core migration references a module table
+(rail 2), no core model FKs one (2b), no core model declares one (2c); every
+module chain has its own version table (3) and is not a branch of core (3b).
+Rail 2 is the one that could only ever fail in the field — a core migration touching a module's table works perfectly on
 the machine doing the reviewing.
 
 **Nothing drops a module's tables. Ever.** Disabling unmounts routers;
@@ -1131,11 +1142,6 @@ file. Active markers:
   exists, `record_event` derives it, the reads filter on it, and the surface
   is back on `require_any_module_admin()`. See "The audit trail is scoped by
   module" above. No marker remains in `src/`.
-- `OPEN-B1` in `src/web/brand_routes.py` and `src/config.py` — replace
-  the `BRAND_ADMIN_ENABLED` env-flag with a real gate. The gate to reach
-  for is now `require_module_admin(Module.IRB_REVIEW)` on the router, not
-  a role read off `users` — that column no longer decides anything
-  (migration 0028).
 - `OPEN-B2` in `src/branding/extractor.py` — brand-guidelines PDF
   parsing currently falls through to the existing PDF parsing infra; a
   dedicated SOP-style prompt would lift extraction quality.
@@ -1184,7 +1190,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (2292 tests)
+make test                        # full Python suite (2307 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

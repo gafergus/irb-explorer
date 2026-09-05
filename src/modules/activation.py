@@ -228,9 +228,19 @@ def ensure_first_run_entitlement(actor_id: str) -> bool:
     deliberately disabled the module. See `entitlement.entitlement_recorded`.
 
     **Called AFTER the caller's transaction commits, on purpose.** `activate`
-    opens its own session, and the audit row it writes carries a real FK to
-    `users.id` — an actor who has not committed yet is an actor that FK cannot
-    see. Committing the administrator first also gets the ordering right if
+    opens its own session, so an administrator who has not committed yet is
+    invisible to it: `attribution.actor_display_name` would find no `users`
+    row and snapshot no name onto the audit event, leaving the row that says
+    an install switched its first product on unable to say who did.
+
+    (This paragraph said "a real FK to `users.id`" until 2026-09-05. Migration
+    0031 dropped that constraint from `audit_events.user_id_fk` — the whole
+    point being that attribution outlives the account — so the row would now
+    be *written*, just anonymously. The reason to commit first survived the
+    constraint that used to enforce it, which is exactly why it is worth
+    writing down rather than leaving to the database.)
+
+    Committing the administrator first also gets the ordering right if
     this fails: a person who can administer the install, and a module that is
     off, is recoverable from the Modules screen (the install-wide admin router
     belongs to no module and stays mounted with everything disabled). The
