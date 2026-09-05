@@ -67,6 +67,30 @@ export function useKBCapability() {
   });
 }
 
+/**
+ * Restore a previously exported ingest bundle.
+ *
+ * The expensive half of ingest — one de-identification call per section, ~600
+ * for a full policy manual — is skipped entirely: the bundle already carries
+ * the de-identified chunks and their vectors.
+ */
+export function useImportKBBundle() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      return jsonOrThrow<{
+        id: string;
+        title: string;
+        chunk_count: number;
+        embedded_count: number;
+      }>(await fetch(`${BASE}/documents/import`, { method: "POST", body: form }));
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["kb"] }),
+  });
+}
+
 export function useUploadKBDocument() {
   const qc = useQueryClient();
   return useMutation({

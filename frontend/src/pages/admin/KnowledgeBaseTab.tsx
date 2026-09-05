@@ -11,7 +11,7 @@
  * look at it.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -28,10 +28,13 @@ import {
   useDeleteKBDocument,
   useKBCapability,
   useKBDocuments,
+  useImportKBBundle,
   useKBSearch,
   useReindexKB,
   useUploadKBDocument,
 } from "@/hooks/useKB";
+import { useKBSettings, usePutKBSettings } from "@/hooks/useAdmin";
+import type { KBSettings } from "@/hooks/useAdmin";
 import type { components } from "@/api/types.gen";
 
 type KBDocumentOut = components["schemas"]["KBDocumentOut"];
@@ -125,8 +128,175 @@ function CapabilityBanner() {
   );
 }
 
+/**
+ * Which stages may see this institution's own practice, and whether any may.
+ *
+ * Everything here defaults off, which is correct — one institution's habit
+ * should not silently enter another's review. But the group shipped with no
+ * endpoint behind it, so "off by default" was "off permanently": documents
+ * ingested, chunked and embedded, and every check still received nothing.
+ *
+ * The two switches are separate on purpose. `enabled` is "this office keeps a
+ * knowledge base"; `retrieval_enabled` is "and the model may read it". An
+ * admin can load and inspect the library before letting it reach a prompt.
+ */
+const STAGES: { value: string; label: string; note: string }[] = [
+  {
+    value: "jurisdictional",
+    label: "Stage 2 — Jurisdictional gates",
+    note: "Is this research, are these human subjects, is this institution engaged.",
+  },
+  {
+    value: "triage",
+    label: "Stage 3 — Triage",
+    note: "Which review pathway the submission takes.",
+  },
+  {
+    value: "review",
+    label: "Stage 4 — Review checks",
+    note: "What this office considers a genuine deficiency. The usual place to start.",
+  },
+  {
+    value: "determination",
+    label: "Stage 5 — Determination and letters",
+    note: "House conventions for stipulations and letter prose.",
+  },
+];
+
+function RetrievalControls() {
+  const q = useKBSettings();
+  const mut = usePutKBSettings();
+  const [form, setForm] = useState<KBSettings | null>(null);
+
+  useEffect(() => {
+    if (q.data) setForm(q.data);
+  }, [q.data]);
+
+  if (!form) {
+    return (
+      <Card>
+        <CardContent className="py-6 text-sm text-muted-foreground">
+          {q.error
+            ? `Could not load retrieval settings: ${String(q.error)}`
+            : "Loading retrieval settings…"}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // The generated type makes every field optional (they all have server-side
+  // defaults), so normalise once rather than guarding at each use.
+  const stagesEnabled = form.stages_enabled ?? [];
+
+  const toggleStage = (stage: string, on: boolean) =>
+    setForm({
+      ...form,
+      stages_enabled: on
+        ? [...stagesEnabled, stage]
+        : stagesEnabled.filter((s) => s !== stage),
+    });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Retrieval</CardTitle>
+        <CardDescription>
+          Whether the model is shown passages from these documents, and at which
+          stages.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+            />
+            Keep a knowledge base
+          </label>
+          <p className="text-xs text-muted-foreground">
+            Off means documents are stored and searchable here, and nothing
+            more.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={form.retrieval_enabled}
+              disabled={!form.enabled}
+              onChange={(e) =>
+                setForm({ ...form, retrieval_enabled: e.target.checked })
+              }
+            />
+            Show passages to the model
+          </label>
+          <p className="text-xs text-muted-foreground">
+            Retrieved passages are labelled as local practice and are never
+            usable as a citation. Every call records which passages it saw.
+          </p>
+        </div>
+
+        <fieldset className="space-y-3" disabled={!form.enabled || !form.retrieval_enabled}>
+          <legend className="text-sm font-medium">Stages</legend>
+          {STAGES.map((stage) => (
+            <label key={stage.value} className="flex gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={stagesEnabled.includes(stage.value)}
+                onChange={(e) => toggleStage(stage.value, e.target.checked)}
+              />
+              <span>
+                {stage.label}
+                <span className="block text-xs text-muted-foreground">
+                  {stage.note}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+
+        <div className="space-y-2">
+          <Label htmlFor="kb-top-k">Passages per check</Label>
+          <input
+            id="kb-top-k"
+            type="number"
+            min={0}
+            max={10}
+            value={form.top_k}
+            onChange={(e) => setForm({ ...form, top_k: Number(e.target.value) })}
+            className="h-9 w-24 rounded-md border border-border bg-background px-2 text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            At most this many passages, and only those clearing the similarity
+            floor. <b>0 shows none</b>, which is another way to switch
+            retrieval off without losing the stage selection.
+          </p>
+        </div>
+
+        <Button
+          disabled={mut.isPending}
+          onClick={() =>
+            mut.mutate(form, {
+              onSuccess: () => toast.success("Retrieval settings saved."),
+              onError: (err) =>
+                toast.error(err instanceof Error ? err.message : "Save failed"),
+            })
+          }
+        >
+          {mut.isPending ? "Saving…" : "Save"}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 function UploadForm() {
   const upload = useUploadKBDocument();
+  const importBundle = useImportKBBundle();
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState("sop");
@@ -208,9 +378,14 @@ function UploadForm() {
           <input
             id="kb-file"
             type="file"
+            accept=".pdf,.docx,.md,.markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             className="text-sm"
           />
+          <p className="text-xs text-muted-foreground">
+            PDF, Word (.docx) or Markdown (.md). To restore work already done
+            elsewhere, use the box below instead.
+          </p>
         </div>
 
         <Button
@@ -219,6 +394,39 @@ function UploadForm() {
         >
           {upload.isPending ? "Uploading…" : "Upload"}
         </Button>
+
+        <div className="space-y-2 border-t border-border pt-5">
+          <Label htmlFor="kb-bundle">Restore an exported ingest</Label>
+          <input
+            id="kb-bundle"
+            type="file"
+            accept=".gz,.json,application/gzip,application/json"
+            className="block text-sm"
+            disabled={importBundle.isPending}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              importBundle.mutate(f, {
+                onSuccess: (d) =>
+                  toast.success(
+                    `Restored "${d.title}" — ${d.chunk_count} passages, ${d.embedded_count} already indexed.`,
+                  ),
+                onError: (err) =>
+                  toast.error(
+                    err instanceof Error ? err.message : "Import failed",
+                  ),
+              });
+              e.target.value = "";
+            }}
+          />
+          <p className="text-xs text-muted-foreground">
+            A <code>.kbbundle.json.gz</code> exported from another install.
+            Restoring skips parsing, de-identification and indexing entirely —
+            for a full policy manual that is several hundred model calls and a
+            couple of hours saved. Bundles from a different search model are
+            refused, because vectors from two models are not comparable.
+          </p>
+        </div>
       </CardContent>
     </Card>
   );
@@ -248,6 +456,37 @@ function DocumentRow({ doc }: { doc: KBDocumentOut }) {
       </div>
       <StatusPill status={doc.parse_status} />
       <StatusPill status={doc.deid_status} />
+      {/* Plain links, not fetch(): the browser handles Content-Disposition
+          itself, so a 200 MB SOP never has to sit in a JS blob first. */}
+      <a
+        className="text-sm underline underline-offset-4 hover:no-underline"
+        href={`/api/admin/kb/documents/${doc.id}/download`}
+        download
+      >
+        Download
+      </a>
+      {doc.chunk_count > 0 && (
+        <a
+          className="text-sm underline underline-offset-4 hover:no-underline"
+          href={`/api/admin/kb/documents/${doc.id}/bundle`}
+          download
+          title="The finished ingest — chunks, vectors and the source file — so another install can restore it without re-processing"
+        >
+          Export bundle
+        </a>
+      )}
+      {/* Only once de-identification has actually written its output — the
+          endpoint 404s before that, and a dead link is worse than no link. */}
+      {["done", "needs_human_review"].includes(doc.deid_status) && (
+        <a
+          className="text-xs text-muted-foreground underline underline-offset-4 hover:no-underline"
+          href={`/api/admin/kb/documents/${doc.id}/download?variant=deidentified`}
+          download
+          title="The scrubbed text that is actually eligible to reach a model"
+        >
+          de-identified text
+        </a>
+      )}
       <Button
         size="sm"
         variant="ghost"
@@ -344,13 +583,14 @@ export default function KnowledgeBaseTab() {
           Passages from these documents are shown to the model alongside the
           pinned federal regulation, clearly labelled as this institution's own
           practice. They can never be cited as a CFR section, and they never
-          override the regulation. Retrieval is available to review checks and
-          drafting only — never to the jurisdictional gates, where the question
-          is what federal law says rather than what this office usually does.
+          override the regulation. Retrieval is available at every stage you
+          switch on below; widening where local context is visible does not
+          widen what it is allowed to be.
         </p>
       </div>
 
       <CapabilityBanner />
+      <RetrievalControls />
       <UploadForm />
 
       <Card>

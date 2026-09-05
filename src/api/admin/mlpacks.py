@@ -24,7 +24,7 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_system_admin
 from db.session import SessionLocal, get_session
 from mlpacks.catalog import get_spec
 from mlpacks.models import PackState
@@ -37,7 +37,10 @@ from mlpacks.store import (
     state_for,
 )
 
-router = APIRouter(tags=["admin-mlpacks"])
+router = APIRouter(
+    tags=["admin-mlpacks"],
+    dependencies=[Depends(require_system_admin())],
+)
 
 
 def _require_spec(pack_id: str):
@@ -48,9 +51,7 @@ def _require_spec(pack_id: str):
 
 
 @router.get("/mlpacks", response_model=list[PackState])
-def list_packs(
-    _: Annotated[AuthUser, Depends(require_admin)],
-) -> list[PackState]:
+def list_packs() -> list[PackState]:
     return list_states()
 
 
@@ -72,7 +73,7 @@ def _bg_install(pack_id: str) -> None:
 def install_url(
     pack_id: str,
     background_tasks: BackgroundTasks,
-    user: Annotated[AuthUser, Depends(require_admin)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
     session: Session = Depends(get_session),
 ) -> PackState:
     spec = _require_spec(pack_id)
@@ -86,6 +87,7 @@ def install_url(
     record_event(
         event_type="mlpack.install_started",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"pack": pack_id, "source": "url"},
         session=session,
     )
@@ -97,7 +99,7 @@ def install_url(
 @router.post("/mlpacks/{pack_id}/install-file", response_model=PackState)
 async def install_file(
     pack_id: str,
-    user: Annotated[AuthUser, Depends(require_admin)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
     file: UploadFile = File(...),
     session: Session = Depends(get_session),
 ) -> PackState:
@@ -116,6 +118,7 @@ async def install_file(
     record_event(
         event_type="mlpack.installed",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"pack": pack_id, "source": "file"},
         session=session,
     )
@@ -126,7 +129,7 @@ async def install_file(
 @router.delete("/mlpacks/{pack_id}", response_model=PackState)
 def delete_pack(
     pack_id: str,
-    user: Annotated[AuthUser, Depends(require_admin)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
     session: Session = Depends(get_session),
 ) -> PackState:
     spec = _require_spec(pack_id)
@@ -134,6 +137,7 @@ def delete_pack(
     record_event(
         event_type="mlpack.removed",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"pack": pack_id},
         session=session,
     )

@@ -1,4 +1,4 @@
-# IRB Explorer — on-prem compose stack.
+# VIA — on-prem compose stack.
 #
 # Services:
 #   caddy       — TLS termination + reverse proxy to app. Lets Encrypt by

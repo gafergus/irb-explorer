@@ -45,10 +45,16 @@ class Settings(BaseSettings):
     # below; kept only as the fallback auth_mode resolves from when unset.
     auth_enabled: bool = Field(default=True)
 
-    # Explicit auth mode. "oidc" is the bearer-token flow (server deploys),
-    # "local" is username/password + session cookie (desktop app), "disabled"
-    # is the stub dev-user bypass (make dev / tests). When unset, resolves
-    # from auth_enabled for back-compat: True -> "oidc", False -> "disabled".
+    # Deployment shape, NOT "how is a request authenticated" — that question
+    # now has exactly one answer, `AuthSettings.provider`, read through the
+    # provider seam (see src/auth/dependency.py::get_current_user, which used
+    # to branch on this and no longer does). Two things still depend on it:
+    # "disabled" is the stub dev-user bypass (make dev / tests), and "local"
+    # is how the process says it is the packaged desktop app — which is what
+    # mounts /setup and /api/desktop/* (src/app.py) and what makes the
+    # Anthropic-key controls appear in Admin -> Environment. Neither is a
+    # statement about credentials. When unset, resolves from auth_enabled for
+    # back-compat: True -> "oidc", False -> "disabled".
     auth_mode: AuthMode | None = Field(default=None)
 
     # On first OIDC sign-in matching this email, the user is auto-promoted
@@ -93,13 +99,27 @@ class Settings(BaseSettings):
     # In dev the React app runs on Vite at :5173 and proxies /api to :8000.
     serve_frontend: bool = Field(default=False)
 
-    # Feature flag for the /admin/brand wizard. All mutating brand routes
-    # also require the admin role (require_admin) regardless of this flag —
-    # this only controls whether the wizard is present at all.
+    # Feature flag for the /admin/brand wizard. The wizard router also
+    # requires a system admin (require_system_admin) regardless of this
+    # flag — this only controls whether the wizard is present at all, and is
+    # checked first so a disabled wizard is a 404 rather than a 403.
     brand_admin_enabled: bool = False
+
+    # Opt-in for the mock identity provider — the demo IdP with its own
+    # directory, its own database, and no app auth in front of the endpoints
+    # that mint directory users. `AuthSettings.provider` defaults to "mock"
+    # because mock-OIDC IS the demo default; this flag is what stops an
+    # install from reaching that path by omission. Without it,
+    # `active_provider()` falls back to "local" (the offline desktop
+    # credential) and `create_app` does not mount the mock IdP at all. A demo
+    # sets one variable; a customer deployment cannot arrive there by not
+    # configuring anything. Same shape as `brand_admin_enabled` above.
+    mock_idp_enabled: bool = False
 
     @property
     def resolved_auth_mode(self) -> AuthMode:
+        """Deployment shape. "oidc" here means only "not the desktop app and
+        not auth-disabled" — it does not select a credential type."""
         if self.auth_mode is not None:
             return self.auth_mode
         return "oidc" if self.auth_enabled else "disabled"

@@ -26,11 +26,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import AuthUser, get_current_user, require_module_admin
+from auth.roles import Module
 from db.models import Document, Study, Submission
 from db.session import get_session
 
-router = APIRouter(prefix="/documents")
+router = APIRouter(
+    prefix="/documents",
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+)
 
 
 class RemovedDocumentOut(BaseModel):
@@ -45,6 +49,10 @@ class RemovedDocumentOut(BaseModel):
     created_at: datetime
     removed_at: datetime
     removed_by_user_id: str | None
+    #: The attribution snapshot taken when the document was removed. The
+    #: screen shows this; the id is kept beside it because it is what the
+    #: audit trail joins on, and because a name is not unique.
+    removed_by_name: str | None
     removed_reason: str | None
     #: Set once the retention sweeper has purged the blobs. Restoring such a
     #: document restores the record, not the file — say so rather than
@@ -64,7 +72,6 @@ def _rows(session: Session):
 
 @router.get("/removed", response_model=list[RemovedDocumentOut])
 def list_removed(
-    _user: Annotated[AuthUser, Depends(require_admin)],
     session: Session = Depends(get_session),
 ) -> list[RemovedDocumentOut]:
     """Every removed document, newest removal first."""
@@ -79,6 +86,7 @@ def list_removed(
             created_at=doc.created_at,
             removed_at=doc.removed_at,
             removed_by_user_id=doc.removed_by_user_id,
+            removed_by_name=doc.removed_by_name,
             removed_reason=doc.removed_reason,
             retention_purged_at=doc.retention_purged_at,
         )
@@ -89,7 +97,7 @@ def list_removed(
 @router.post("/{document_id}/restore", response_model=RemovedDocumentOut)
 def restore(
     document_id: str,
-    user: Annotated[AuthUser, Depends(require_admin)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
     session: Session = Depends(get_session),
 ) -> RemovedDocumentOut:
     """Put a removed document back on its study.
@@ -109,10 +117,12 @@ def restore(
     was_removed_at = doc.removed_at
     doc.removed_at = None
     doc.removed_by_user_id = None
+    doc.removed_by_name = None
     doc.removed_reason = None
     record_event(
         event_type="admin.document_restored",
         user_id=user.id,
+        user_id_fk=user.id,
         submission_id=doc.submission_id,
         payload={
             "document_id": doc.id,
@@ -138,6 +148,7 @@ def restore(
         created_at=doc.created_at,
         removed_at=was_removed_at,
         removed_by_user_id=None,
+        removed_by_name=None,
         removed_reason=None,
         retention_purged_at=doc.retention_purged_at,
     )

@@ -239,6 +239,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/settings/kb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Kb Settings */
+        get: operations["get_kb_settings_api_admin_settings_kb_get"];
+        /** Put Kb Settings */
+        put: operations["put_kb_settings_api_admin_settings_kb_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -2986,6 +3004,79 @@ export interface components {
             injected_block: string;
         };
         /**
+         * KBSettings
+         * @description Institution knowledge base and retrieval.
+         *
+         *     ``stages_enabled`` defaults **empty** — content may exist without being
+         *     injected anywhere. Turning retrieval on for a stage is a deliberate act,
+         *     not something that happens because an admin uploaded a file.
+         *
+         *     This class used to say Stage 2 must never be enabled, on the grounds that
+         *     "is this research under §46.102(l)?" is a federal-definition question where
+         *     local precedent becomes a regulatory conclusion. **The SME overruled that on
+         *     2026-08-15 (ask 6.1): the knowledge base is open at every stage.**
+         *     ``kb.retrieve.RETRIEVABLE_STAGES`` is the live list and
+         *     ``FORBIDDEN_STAGES`` is now empty — kept as an enforcement point rather
+         *     than deleted, so restoring a refusal is a one-line change there.
+         *
+         *     What did not change is what a retrieved chunk is allowed to BE: never a
+         *     citation, never evidence. Widening where local context is visible does not
+         *     widen its authority. See ``kb/__init__.py``.
+         *
+         *     ``embedding_backend`` keeps the remote seam visible without shipping it;
+         *     ``kb.embed`` implements ``local_pack`` only. See that module for why.
+         */
+        KBSettings: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Retrieval Enabled
+             * @default false
+             */
+            retrieval_enabled: boolean;
+            /** Stages Enabled */
+            stages_enabled?: string[];
+            /**
+             * Top K
+             * @default 4
+             */
+            top_k: number;
+            /**
+             * Min Score
+             * @default 0.35
+             */
+            min_score: number;
+            /**
+             * Max Context Chars
+             * @default 6000
+             */
+            max_context_chars: number;
+            /**
+             * Embedding Backend
+             * @default local_pack
+             * @enum {string}
+             */
+            embedding_backend: "local_pack" | "remote";
+            /**
+             * Embedding Model
+             * @default bge-small-en-v1.5
+             */
+            embedding_model: string;
+            /**
+             * Max Chunk Chars
+             * @default 2000
+             */
+            max_chunk_chars: number;
+            /**
+             * Min Chunk Chars
+             * @default 200
+             */
+            min_chunk_chars: number;
+        };
+        /**
          * LLMSettings
          * @description Default LLM provider + model used by the gateway.
          *
@@ -3244,6 +3335,8 @@ export interface components {
             removed_at: string;
             /** Removed By User Id */
             removed_by_user_id: string | null;
+            /** Removed By Name */
+            removed_by_name: string | null;
             /** Removed Reason */
             removed_reason: string | null;
             /** Retention Purged At */
@@ -3939,29 +4032,20 @@ export interface components {
         };
         /**
          * UserRole
-         * @description Who a person is in this system.
+         * @description Legacy column, retained only so migration 0028 can read it.
          *
-         *     ``REVIEWER`` was added 2026-08-15. SME ask 4.3 Q2 asked whether the
-         *     software should grow a subject-matter reviewer role distinct from system
-         *     administrator, and answered "Yes." Until then the person who administers
-         *     the software was also the person who decided what the system was taught,
-         *     how letters read, and which of the institution's documents it may consult
-         *     — at an IRB those are not the same person.
+         *     Live authorization is `user_module_roles` (see `auth/roles.py`).
+         *     `reviewer` was retired 2026-09-03 — the reversal and its consequence
+         *     are recorded in `tests/auth/test_reviewer_role_retired.py`.
          *
-         *     The role's owner is stated generally, not per-institution: "generally, the
-         *     IRB director or designee should be approving a teaching example."
-         *
-         *     What this role does NOT do: enforce separation of duties. Ask 4.3 Q3 asked
-         *     whether an analyst may approve their own proposed example and answered
-         *     "Analyst can approve it themselves." So `reviewer` gates WHO may change
-         *     shared content, not whether the same person may both propose and approve.
-         *
-         *     Ask 8.4 settled the other end: admin stays one undivided role ("No need
-         *     for finer roles"), held by both the IRB Director and an IT security
-         *     officer. `reviewer` is the one new tier, and that is the end of it.
+         *     Hand-corrected 2026-09-05 rather than regenerated: `npm run gen:api`
+         *     needs a running backend on :8000 and rewrites the whole file, and this
+         *     branch's only backend enum change is this one. The next full `gen:api`
+         *     must produce exactly these two members — if it does not, the backend
+         *     enum is what to fix.
          * @enum {string}
          */
-        UserRole: "user" | "reviewer" | "admin";
+        UserRole: "user" | "admin";
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -4586,6 +4670,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeedbackSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_kb_settings_api_admin_settings_kb_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_kb_settings_api_admin_settings_kb_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KBSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBSettings"];
                 };
             };
             /** @description Validation Error */

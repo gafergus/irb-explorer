@@ -17,8 +17,15 @@ does". Trust in retrieval comes from being able to look at it.
 
 from __future__ import annotations
 
+import base64
+import gzip
+import hashlib
+import json
+import logging
 from datetime import datetime
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -27,14 +34,17 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Response,
     UploadFile,
 )
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
-from auth.dependency import AuthUser, get_current_user
+from auth.dependency import AuthUser, get_current_user, require_module_admin
+from auth.roles import Module
 from db.models import (
     INGESTIBLE_KB_KINDS,
     KBChunk,
@@ -42,13 +52,19 @@ from db.models import (
     KBDocumentKind,
 )
 from db.session import get_session
-from ingest.storage import write_kb_original
-from kb.embed import embedding_capability
+from ingest.storage import read_bytes, read_text, write_kb_original
+from kb.embed import EMBEDDING_MODEL_NAME, embedding_capability
 from kb.index import invalidate_index
 from kb.ingest import ingest_kb_document, reindex_all
 from kb.retrieve import render_kb_block, retrieve
 
-router = APIRouter(prefix="/kb", tags=["admin", "kb"])
+log = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/kb",
+    tags=["admin", "kb"],
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+)
 
 
 # --- schemas ----------------------------------------------------------------
@@ -197,6 +213,7 @@ def upload_document(
         filename=file.filename or "document",
         original_path="",
         uploaded_by=user.id,
+        uploaded_by_name=actor_display_name(session, user.id),
         effective_date=(
             datetime.fromisoformat(effective_date) if effective_date else None
         ),
@@ -207,6 +224,7 @@ def upload_document(
     record_event(
         event_type="kb.uploaded",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"kb_document_id": doc.id, "kind": doc.kind},
         session=session,
     )
@@ -278,6 +296,7 @@ def supersede_document(
     record_event(
         event_type="kb.superseded",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"kb_document_id": doc.id, "superseded_by_id": replacement.id},
         session=session,
     )
@@ -298,6 +317,7 @@ def delete_document(
     record_event(
         event_type="kb.deleted",
         user_id=user.email,
+        user_id_fk=user.id,
         payload={"kb_document_id": document_id},
         session=session,
     )
@@ -367,7 +387,11 @@ __all__ = ["router"]
 
 # --- "prove exactly what the model saw" -------------------------------------
 
-_context_router = APIRouter(prefix="/llm-calls", tags=["admin", "kb"])
+_context_router = APIRouter(
+    prefix="/llm-calls",
+    tags=["admin", "kb"],
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+)
 
 
 class ResolvedSection(BaseModel):
@@ -487,3 +511,411 @@ def call_context(
 
 context_router = _context_router
 __all__ = ["context_router", "router"]
+
+
+# --- download ---------------------------------------------------------------
+#
+# Upload was one-way. An admin could add an SOP, browse its chunks, supersede
+# it and delete it — but never get the file back. For a store whose purpose is
+# institutional record-keeping that is a real gap: "which version of the SOP
+# was loaded in May?" had no answer through the product, and on an S3 backend
+# no answer at all short of console access.
+#
+# Two variants, because they answer different questions. `original` is what the
+# institution handed us, byte for byte. `deidentified` is the text that was
+# actually eligible to reach a model — served as .txt, because the redaction
+# happens after parsing and there is no way back to a PDF. Returning the
+# original under a "de-identified" label would misrepresent what was scrubbed,
+# so that path serves text or nothing.
+
+#: Extension → media type. Anything unlisted downloads as a binary blob, which
+#: is correct rather than a guess.
+_MEDIA_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".docx": (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ),
+    ".doc": "application/msword",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".rtf": "application/rtf",
+}
+
+
+def _deidentified_text(raw: str) -> str:
+    """Render the stored de-identification blob as readable text.
+
+    ``kb.ingest`` writes ``{"sections": [{heading, page, redacted_text}], ...}``.
+    Anything else is served as-is rather than dropped — a blob this function
+    cannot parse is still the honest answer to "what did the model see".
+    """
+    try:
+        blob = json.loads(raw)
+    except ValueError:
+        return raw
+    sections = blob.get("sections")
+    if not isinstance(sections, list):
+        return raw
+    parts: list[str] = []
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        heading = section.get("heading")
+        page = section.get("page")
+        if heading:
+            parts.append(f"## {heading}" + (f"  (p. {page})" if page else ""))
+        text = section.get("redacted_text") or ""
+        if text:
+            parts.append(text)
+    return "\n\n".join(parts) if parts else raw
+
+
+@router.get("/documents/{document_id}/download")
+def download_document(
+    document_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    variant: Literal["original", "deidentified"] = "original",
+) -> Response:
+    """Return a knowledge-base document as a file.
+
+    Audit-logged like every other egress from the record: an SOP leaving the
+    system is the same class of event as an audit-trail export.
+    """
+    doc = session.get(KBDocument, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document not found")
+
+    if variant == "deidentified":
+        if not doc.deidentified_path:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "this document has not been de-identified yet; "
+                    "download the original instead"
+                ),
+            )
+        body = _deidentified_text(read_text(doc.deidentified_path)).encode("utf-8")
+        media_type = "text/plain; charset=utf-8"
+        filename = f"{Path(doc.filename).stem}.deidentified.txt"
+    else:
+        body = read_bytes(doc.original_path)
+        media_type = _MEDIA_TYPES.get(
+            Path(doc.filename).suffix.lower(), "application/octet-stream"
+        )
+        filename = doc.filename
+
+    record_event(
+        event_type="kb.downloaded",
+        user_id=user.email,
+        user_id_fk=user.id,
+        payload={
+            "kb_document_id": doc.id,
+            "variant": variant,
+            "byte_count": len(body),
+        },
+        session=session,
+    )
+    session.commit()
+
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={
+            # RFC 6266: the plain filename for old clients, filename* for
+            # anything non-ASCII (institution names are not all Latin-1).
+            "Content-Disposition": (
+                f'attachment; filename="{filename}"; '
+                f"filename*=UTF-8''{quote(filename)}"
+            )
+        },
+    )
+
+
+# --- ingest bundles: export the expensive part, import it for free -----------
+#
+# Ingesting a real policy manual is not cheap. Tulane's 374-page HRPP SOPs
+# parse into 608 sections, and de-identification runs one LLM call per section
+# (see kb/ingest.py for why there is no "SOPs aren't PHI" shortcut). That is
+# ~600 calls and a couple of hours — repeated on every machine that needs the
+# same byte-identical document.
+#
+# A bundle is that finished work, portable: de-identified chunks, their
+# embeddings, and the original file. Import restores the document with no
+# parse, no de-identification and no embedding.
+#
+# The two refusals are the interesting part.
+#
+# Vectors from two embedding models share a coordinate space only by accident,
+# so a bundle built with a different model is rejected rather than imported —
+# the failure it would otherwise cause is silent and awful: retrieval that
+# still returns four passages, ranked by nothing.
+#
+# And every chunk carries the content_sha256 that llm_calls.kb_chunks_referenced
+# pins. That hash is what lets a reviewer prove what the model saw. If imported
+# text does not hash to its recorded value the provenance claim is already
+# broken, so the import fails instead of accepting text it cannot vouch for.
+
+#: Bundle format version. Bump when the on-disk shape changes incompatibly.
+KB_BUNDLE_VERSION = 1
+
+
+class KBBundleImported(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    title: str
+    chunk_count: int
+    embedded_count: int
+    parse_status: str
+    deid_status: str
+
+
+@router.get("/documents/{document_id}/bundle")
+def export_bundle(
+    document_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
+) -> Response:
+    """Download a finished ingest as one gzipped JSON file."""
+    doc = session.get(KBDocument, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document not found")
+
+    chunks = (
+        session.query(KBChunk)
+        .filter_by(kb_document_id=doc.id)
+        .order_by(KBChunk.seq)
+        .all()
+    )
+    models = {c.embedding_model for c in chunks if c.embedding_model}
+    if len(models) > 1:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "this document's chunks were embedded by more than one model "
+                f"({sorted(models)}); re-index it before exporting"
+            ),
+        )
+
+    original_b64 = ""
+    if doc.original_path:
+        try:
+            original_b64 = base64.b64encode(read_bytes(doc.original_path)).decode()
+        except (OSError, ValueError):
+            # A purged or missing blob must not block export of the expensive
+            # part. The bundle simply imports without a downloadable original.
+            log.warning("kb bundle: original unreadable for %s", doc.id)
+
+    payload = {
+        "bundle_version": KB_BUNDLE_VERSION,
+        "embedding_model": next(iter(models), None),
+        "exported_at": datetime.utcnow().isoformat(),
+        "document": {
+            "title": doc.title,
+            "kind": doc.kind,
+            "filename": doc.filename,
+            "effective_date": (
+                doc.effective_date.isoformat() if doc.effective_date else None
+            ),
+            "parse_status": doc.parse_status,
+            "deid_status": doc.deid_status,
+        },
+        "original_b64": original_b64,
+        "chunks": [
+            {
+                "seq": c.seq,
+                "heading": c.heading,
+                "page": c.page,
+                "text": c.text,
+                "content_sha256": c.content_sha256,
+                "char_count": c.char_count,
+                "embedding": (
+                    base64.b64encode(c.embedding).decode() if c.embedding else None
+                ),
+                "embedding_dim": c.embedding_dim,
+                "embedding_model": c.embedding_model,
+                "embedding_model_version": c.embedding_model_version,
+            }
+            for c in chunks
+        ],
+    }
+    body = gzip.compress(json.dumps(payload).encode("utf-8"))
+
+    record_event(
+        event_type="kb.bundle_exported",
+        user_id=user.email,
+        user_id_fk=user.id,
+        payload={
+            "kb_document_id": doc.id,
+            "chunk_count": len(chunks),
+            "byte_count": len(body),
+        },
+        session=session,
+    )
+    session.commit()
+
+    filename = f"{Path(doc.filename).stem}.kbbundle.json.gz"
+    return Response(
+        content=body,
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{filename}"; '
+                f"filename*=UTF-8''{quote(filename)}"
+            )
+        },
+    )
+
+
+@router.post("/documents/import", status_code=201, response_model=KBBundleImported)
+def import_bundle(
+    session: Annotated[Session, Depends(get_session)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    file: Annotated[UploadFile, File()],
+) -> KBBundleImported:
+    """Restore a bundle produced by ``GET .../bundle``. No re-ingest."""
+    raw = file.file.read()
+    if not raw:
+        raise HTTPException(status_code=422, detail="empty upload")
+
+    # Gzipped or not — take it either way.
+    #
+    # Requiring gzip looked free and was not. Safari decompresses .gz on
+    # download, and several mail clients and transfer tools do the same, so the
+    # file a colleague actually receives is often plain `…kbbundle.json`, which
+    # the import then refused for no reason the user could act on. The
+    # compression was never earning much either: 4.7 MB against 7.2 MB on the
+    # Tulane manual, because the bulk of a bundle is base64 and base64 does not
+    # compress.
+    if raw[:2] == b"\x1f\x8b":  # gzip magic number
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"this file looks gzipped but could not be opened: {exc}",
+            ) from exc
+    try:
+        payload = json.loads(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "This is not a knowledge-base bundle. A bundle is the finished "
+                "work exported from another install, named like "
+                "'<name>.kbbundle.json.gz' (or .json). To add a source "
+                "document such as a PDF or Word file, use Upload above "
+                f"instead. ({exc})"
+            ),
+        ) from exc
+
+    if payload.get("bundle_version") != KB_BUNDLE_VERSION:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"bundle version {payload.get('bundle_version')!r} is not "
+                f"supported (this build reads version {KB_BUNDLE_VERSION})"
+            ),
+        )
+
+    bundle_model = payload.get("embedding_model")
+    if bundle_model and bundle_model != EMBEDDING_MODEL_NAME:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"bundle was embedded with {bundle_model!r} but this install "
+                f"uses {EMBEDDING_MODEL_NAME!r}. Vectors from different "
+                "embedding models are not comparable; re-ingest the source "
+                "document instead."
+            ),
+        )
+
+    meta = payload.get("document") or {}
+    kind = meta.get("kind", KBDocumentKind.SOP.value)
+    if kind not in INGESTIBLE_KB_KINDS:
+        raise HTTPException(
+            status_code=422, detail=f"kind {kind!r} may not be imported"
+        )
+
+    chunks = payload.get("chunks") or []
+    for c in chunks:
+        text = c.get("text") or ""
+        expected = c.get("content_sha256")
+        if expected and hashlib.sha256(text.encode("utf-8")).hexdigest() != expected:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"chunk {c.get('seq')} does not match its recorded content "
+                    "hash; the bundle has been altered and its provenance "
+                    "cannot be shown"
+                ),
+            )
+
+    doc = KBDocument(
+        title=(meta.get("title") or "Imported document").strip(),
+        kind=kind,
+        filename=meta.get("filename") or "document",
+        original_path="",
+        uploaded_by=user.id,
+        uploaded_by_name=actor_display_name(session, user.id),
+        effective_date=(
+            datetime.fromisoformat(meta["effective_date"])
+            if meta.get("effective_date")
+            else None
+        ),
+        parse_status=meta.get("parse_status") or "done",
+        deid_status=meta.get("deid_status") or "done",
+    )
+    session.add(doc)
+    session.flush()
+
+    if payload.get("original_b64"):
+        doc.original_path = write_kb_original(
+            doc.id, doc.filename, base64.b64decode(payload["original_b64"])
+        )
+
+    embedded = 0
+    for c in chunks:
+        blob = base64.b64decode(c["embedding"]) if c.get("embedding") else None
+        if blob:
+            embedded += 1
+        session.add(
+            KBChunk(
+                kb_document_id=doc.id,
+                seq=c["seq"],
+                heading=c.get("heading"),
+                page=c.get("page"),
+                text=c.get("text") or "",
+                content_sha256=c.get("content_sha256") or "",
+                char_count=c.get("char_count") or len(c.get("text") or ""),
+                embedding=blob,
+                embedding_dim=c.get("embedding_dim"),
+                embedding_model=c.get("embedding_model"),
+                embedding_model_version=c.get("embedding_model_version"),
+            )
+        )
+
+    record_event(
+        event_type="kb.bundle_imported",
+        user_id=user.email,
+        user_id_fk=user.id,
+        payload={
+            "kb_document_id": doc.id,
+            "chunk_count": len(chunks),
+            "embedded_count": embedded,
+        },
+        session=session,
+    )
+    session.commit()
+    # New vectors are in play; the cached index would otherwise miss them.
+    invalidate_index()
+    session.refresh(doc)
+    return KBBundleImported(
+        id=doc.id,
+        title=doc.title,
+        chunk_count=len(chunks),
+        embedded_count=embedded,
+        parse_status=doc.parse_status,
+        deid_status=doc.deid_status,
+    )

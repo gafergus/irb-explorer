@@ -304,7 +304,7 @@ def disposition_finding(
     """Record the analyst's HITL disposition on one Stage 4 finding.
 
     `user_id` on the audit events is the analyst's email; `user_id_fk` is the
-    `users.id` FK stored on the finding row. The decisions module only flushes
+    `users.id` stored (with the analyst's name) on the finding row. The decisions module only flushes
     — this endpoint commits (which also persists any review-stage completion
     triggered by dispositioning the last finding).
     """
@@ -438,6 +438,7 @@ def draft_clarification_letter(
         event_type="review.clarification_letter_drafted",
         submission_id=submission_id,
         user_id=user.id,
+        user_id_fk=user.id,
         payload={
             "letter_id": letter.id,
             "template_id": letter.template_id,
@@ -487,6 +488,7 @@ def confirm_clarification_letter(
         event_type="review.clarification_letter_confirmed",
         submission_id=submission_id,
         user_id=user.id,
+        user_id_fk=user.id,
         payload={
             "letter_id": letter.id,
             "question_count": len(letter.finding_ids),

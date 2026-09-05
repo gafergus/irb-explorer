@@ -20,13 +20,35 @@ export type LLMProvider =
 
 export type UserRole = "user" | "admin";
 
+/** A product module, and the role someone holds inside it. Role is no longer
+ * a property of a person: an analyst on IRB Review has no standing in
+ * Consent unless somebody granted it. See src/auth/roles.py. */
+export type Module = "irb_review" | "consent";
+export type ModuleRole = "admin" | "analyst";
+
+/** The whole `/api/admin/settings/auth` group, including the two fields the
+ * Auth panel does not render.
+ *
+ * `provider` and `group_map` are here so the panel ROUND-TRIPS them. The
+ * form GETs this object, edits the issuer, and PUTs it back; a field missing
+ * from this interface is a field missing from that body, and the server
+ * fills an absent field with its Pydantic default — which for `provider` is
+ * `"mock"` and for `group_map` is `{}`. Saving the issuer would therefore
+ * have switched an OIDC install to the demo provider and deleted every
+ * directory mapping. Both fields are now also authorization-relevant
+ * (`_authorize_identity_change` / `_authorize_group_map_change`), so the same
+ * omission would additionally read as an unauthorized change and 403.
+ *
+ * `admin_emails` was here and is gone: nothing on the server ever read it.
+ * See `src/settings/models.py::AuthSettings`. */
 export interface AuthSettings {
   mode: AuthMode;
   oidc_issuer: string | null;
   oidc_client_id: string | null;
   oidc_client_secret: string | null;
   allowed_email_pattern: string | null;
-  admin_emails: string[];
+  provider: AuthProvider;
+  group_map: Record<string, string>;
 }
 
 export interface StorageSettings {
@@ -51,13 +73,40 @@ export interface RetentionSettings {
 
 export interface AdminUser {
   id: string;
-  subject_id: string;
+  /** No `subject_id`. The server stopped returning the raw federated identity
+   * key to install admins (see `src/api/admin/users.py::UserOut`); nothing
+   * here ever read it. `id` is the app's own row id and is what the
+   * grant/revoke endpoints are addressed by. */
   email: string;
   display_name: string | null;
   institution: string | null;
   role: UserRole;
   created_at: string;
   last_login_at: string | null;
+  /** Real access, per module — what `PUT/DELETE
+   * /api/admin/users/{id}/modules/{module}` actually grant and revoke.
+   * `role` above is the retired column; this is the one the Users panel's
+   * grant/revoke controls read and write. */
+  module_roles: Partial<Record<Module, ModuleRole>>;
+}
+
+/** Mirrors `ModuleRoleResponse` — the body `PUT`/`DELETE
+ * /api/admin/users/{id}/modules/{module}` return. `role` is `null` on a
+ * successful revoke. */
+export interface ModuleRoleResponse {
+  user_id: string;
+  module: Module;
+  role: ModuleRole | null;
+}
+
+/** Mirrors `ProviderInfo` (`GET /api/auth/provider`) — what the sign-in
+ * screen asks before it renders, so a demo can never silently run a
+ * different door from the one that ships. */
+export type AuthProvider = "mock" | "oidc" | "local";
+
+export interface ProviderInfo {
+  provider: AuthProvider;
+  setup_required: boolean;
 }
 
 export interface CurrentUser {
@@ -66,7 +115,84 @@ export interface CurrentUser {
   email: string;
   display_name: string | null;
   institution: string | null;
-  role: UserRole;
+  module_roles: Partial<Record<Module, ModuleRole>>;
+  /** Administrator of the whole install (`system_admins`). A server-sent
+   *  field, never derived here from `module_roles` — deriving it is the bug
+   *  this tier replaced. */
+  is_system_admin: boolean;
+  /** Vendor elevation: a separate axis, time-limited, setup and diagnostics
+   *  only. Not a higher rung of `is_system_admin` and not implied by it. */
+  is_super_admin: boolean;
+}
+
+/** Administrator of the whole install — the server's `require_system_admin`.
+ *
+ * Read straight off the server's answer. It is deliberately NOT computed from
+ * `module_roles`: "admin of any module" is what `isInstallAdmin` used to mean
+ * here and what `is_install_admin` meant on the server, and it made
+ * administering one product look like administering the install. Holding
+ * `irb_review:admin` and `consent:admin` is still not this. */
+export function isSystemAdmin(user: CurrentUser): boolean {
+  return user.is_system_admin === true;
+}
+
+/** Admin of *something* — the old `isInstallAdmin`, under a name that says
+ * what it asks. Mirrors the server's `require_any_module_admin`, which gates
+ * exactly one surface: the Users screen, where a module admin staffs their
+ * own module.
+ *
+ * A system admin satisfies it too (the waterfall), so this is "may open the
+ * admin panel at all", not "may see everything in it". Which tabs are
+ * offered is `visibleTabs` in `AdminPage`, against both this and
+ * `isSystemAdmin`. */
+export function isAnyModuleAdmin(user: CurrentUser): boolean {
+  return (
+    isSystemAdmin(user) || Object.values(user.module_roles ?? {}).includes("admin")
+  );
+}
+
+// --- Vendor access (super-admin elevation) ----------------------------------
+
+/** The only lengths a grant may have — mirrors `src/api/admin/vendor.py`'s
+ * `_DURATIONS`. Not a free-text "how long": that argument is always won by
+ * whoever is in a hurry. */
+export type VendorGrantDuration = "1h" | "8h" | "7d";
+
+export interface VendorGrantRequest {
+  user_id: string;
+  reason: string;
+  duration: VendorGrantDuration;
+}
+
+/** Mirrors `GrantResponse`. The row IS the privilege — there is no separate
+ * boolean anywhere that could drift from it. */
+export interface VendorGrant {
+  id: string;
+  user_id: string;
+  granted_by: string;
+  /** The granter's name as it was when the grant was made (the attribution
+   * snapshot on the row). Prefer it over resolving `granted_by` against the
+   * users list: that join answers nothing once the account is deleted. */
+  granted_by_name: string | null;
+  reason: string;
+  granted_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  active: boolean;
+}
+
+/** Mirrors `SystemAdminOut` (`GET /api/admin/system-admins`). No
+ * `subject_id`: this list names the highest-value accounts on the install,
+ * and `sub` is the key an IdP swap aims at — the Users list stopped
+ * publishing it on 2026-09-04 for exactly that reason. */
+export interface SystemAdminRow {
+  user_id: string;
+  email: string;
+  display_name: string | null;
+  granted_by: string | null;
+  /** Attribution snapshot: who granted the tier, named. */
+  granted_by_name: string | null;
+  granted_at: string;
 }
 
 export interface EnvironmentState {

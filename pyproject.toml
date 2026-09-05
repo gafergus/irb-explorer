@@ -9,7 +9,7 @@ description = "IRB pre-review system: deterministic pipeline for protocol/applic
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Proprietary" }
-authors = [{ name = "IRB Explorer Team" }]
+authors = [{ name = "VIA Team" }]
 
 dependencies = [
     "fastapi>=0.115",
@@ -52,6 +52,17 @@ dependencies = [
     # went unnoticed because the arm64 dev venv has the dev extras installed;
     # the Intel release build (non-dev deps only) is what surfaced it.
     "reportlab>=4,<5",
+    # The desktop app's window. Same undeclared-but-present story as reportlab
+    # above: `src/desktop/main.py` does `import webview`, and it worked only
+    # because the build machine's venv happened to have it. A fresh clone would
+    # produce a .app that dies at launch, because PyInstaller cannot bundle a
+    # package that is not installed. Declared, not assumed.
+    #
+    # macOS gets WKWebView through the pyobjc deps pywebview pulls in itself.
+    # A Windows build needs the EdgeChromium/WebView2 backend, which needs
+    # pythonnet as well — deliberately NOT added here until there is a Windows
+    # build that has been run.
+    "pywebview>=5,<7",
 ]
 
 [project.optional-dependencies]
@@ -62,7 +73,7 @@ dev = [
     "ruff>=0.5",
     "mypy>=1.10",
     "moto[s3]>=5",
-    # Builds the macOS .app and .dmg (IRB Explorer.spec, scripts/build_*.sh).
+    # Builds the macOS .app and .dmg (VIA.spec, scripts/build_*.sh).
     # Declared rather than assumed: it was only ever present because a local
     # venv happened to have it, so a fresh clone could not cut a release, and
     # tests/desktop/test_spec_collects_dynamic_imports.py — which checks the

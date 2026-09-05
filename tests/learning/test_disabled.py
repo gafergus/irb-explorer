@@ -20,8 +20,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.admin import irb_router as admin_irb_router
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
+from auth.roles import Module, ModuleRole
 from db.models import CandidateKind, ElementType, UserRole
 from db.session import SessionLocal
 from learning import candidates as candidates_mod
@@ -60,12 +62,15 @@ def client() -> TestClient:
 
     app = FastAPI()
     app.include_router(admin_router)
+    # Removed documents are IRB Review's own surface and ride the sibling
+    # router — mount both, as the real app does.
+    app.include_router(admin_irb_router)
     app.dependency_overrides[get_current_user] = lambda: AuthUser(
         id="admin-1",
         subject_id="local:admin",
         email="reviewer@example.edu",
         display_name="Reviewer",
-        role=UserRole.ADMIN,
+        module_roles={Module.IRB_REVIEW: ModuleRole.ADMIN},
     )
     return TestClient(app)
 

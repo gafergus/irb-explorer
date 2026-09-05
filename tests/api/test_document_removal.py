@@ -23,10 +23,12 @@ from fastapi import FastAPI
 from sqlalchemy import select
 
 from api import studies as studies_module
+from api.admin import irb_router as admin_irb_router
 from api.admin import router as admin_router
 from app import create_app
 from auth.dependency import AuthUser, get_current_user
-from db.models import AuditEvent, Document, DeidStatus, UserRole
+from auth.roles import Module, ModuleRole
+from db.models import AuditEvent, Document, DeidStatus
 from db.session import SessionLocal
 
 
@@ -40,12 +42,15 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def admin_client() -> TestClient:
     app = FastAPI()
     app.include_router(admin_router)
+    # Removed documents are IRB Review's own surface and ride the sibling
+    # router — mount both, as the real app does.
+    app.include_router(admin_irb_router)
     app.dependency_overrides[get_current_user] = lambda: AuthUser(
         id="admin-1",
         subject_id="local:admin",
         email="admin@example.edu",
         display_name="Admin",
-        role=UserRole.ADMIN,
+        module_roles={Module.IRB_REVIEW: ModuleRole.ADMIN},
     )
     return TestClient(app)
 

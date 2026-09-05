@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ID="${SIGN_IDENTITY:-Developer ID Application: GLEN ALLEN FERGUSON (HP43XW323F)}"
-APP="${APP_PATH:-dist/IRB Explorer.app}"
+APP="${APP_PATH:-dist/VIA.app}"
 ENT="${ENTITLEMENTS:-entitlements.plist}"
 
 echo "identity: $ID"
@@ -46,7 +46,7 @@ find "$APP/Contents" -type f -perm +111 ! -name "*.dylib" ! -name "*.so" -print0
 
 echo "signing main executable + bundle (with entitlements)…"
 codesign --force --timestamp --options runtime --entitlements "$ENT" -s "$ID" \
-  "$APP/Contents/MacOS/IRB Explorer"
+  "$APP/Contents/MacOS/VIA"
 codesign --force --timestamp --options runtime --entitlements "$ENT" -s "$ID" "$APP"
 
 echo "verifying…"

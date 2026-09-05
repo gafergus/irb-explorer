@@ -60,7 +60,7 @@ Jordan Ellis
 
 ---
 
-*This determination letter was prepared by the IRB Explorer pre-review
+*This determination letter was prepared by the VIA pre-review
 system and confirmed by the named analyst. Submission `c527b436`
 was approved on June 15, 2026 under the Expedited
 pathway.*

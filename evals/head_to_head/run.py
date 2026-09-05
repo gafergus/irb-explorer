@@ -1,4 +1,4 @@
-"""Head-to-head runner: IRB Explorer vs raw Claude vs raw ChatGPT.
+"""Head-to-head runner: VIA vs raw Claude vs raw ChatGPT.
 
     # replay recorded calls — free, offline, what CI runs
     PYTHONPATH=src .venv/bin/python -m evals.head_to_head.run

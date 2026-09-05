@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Intel (x86_64) IRB Explorer .app on an Apple Silicon Mac via Rosetta.
+# Build the Intel (x86_64) VIA .app on an Apple Silicon Mac via Rosetta.
 #
 # Why a second venv: the normal .venv holds arm64-only native extensions (blis,
 # cffi, pydantic-core, …). An x86_64 bundle needs x86_64 wheels, so we build a
@@ -14,8 +14,8 @@
 #
 # After this succeeds, sign + notarize + dmg the result — the sign/notarize
 # scripts take APP_PATH:
-#   APP_PATH="dist-x86/IRB Explorer.app" bash scripts/sign_app.sh
-#   APP_PATH="dist-x86/IRB Explorer.app" bash scripts/notarize_app.sh
+#   APP_PATH="dist-x86/VIA.app" bash scripts/sign_app.sh
+#   APP_PATH="dist-x86/VIA.app" bash scripts/notarize_app.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -115,13 +115,13 @@ arch -x86_64 "$VENV/bin/python" -c "import PyInstaller" 2>/dev/null \
 
 echo "== 4/4  freeze x86_64 .app =="
 rm -rf build-x86 dist-x86
-IRB_TARGET_ARCH=x86_64 arch -x86_64 "$VENV/bin/pyinstaller" "IRB Explorer.spec" \
+IRB_TARGET_ARCH=x86_64 arch -x86_64 "$VENV/bin/pyinstaller" "VIA.spec" \
   --clean --noconfirm \
   --distpath dist-x86 --workpath build-x86
 
-APP="dist-x86/IRB Explorer.app"
+APP="dist-x86/VIA.app"
 echo
 echo "built: $APP"
-lipo -archs "$APP/Contents/MacOS/IRB Explorer" 2>/dev/null \
-  || file "$APP/Contents/MacOS/IRB Explorer"
+lipo -archs "$APP/Contents/MacOS/VIA" 2>/dev/null \
+  || file "$APP/Contents/MacOS/VIA"
 echo "BUILD_INTEL_DONE"

@@ -30,6 +30,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
 from db.models import (
     StageApplicability,
@@ -89,7 +90,8 @@ def decide_triage(
     and activates the review stage.
 
     `user_id` rides the audit events (free-form actor string);
-    `user_id_fk` is the `users.id` FK stored on the classification row.
+    `user_id_fk` is the `users.id` stored on the classification row, beside
+    the display-name snapshot taken here (see attribution.py).
 
     The caller owns the commit — this function only flushes, so the
     returned `TriageClassification` carries fresh state but nothing is
@@ -126,6 +128,7 @@ def decide_triage(
     row.analyst_action = action.value
     row.analyst_reason_code = reason_code
     row.analyst_user_id = user_id_fk
+    row.analyst_user_name = actor_display_name(session, user_id_fk)
     row.analyst_decided_at = now
 
     if submission is not None:
@@ -136,6 +139,7 @@ def decide_triage(
         event_type="triage.classified",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "review_type": review_type,
             "proposed_review_type": row.proposed_review_type,

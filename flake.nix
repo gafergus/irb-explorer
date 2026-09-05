@@ -1,5 +1,5 @@
 {
-  description = "IRB Explorer — IRB pre-review pipeline";
+  description = "VIA — Virtual IRB Assistant, an IRB pre-review pipeline";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";

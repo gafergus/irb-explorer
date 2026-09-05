@@ -1802,10 +1802,10 @@ def render_pdf(
         )
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
-        buffer, pagesize=letter, title="IRB Explorer — Audit Trail"
+        buffer, pagesize=letter, title="VIA — Audit Trail"
     )
     styles = getSampleStyleSheet()
-    story = [Paragraph("IRB Explorer — Audit Trail", styles["Title"])]
+    story = [Paragraph("VIA — Audit Trail", styles["Title"])]
 
     cover = "<br/>".join(
         f"<b>{k}</b>: {v}" for k, v in manifest.items() if v not in (None, {}, [])

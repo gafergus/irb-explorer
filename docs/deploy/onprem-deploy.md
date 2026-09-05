@@ -1,4 +1,4 @@
-# IRB Explorer — on-prem deploy runbook (v0.3)
+# VIA — on-prem deploy runbook (v0.3)
 
 Single Linux host. Docker + docker-compose. Outbound HTTPS to
 `api.anthropic.com` (or the institution's enterprise LLM gateway — see

@@ -20,12 +20,20 @@ import type {
   Facets,
   LLMSettings,
   MlPackState,
+  Module,
+  ModuleRole,
+  ModuleRoleResponse,
+  ProviderInfo,
   RetentionSettings,
   StorageSettings,
   Summary,
+  SystemAdminRow,
   TelemetrySettings,
-  UserRole,
+  VendorGrant,
+  VendorGrantRequest,
 } from "@/api/admin";
+import { isSystemAdmin } from "@/api/admin";
+import { readErrorDetail } from "@/api/client";
 
 const ADMIN = "/api/admin";
 const AUTH = "/api/auth";
@@ -38,10 +46,69 @@ async function jsonOrThrow<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** Like `jsonOrThrow`, but reads a FastAPI error body's `detail` out first.
+ *
+ * The module-role grant/revoke endpoints refuse with 409 in a sentence meant
+ * for a human ("irb_review would be left with no administrator.") — that is
+ * the point of `LastAdminError`, an institution's one warning that it is
+ * about to lock itself out of its own install. `jsonOrThrow` above throws
+ * the raw response body, which for a JSON error is the literal string
+ * `{"detail":"..."}` — exactly what a screen must NOT show in place of the
+ * sentence. `readErrorDetail` is the same parser `BrandSetupPage` and
+ * `SignInPage` already use for the same FastAPI error shape.
+ */
+async function jsonOrThrowDetailed<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const detail = readErrorDetail(body);
+    throw new Error(detail ?? `${res.status}: ${res.statusText}`);
+  }
+  return res.json() as Promise<T>;
+}
+
 export function useCurrentUser() {
   return useQuery({
     queryKey: ["auth", "me"],
     queryFn: async () => jsonOrThrow<CurrentUser>(await fetch(`${AUTH}/me`)),
+  });
+}
+
+/** What the sign-in screen asks before it renders: which door this is, and
+ * whether the first-run "create the first admin" door is still open. */
+export function useProviderInfo() {
+  return useQuery({
+    queryKey: ["auth", "provider"],
+    queryFn: async () =>
+      jsonOrThrow<ProviderInfo>(await fetch(`${AUTH}/provider`)),
+  });
+}
+
+export interface SetupRequest {
+  email: string;
+  password: string;
+  display_name?: string | null;
+}
+
+/** `POST /api/auth/setup` — mock provider, first run only; 404s permanently
+ * once any user exists. Creates the account in both the app's `users` table
+ * and the mock IdP's directory, sharing one subject id, so even the first
+ * admin walks the real sign-in flow rather than a shortcut around it. */
+export function useSetupFirstAdmin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: SetupRequest) => {
+      const res = await fetch(`${AUTH}/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(`${res.status}: ${text || res.statusText}`);
+      }
+      return res.json() as Promise<{ ok: boolean }>;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["auth", "provider"] }),
   });
 }
 
@@ -161,6 +228,219 @@ export function useUsers() {
   });
 }
 
+/** Both mutations below invalidate these two, on top of `["admin", "users"]`.
+ *
+ * `["auth", "me"]` is `useCurrentUser()`'s cache, which `isAnyModuleAdmin`
+ * reads to gate the admin panel itself; `["modules"]` is `useModules()`
+ * (`@/api/modules`), which is what nav is built from since it became server
+ * data. Both have to move, and for one reason: an admin who revokes their OWN
+ * module role would otherwise keep the nav item for that module (a link the
+ * server now refuses) and keep passing `isAnyModuleAdmin`, if it was their
+ * last admin grant, until an unrelated reload happened to refetch.
+ *
+ * Nav is server-driven precisely so it cannot lie about what a session can
+ * still reach — and a cached answer to a server question is the same lie,
+ * arriving later. Invalidating both is what makes the revoke take effect on
+ * screen at the moment it takes effect on the server. */
+const CURRENT_USER_KEY = ["auth", "me"];
+const MODULE_NAV_KEY = ["modules"];
+
+/** `PUT /api/admin/users/{id}/modules/{module}` — grant, or change, a
+ * person's role in one module. Refuses with 409 (surfaced as the server's
+ * own sentence — see `jsonOrThrowDetailed`) when the change would leave the
+ * module with no administrator. */
+export function useGrantModuleRole() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { userId: string; module: Module; role: ModuleRole }) =>
+      jsonOrThrowDetailed<ModuleRoleResponse>(
+        await fetch(`${ADMIN}/users/${body.userId}/modules/${body.module}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: body.role }),
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "users"] });
+      qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+      qc.invalidateQueries({ queryKey: MODULE_NAV_KEY });
+    },
+  });
+}
+
+/** `DELETE /api/admin/users/{id}/modules/{module}` — take the role away.
+ * Same 409 lockout guard as the grant above. */
+export function useRevokeModuleRole() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { userId: string; module: Module }) =>
+      jsonOrThrowDetailed<ModuleRoleResponse>(
+        await fetch(`${ADMIN}/users/${body.userId}/modules/${body.module}`, {
+          method: "DELETE",
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "users"] });
+      qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+      qc.invalidateQueries({ queryKey: MODULE_NAV_KEY });
+    },
+  });
+}
+
+// --- System administrators --------------------------------------------------
+
+const SYSTEM_ADMINS = `${ADMIN}/system-admins`;
+
+/** Who administers the whole install.
+ *
+ * `enabled` is the point: `GET /api/admin/system-admins` sits behind
+ * `require_system_admin`, and a module admin DOES reach the Users screen this
+ * is rendered on (`require_any_module_admin`). Asking unconditionally would
+ * 403 on every render for exactly the callers who are meant to be here, so
+ * the query only runs for someone who can read it — and `UsersPanel` hides
+ * the column rather than showing an error where a control should be. */
+export function useSystemAdmins() {
+  const me = useCurrentUser();
+  return useQuery({
+    queryKey: ["admin", "system-admins"],
+    queryFn: async () =>
+      jsonOrThrow<SystemAdminRow[]>(await fetch(SYSTEM_ADMINS)),
+    enabled: !!me.data && isSystemAdmin(me.data),
+  });
+}
+
+/** `PUT /api/admin/system-admins/{id}`. Invalidates `["auth", "me"]` for
+ *  `useGrantModuleRole`'s reason: an administrator who changes their OWN tier
+ *  must see the screen change with it, not at the next unrelated reload. */
+export function useGrantSystemAdmin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (userId: string) =>
+      jsonOrThrowDetailed<SystemAdminRow>(
+        await fetch(`${SYSTEM_ADMINS}/${userId}`, { method: "PUT" }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "system-admins"] });
+      qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+    },
+  });
+}
+
+/** `DELETE /api/admin/system-admins/{id}` — 409, carrying the server's own
+ *  sentence, when this would remove the last system administrator. 204 on
+ *  success, so there is no body to parse. */
+export function useRevokeSystemAdmin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (userId: string) => {
+      const resp = await fetch(`${SYSTEM_ADMINS}/${userId}`, {
+        method: "DELETE",
+      });
+      if (!resp.ok) {
+        const detail = await resp
+          .json()
+          .then((b) => b?.detail)
+          .catch(() => null);
+        throw new Error(detail || `Request failed: ${resp.status}`);
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "system-admins"] });
+      qc.invalidateQueries({ queryKey: CURRENT_USER_KEY });
+    },
+  });
+}
+
+// --- Vendor access (super-admin elevation) ----------------------------------
+
+const VENDOR = `${ADMIN}/vendor`;
+
+export function useVendorGrants() {
+  return useQuery({
+    queryKey: ["admin", "vendor", "grants"],
+    queryFn: async () =>
+      jsonOrThrow<VendorGrant[]>(await fetch(`${VENDOR}/grants`)),
+  });
+}
+
+export function useGrantVendorAccess() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: VendorGrantRequest) =>
+      jsonOrThrow<VendorGrant>(
+        await fetch(`${VENDOR}/grant`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "vendor", "grants"] }),
+  });
+}
+
+export function useRevokeVendorAccess() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (grantId: string) =>
+      jsonOrThrow<VendorGrant>(
+        await fetch(`${VENDOR}/revoke/${grantId}`, { method: "POST" }),
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["admin", "vendor", "grants"] }),
+  });
+}
+
+/**
+ * `{ grantedBy, expiresAt }` for this session's own live grant, shaped for
+ * `<ElevatedBanner>` directly — or `undefined` when there is nothing to show.
+ *
+ * `GET /api/admin/vendor/grants` sits behind `require_system_admin()` (it
+ * lists every grant ever made, which is an institution-wide question), so
+ * this only asks when the caller already is one. A caller who is elevated but
+ * not a system admin gets no banner detail — `<ElevatedBanner>` already
+ * degrades to rendering nothing rather than a fabricated one. That now
+ * includes a module admin, who used to satisfy the old install-wide gate and
+ * no longer does: fetching either endpoint as one would 403 on every render
+ * and show them the same nothing, more loudly.
+ *
+ * `granted_by` on the grant is a `users.id`; resolved to the email people
+ * actually recognise against the same user list the Users tab already shows,
+ * rather than adding a second lookup endpoint for one string. Until that
+ * resolution has actually happened, this returns `undefined` rather than
+ * the raw id — `<ElevatedBanner>` should never show an internal identifier
+ * in place of a name, even for the brief window before the users query
+ * resolves.
+ */
+export function useActiveGrant(): { grantedBy: string; expiresAt: string } | undefined {
+  const me = useCurrentUser();
+  const systemAdmin = !!me.data && isSystemAdmin(me.data);
+  const grants = useQuery({
+    queryKey: ["admin", "vendor", "grants"],
+    queryFn: async () =>
+      jsonOrThrow<VendorGrant[]>(await fetch(`${VENDOR}/grants`)),
+    enabled: !!me.data?.is_super_admin && systemAdmin,
+  });
+  const users = useQuery({
+    queryKey: ["admin", "users"],
+    queryFn: async () => jsonOrThrow<AdminUser[]>(await fetch(`${ADMIN}/users`)),
+    enabled: !!me.data?.is_super_admin && systemAdmin,
+  });
+
+  if (!me.data?.is_super_admin) return undefined;
+  const mine = grants.data?.find((g) => g.user_id === me.data!.id && g.active);
+  if (!mine) return undefined;
+  // The snapshot the grant carries answers this without a second query and
+  // without the granter's account still existing; the users-list join stays
+  // as the fallback for grants written before that column did.
+  if (mine.granted_by_name) {
+    return { grantedBy: mine.granted_by_name, expiresAt: mine.expires_at };
+  }
+  const granter = users.data?.find((u) => u.id === mine.granted_by);
+  if (!granter) return undefined;
+  return { grantedBy: granter.email, expiresAt: mine.expires_at };
+}
+
 export function useRunRetentionSweep() {
   const qc = useQueryClient();
   return useMutation({
@@ -173,27 +453,6 @@ export function useRunRetentionSweep() {
       }>(await fetch(`${ADMIN}/retention/sweep`, { method: "POST" })),
     onSuccess: () =>
       qc.invalidateQueries({ queryKey: ["admin", "settings", "retention"] }),
-  });
-}
-
-export function usePatchUserRole() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      userId,
-      role,
-    }: {
-      userId: string;
-      role: UserRole;
-    }) =>
-      jsonOrThrow<AdminUser>(
-        await fetch(`${ADMIN}/users/${userId}/role`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ role }),
-        }),
-      ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "users"] }),
   });
 }
 
@@ -507,6 +766,38 @@ export function usePutFeedbackSettings() {
       // The mic button reads capability, not settings — refresh it too or the
       // control stays disabled until a reload.
       qc.invalidateQueries({ queryKey: ["feedback", "capabilities"] });
+    },
+  });
+}
+
+// --- Knowledge base: whether it is consulted, and where ----------------------
+
+export type KBSettings = components["schemas"]["KBSettings"];
+
+export function useKBSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "kb"],
+    queryFn: async () =>
+      jsonOrThrow<KBSettings>(await fetch(`${ADMIN}/settings/kb`)),
+  });
+}
+
+export function usePutKBSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: KBSettings) =>
+      jsonOrThrow<KBSettings>(
+        await fetch(`${ADMIN}/settings/kb`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "kb"] });
+      // The capability banner reports indexing, not the switch — but an admin
+      // who just turned retrieval on expects the whole tab to agree.
+      qc.invalidateQueries({ queryKey: ["kb"] });
     },
   });
 }

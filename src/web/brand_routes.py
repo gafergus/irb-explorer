@@ -1,15 +1,18 @@
 """HTTP routes for institution branding (read-only + admin).
 
-Mutating routes require the admin role (require_admin) *and* the
-BRAND_ADMIN_ENABLED flag — the flag controls whether the wizard is present
-at all, the role check controls who can use it once present. Read routes
-(get_asset, get_active_brand) stay public: the active theme renders on
-every page load before sign-in.
+**Two routers, because this file is genuinely two scopes.** The wizard is
+install-wide admin (:func:`require_system_admin`) *and* gated on the
+BRAND_ADMIN_ENABLED flag — the flag controls whether the wizard is present at
+all, the role check controls who can use it once present. The two read routes
+(`get_asset`, `get_active_brand`) stay public: the active theme renders on
+every page load, before sign-in. A single router could not state both rules,
+so `router` carries the public reads and `admin_router` carries the wizard,
+with its access rule declared once at the router rather than repeated on each
+route.
 """
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
@@ -17,7 +20,7 @@ from pydantic import BaseModel, HttpUrl, field_validator
 from sqlalchemy import select
 
 from audit.log import record_event
-from auth.dependency import AuthUser, require_admin
+from auth.dependency import require_system_admin
 from branding.contrast import evaluate_kit_against_surface
 from branding.css import render_css_variables
 from branding.models import BrandKit
@@ -28,6 +31,7 @@ from db.models import BrandAsset, BrandKitVersion, InstitutionBrand
 from db.session import SessionLocal
 from urls import ensure_scheme
 
+#: Public: the active theme and its assets, fetched on every page load.
 router = APIRouter()
 
 
@@ -41,19 +45,24 @@ def _resolve_asset_url(session, asset_id: int | None) -> str | None:
     return f"/api/brand/assets/{asset.sha256}"
 
 
-def _require_admin_enabled() -> None:
+def _require_wizard_enabled() -> None:
     # Feature gate: whether the wizard exists at all (read from .env /
     # environment through get_settings(), not os.environ — a value set only
     # in .env never lands in os.environ). Declared as a dependency (not
-    # called from inside the handler body) and ordered *before* _Admin below
-    # so disabled -> 404 regardless of role — a non-admin can't use a 403 to
-    # confirm the route exists while the flag is off.
+    # called from inside the handler body) and ordered *before* the role
+    # check below so disabled -> 404 regardless of role — a non-admin can't
+    # use a 403 to confirm the route exists while the flag is off.
     if not get_settings().brand_admin_enabled:
         raise HTTPException(status_code=404, detail="not found")
 
 
-_EnabledAndAdmin = Annotated[None, Depends(_require_admin_enabled)]
-_Admin = Annotated[AuthUser, Depends(require_admin)]
+#: The wizard. Flag first, then role, for the reason above.
+admin_router = APIRouter(
+    dependencies=[
+        Depends(_require_wizard_enabled),
+        Depends(require_system_admin()),
+    ],
+)
 
 
 def _supply_missing_scheme(value: object) -> object:
@@ -85,8 +94,8 @@ class ExtractRequest(BaseModel):
     )
 
 
-@router.get("/api/admin/brand/browser")
-def get_browser_status(_enabled: _EnabledAndAdmin) -> dict:
+@admin_router.get("/api/admin/brand/browser")
+def get_browser_status() -> dict:
     """Whether branding extraction has the headless browser it needs.
 
     The wizard calls this before offering the URL field, so an analyst learns
@@ -110,8 +119,8 @@ def get_browser_status(_enabled: _EnabledAndAdmin) -> dict:
     }
 
 
-@router.post("/api/admin/brand/browser/install")
-def post_browser_install(_enabled: _EnabledAndAdmin) -> dict:
+@admin_router.post("/api/admin/brand/browser/install")
+def post_browser_install() -> dict:
     """Download the headless browser. Idempotent; safe to retry.
 
     Synchronous on purpose. It is a one-time setup step an analyst is sitting
@@ -131,9 +140,9 @@ def post_browser_install(_enabled: _EnabledAndAdmin) -> dict:
     return {"ok": True, "detail": result.detail}
 
 
-@router.post("/api/admin/brand/extract")
+@admin_router.post("/api/admin/brand/extract")
 def post_extract(
-    req: ExtractRequest, bg: BackgroundTasks, _enabled: _EnabledAndAdmin, current_user: _Admin
+    req: ExtractRequest, bg: BackgroundTasks
 ) -> dict:
     # Sync invocation for now — easier to wire the wizard's status polling.
     # Move to background after R8 when Arq lands (mirrors pipeline.py pattern).
@@ -148,8 +157,8 @@ def post_extract(
     return {"version_id": version_id}
 
 
-@router.get("/api/admin/brand/extract/{version_id}")
-def get_extract_status(version_id: int, _enabled: _EnabledAndAdmin, current_user: _Admin) -> dict:
+@admin_router.get("/api/admin/brand/extract/{version_id}")
+def get_extract_status(version_id: int) -> dict:
     with SessionLocal() as s:
         v = s.get(BrandKitVersion, version_id)
         if v is None:
@@ -187,9 +196,9 @@ class ConfirmRequest(BaseModel):
     override_reason: str = ""
 
 
-@router.post("/api/admin/brand/version/{version_id}/confirm")
+@admin_router.post("/api/admin/brand/version/{version_id}/confirm")
 def post_confirm(
-    version_id: int, req: ConfirmRequest, _enabled: _EnabledAndAdmin, current_user: _Admin
+    version_id: int, req: ConfirmRequest
 ) -> dict:
     kit = BrandKit.model_validate(req.applied_kit)
     report = evaluate_kit_against_surface(kit)
@@ -282,8 +291,8 @@ def get_asset(sha256: str):
     )
 
 
-@router.get("/api/admin/brand/versions")
-def list_versions(_enabled: _EnabledAndAdmin, current_user: _Admin) -> list[dict]:
+@admin_router.get("/api/admin/brand/versions")
+def list_versions() -> list[dict]:
     with SessionLocal() as s:
         rows = s.query(BrandKitVersion).order_by(BrandKitVersion.id.desc()).all()
         return [
@@ -297,8 +306,8 @@ def list_versions(_enabled: _EnabledAndAdmin, current_user: _Admin) -> list[dict
         ]
 
 
-@router.post("/api/admin/brand/rollback/{version_id}")
-def post_rollback(version_id: int, _enabled: _EnabledAndAdmin, current_user: _Admin) -> dict:
+@admin_router.post("/api/admin/brand/rollback/{version_id}")
+def post_rollback(version_id: int) -> dict:
     with SessionLocal() as s:
         v = s.get(BrandKitVersion, version_id)
         if v is None or v.confirmed_at is None:
@@ -312,8 +321,8 @@ def post_rollback(version_id: int, _enabled: _EnabledAndAdmin, current_user: _Ad
         return {"active_version_id": version_id}
 
 
-@router.post("/api/admin/brand/deactivate")
-def post_deactivate(_enabled: _EnabledAndAdmin, current_user: _Admin) -> dict:
+@admin_router.post("/api/admin/brand/deactivate")
+def post_deactivate() -> dict:
     """Clear the active brand pointer so the app falls back to its default
     (un-branded) theme. Versions are kept, so the analyst can re-apply one
     later via rollback. Idempotent when already on the default."""

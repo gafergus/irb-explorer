@@ -27,6 +27,7 @@ CSV_COLUMNS = [
     "submission_id",
     "user_id",
     "user_id_fk",
+    "user_name",
     "seq",
     "row_hash",
     "payload",
@@ -41,6 +42,10 @@ def event_to_dict(event: AuditEvent) -> dict:
         "submission_id": event.submission_id,
         "user_id": event.user_id,
         "user_id_fk": event.user_id_fk,
+        # The attribution snapshot (migration 0031). An export read years
+        # later must still name the actor, and a `users` table it can be
+        # joined against is not part of the export.
+        "user_name": event.user_name,
         "seq": event.seq,
         "prev_hash": event.prev_hash,
         "row_hash": event.row_hash,
@@ -208,6 +213,32 @@ def _para(text: object, style) -> Paragraph:
     return Paragraph(escape(str(text)), style)
 
 
+def _actor(row: dict, style) -> Paragraph:
+    """The User cell: who acted, by name, over the id it resolved from.
+
+    The PDF is the format handed to an auditor, and it used to print
+    `user_id` alone — a uuid on every row a real user wrote, and a uuid names
+    nobody. The attribution snapshot (`user_name`, migration 0031) is exactly
+    what makes that row readable years later without a `users` table to join
+    against, and CSV and JSONL have carried it since; the formatted
+    chronology dropped it.
+
+    `<br/>` is the only markup: both halves go through `escape` separately,
+    for the reason in :func:`_para`. In a redacted export both arrive already
+    pseudonymised (`redact.py::_IDENTITY_COLUMNS`), so this prints whatever
+    redaction decided rather than deciding anything itself.
+    """
+    name = str(row.get("user_name") or "").strip()
+    actor = str(row.get("user_id") or "").strip()
+    if not name and not actor:
+        return Paragraph("—", style)
+    if not name:
+        return Paragraph(escape(actor), style)
+    if not actor or actor == name:
+        return Paragraph(f"<b>{escape(name)}</b>", style)
+    return Paragraph(f"<b>{escape(name)}</b><br/>{escape(actor)}", style)
+
+
 def render_pdf(
     session: Session,
     filt: AuditFilter,
@@ -236,10 +267,10 @@ def render_pdf(
         )
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
-        buffer, pagesize=letter, title="IRB Explorer — Audit Trail"
+        buffer, pagesize=letter, title="VIA — Audit Trail"
     )
     styles = getSampleStyleSheet()
-    story = [Paragraph("IRB Explorer — Audit Trail", styles["Title"])]
+    story = [Paragraph("VIA — Audit Trail", styles["Title"])]
 
     # Only the <b> and <br/> here are markup; the manifest's own keys and
     # values are escaped, because `filter` interpolates analyst-typed text
@@ -266,7 +297,7 @@ def render_pdf(
                 _para(row.get("timestamp") or "", styles["BodyText"]),
                 _para(row.get("event_type") or "", styles["BodyText"]),
                 _para(row.get("submission_id") or "—", styles["BodyText"]),
-                _para(row.get("user_id") or "—", styles["BodyText"]),
+                _actor(row, styles["BodyText"]),
                 _para(
                     json.dumps(row.get("payload") or {}, default=str)[:300],
                     styles["BodyText"],

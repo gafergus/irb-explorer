@@ -9,20 +9,32 @@ and no unverified code is ever extracted when a checksum is pinned.
 Both tar (``.tar.gz`` / ``.tgz`` / ``.tar``) and zip archives are accepted —
 an admin building a pack by hand reaches for whichever archiver is closest,
 and Finder's right-click → Compress produces a zip.
+
+**The archive machinery itself now lives in `src/archives.py`**, because
+module packs (`modules/pack.py`) need exactly the same guarantees and a second
+implementation of "is this archive safe" is how the second one ends up being
+the loose one. What stayed here is what is actually about ML packs: the
+progress hook, the `.complete` sentinel, the `error.txt` a card reads, and the
+`import_check` layout rule. `PackError` and `PackIntegrityError` are aliases
+for the shared exceptions rather than subclasses — a subclass would not be
+raised by the shared code, so every `except PackError` in the product would
+have quietly stopped catching anything.
 """
 
 from __future__ import annotations
 
-import hashlib
-import importlib.machinery
 import shutil
-import stat
-import tarfile
 import tempfile
 import urllib.request
-import zipfile
 from pathlib import Path
 
+from archives import (
+    ArchiveError,
+    IntegrityError,
+    flatten_single_wrapper,
+    install_archive,
+    module_present,
+)
 from mlpacks.catalog import load_catalog
 from mlpacks.models import PackSpec, PackState
 from mlpacks.paths import complete_marker, error_file, pack_dir, pack_id_dir, progress_file
@@ -30,21 +42,12 @@ from mlpacks.paths import complete_marker, error_file, pack_dir, pack_id_dir, pr
 # Pack ids whose install is running in this process (BackgroundTask).
 _IN_PROGRESS: set[str] = set()
 
-
-class PackError(Exception):
-    """Install/remove failure."""
-
-
-class PackIntegrityError(PackError):
-    """The archive's checksum did not match the pinned catalog value."""
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+#: The shared archive errors, under the names this module has always used.
+#: Aliases, not subclasses: `archives.install_archive` raises the shared
+#: classes, and a subclass here would mean `except PackError` — in
+#: `api/admin/mlpacks.py` and in the tests — silently caught nothing.
+PackError = ArchiveError
+PackIntegrityError = IntegrityError
 
 
 def _clear_error(spec: PackSpec) -> None:
@@ -90,113 +93,13 @@ def _write_error(spec: PackSpec, msg: str) -> None:
     error_file(spec).write_text(msg[:500])
 
 
-ARCHIVE_FORMATS = "a .tar.gz, .tgz, .tar, or .zip archive"
-
-# Finder's "Compress" and macOS tar sprinkle these through an archive; they are
-# never part of a pack and would defeat the single-wrapper-dir detection below.
-_MAC_CRUFT = ("__MACOSX", ".DS_Store")
-
-
-def _zip_member_mode(info: zipfile.ZipInfo) -> int:
-    """Unix mode from a zip entry, or 0 for archives written without one."""
-    return info.external_attr >> 16
-
-
-def _check_zip_member(info: zipfile.ZipInfo, dest: Path) -> None:
-    """zipfile has no ``filter="data"``; enforce the same guarantees by hand."""
-    mode = _zip_member_mode(info)
-    kind = stat.S_IFMT(mode)
-    if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
-        raise PackError(
-            f"refusing to extract {info.filename!r}: only regular files and "
-            "directories are allowed in a pack (no symlinks or device nodes)"
-        )
-    target = (dest / info.filename).resolve()
-    if not target.is_relative_to(dest.resolve()):
-        raise PackError(f"refusing to extract {info.filename!r}: path escapes the pack directory")
-
-
-def _extract_zip(archive: Path, dest: Path) -> None:
-    with zipfile.ZipFile(archive) as zf:
-        members = zf.infolist()
-        # Validate every member before writing anything, so a hostile archive
-        # cannot leave a half-extracted tree behind.
-        for info in members:
-            _check_zip_member(info, dest)
-        for info in members:
-            target = dest / info.filename
-            if info.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, open(target, "wb") as out:
-                shutil.copyfileobj(src, out)
-            perms = _zip_member_mode(info) & 0o777
-            if perms:
-                # Zip is the only format that silently drops the executable bit,
-                # which would break a pack's bundled native tools.
-                target.chmod(perms)
-
-
-def _extract(archive: Path, dest: Path) -> None:
-    if tarfile.is_tarfile(archive):
-        try:
-            with tarfile.open(archive) as tar:
-                # Python 3.12 'data' filter blocks path traversal, absolute
-                # paths, device/special files, and unsafe links.
-                tar.extractall(dest, filter="data")
-        except tarfile.TarError as exc:
-            # Surface a rejected member as a PackError like the zip path does,
-            # so the upload endpoint answers 422 rather than 500.
-            raise PackError(f"unsafe or corrupt tar archive: {exc}") from exc
-    elif zipfile.is_zipfile(archive):
-        _extract_zip(archive, dest)
-    else:
-        raise PackError(f"unrecognised archive: a pack must be {ARCHIVE_FORMATS}")
-
-
-def _prune_mac_cruft(root: Path) -> None:
-    for path in sorted(root.rglob("*"), key=lambda p: len(p.parts), reverse=True):
-        if path.name not in _MAC_CRUFT and not path.name.startswith("._"):
-            continue
-        if path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            path.unlink(missing_ok=True)
-
-
-def _module_present(root: Path, module: str) -> bool:
-    """Would ``import <module>`` resolve with ``root`` on sys.path?"""
-    importlib.invalidate_caches()
-    return importlib.machinery.PathFinder().find_spec(module, [str(root)]) is not None
-
-
-def _flatten_single_wrapper(dest: Path, module: str) -> bool:
-    """Lift a lone wrapper directory's contents up to the pack root.
-
-    ``tar -czf pack.tar.gz my-build/`` nests everything one level too deep.
-    Activation puts the pack dir itself on ``sys.path``, so without this the
-    pack installs "successfully" and is then import-invisible.
-    """
-    entries = list(dest.iterdir())
-    if len(entries) != 1 or not entries[0].is_dir():
-        return False
-    wrapper = entries[0]
-    if not _module_present(wrapper, module):
-        return False
-    for child in list(wrapper.iterdir()):
-        shutil.move(str(child), str(dest / child.name))
-    wrapper.rmdir()
-    return True
-
-
 def _verify_layout(spec: PackSpec, dest: Path) -> None:
     """Fail the install now if the pack could never import, rather than at use."""
     if not spec.import_check:
         return
-    if _module_present(dest, spec.import_check):
+    if module_present(dest, spec.import_check):
         return
-    if _flatten_single_wrapper(dest, spec.import_check):
+    if flatten_single_wrapper(dest, lambda d: module_present(d, spec.import_check)):
         return
     found = sorted(p.name for p in dest.iterdir())[:10] or ["(empty)"]
     raise PackError(
@@ -208,26 +111,22 @@ def _verify_layout(spec: PackSpec, dest: Path) -> None:
 
 
 def _install_archive(spec: PackSpec, archive: Path) -> None:
-    if spec.sha256:
-        digest = _sha256(archive)
-        if digest != spec.sha256:
-            raise PackIntegrityError(
-                f"checksum mismatch for {spec.id}: expected {spec.sha256[:12]}…, "
-                f"got {digest[:12]}…"
-            )
-    dest = pack_dir(spec)
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    try:
-        _extract(archive, dest)
-        _prune_mac_cruft(dest)
-        _verify_layout(spec, dest)
-    except Exception:
-        # Never leave a partial tree behind — it has no .complete marker, but a
-        # half-extracted 800 MB pack would still eat the user's disk.
-        shutil.rmtree(dest, ignore_errors=True)
-        raise
+    """Verify + extract + validate into staging, then swap — see `archives.py`.
+
+    The old order was destroy-then-extract, which meant any rejection -- a
+    checksum mismatch, an unrecognised archive, a wrong layout -- destroyed a
+    working install. An admin who fed the Components tab the wrong file lost a
+    working embedding pack and was left with an `error.txt`. That ordering now
+    belongs to `archives.install_archive`, shared with module packs; what is
+    still this module's own is the `import_check` layout rule handed to it and
+    the `.complete` sentinel written after it returns.
+    """
+    install_archive(
+        archive,
+        pack_dir(spec),
+        sha256=spec.sha256,
+        validate=lambda staging: _verify_layout(spec, staging),
+    )
     complete_marker(spec).write_text("ok")
     _clear_error(spec)
 

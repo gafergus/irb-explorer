@@ -93,7 +93,7 @@ Sincerely,
 
 ---
 
-*This contingent-approval letter was prepared by the IRB Explorer
+*This contingent-approval letter was prepared by the VIA
 pre-review system and confirmed by the named analyst. Submission
 `{{ submission_id }}` received contingent approval on {{ determination_date }}
 under the {{ pathway }} pathway. {{ stipulation_count }} stipulations

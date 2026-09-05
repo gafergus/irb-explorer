@@ -32,7 +32,22 @@ import { cn } from "@/lib/utils";
 type OnboardingStatus = components["schemas"]["OnboardingStatus"];
 type OnboardingStep = components["schemas"]["OnboardingStep"];
 
-const DISMISS_KEY = "irb.gettingStarted.dismissed";
+export const DISMISS_KEY = "irb.gettingStarted.dismissed";
+
+/** Bring the checklist back after it was dismissed or auto-closed.
+ *
+ *  Dismissal lives in localStorage, so it is per-browser and the server knows
+ *  nothing about it. That is the right storage for a UI preference, but it
+ *  used to be a one-way door: once hidden there was no way back, which is the
+ *  same trap the checklist exists to avoid. The admin panel calls this.
+ */
+export function reopenGettingStarted() {
+  try {
+    localStorage.removeItem(DISMISS_KEY);
+  } catch {
+    /* private window / storage disabled — nothing to clear */
+  }
+}
 
 export function GettingStarted() {
   const [dismissed, setDismissed] = useState(
@@ -84,6 +99,38 @@ export function GettingStarted() {
         </div>
       </CardHeader>
       <CardContent className="space-y-2">
+        {/* The single most common mistake on a new install: putting a policy
+            document into the Components installer, which takes ML packs and
+            rejects everything else. Two doors, said plainly, once. */}
+        <div className="grid gap-2 sm:grid-cols-2">
+          <div className="rounded-md border border-border bg-muted/30 p-3">
+            <p className="text-sm font-medium">Study documents → a study</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              The application, protocol, consent form, and anything else this
+              submission is made of. Attach them on the study screen. They are
+              parsed, de-identified, and then read by the jurisdictional gates,
+              triage, and every review check.
+            </p>
+          </div>
+          <div className="rounded-md border border-border bg-muted/30 p-3">
+            <p className="text-sm font-medium">
+              Your SOPs → Admin → Content → Knowledge Base
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              This office's own policies and conventions. Not part of any
+              submission — they are retrieved as <em>local practice</em>
+              alongside the federal regulation, and can never be cited as one.
+            </p>
+          </div>
+        </div>
+        <p className="pb-1 text-xs text-muted-foreground">
+          <strong>Components is neither.</strong> That tab installs optional ML
+          components (parser, search model, dictation) and accepts only pack
+          archives — a PDF put there fails with an error about a missing module.
+          Every uploaded document can be downloaded again from the screen it
+          was added on.
+        </p>
+
         {data.steps.map((step: OnboardingStep) => (
           <div
             key={step.key}

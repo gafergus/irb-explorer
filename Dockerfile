@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# IRB Explorer — single image, three stages:
+# VIA — single image, three stages:
 #   1. frontend-builder  — npm ci + vite build → frontend/dist
 #   2. python-builder    — pip install into a venv
 #   3. runtime           — slim base, non-root user, copies venv + src + dist
@@ -112,11 +112,30 @@ COPY --chown=app:app --from=frontend-builder /build/frontend/dist ./frontend/dis
 
 # Storage volume mount-point (used only when STORAGE_BACKEND=local; S3
 # backend doesn't touch this).
+#
+# It is ALSO where installed module packs live. `modules.registry.
+# installed_root()` resolves to `$STORAGE_DIR/modules` on Linux, so a pack an
+# administrator installs lands inside this directory and survives an image
+# update along with everything else here — `docker-compose.yml` already mounts
+# `app_storage` at exactly this path.
+#
+# Deliberately NOT a second `VOLUME` on `.../data/modules`, which is what the
+# module plan called for: a nested anonymous volume would be mounted OVER the
+# operator's bind or named mount of the parent, so installed packs would land
+# somewhere the operator never mounted and disappear on the next `docker
+# compose up` that recreated the container. One volume, at the directory the
+# deployment already persists.
+#
+# A BUNDLED module needs none of this. Its code is under /app/src/modules,
+# copied above with the rest of `src/`, and `registry.discover()` finds it with
+# no installer involved — which is the point of the two delivery routes: an
+# image update IS the install.
 RUN mkdir -p /var/lib/irb-explorer/data \
     && chown -R app:app /var/lib/irb-explorer /app
 
 USER app
 ENV STORAGE_DIR=/var/lib/irb-explorer/data
+VOLUME /var/lib/irb-explorer/data
 
 EXPOSE 8000
 

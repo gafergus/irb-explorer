@@ -8,7 +8,7 @@
  * submitted unchanged.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PageHeader } from "@/components/AppShell";
 
 import { cn } from "@/lib/utils";
@@ -16,16 +16,25 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import type {
-  AdminUser,
   AuthSettings,
   LLMProvider,
   LLMSettings,
   RetentionSettings,
   StorageSettings,
 } from "@/api/admin";
+import {
+  useIsAnyModuleAdmin,
+  useIsSystemAdmin,
+  type Module,
+  type ModuleRole,
+} from "@/api/roles";
 import { AuditPanel } from "@/components/audit/AuditPanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
+import { UsersPanel } from "@/pages/admin/UsersPanel";
+import { ModulesTab } from "@/pages/admin/ModulesTab";
+import { VendorAccessTab } from "@/pages/admin/VendorAccessTab";
+import { reopenGettingStarted } from "@/components/GettingStarted";
 import LearningTab from "@/pages/admin/LearningTab";
 import { Button } from "@/components/ui/button";
 import {
@@ -53,7 +62,6 @@ import {
   useLLMSettings,
   useMlPacks,
   useRemovePack,
-  usePatchUserRole,
   usePostSignalConsent,
   usePutAnthropicKey,
   usePutAuthSettings,
@@ -67,7 +75,6 @@ import {
   useRunRetentionSweep,
   useStorageSettings,
   useTelemetrySettings,
-  useUsers,
   useFeedbackSettings,
   usePutFeedbackSettings,
 } from "@/hooks/useAdmin";
@@ -76,31 +83,79 @@ import type { FeedbackSettings } from "@/hooks/useAdmin";
 /** Admin sections, grouped.
  *
  * The order inside each group is the order you meet them: Authentication
- * before Storage, Audit before Signal. */
+ * before Storage, Audit before Signal.
+ *
+ * Two flags on a tab mirror the server's three-way router split
+ * (`src/api/admin/__init__.py`), and every tab carries exactly one of them or
+ * neither:
+ *
+ * - `systemAdmin` — the install-wide routers, behind `require_system_admin`.
+ *   Settings, Environment, Retention, Signal, Components and Vendor access.
+ *   These used to ask only "admin of something", which is how a Consent-only
+ *   admin came to be able to repoint this install's IdP.
+ * - `moduleAdmin` — behind `require_module_admin(Module.IRB_REVIEW)`:
+ *   Knowledge Base, Calibration and Documents are IRB Review's own content.
+ * - neither — Users and Audit, behind `require_any_module_admin`, because in
+ *   both cases reaching the screen is not the same as seeing what is on it:
+ *   `users.py::_must_administer` decides per module which rows may be edited,
+ *   and `audit.py::_filter` narrows the trail to the caller's own scopes
+ *   (migration 0030). Audit carried `moduleAdmin: "irb_review"` until
+ *   2026-09-04, which would have hidden a Consent-only admin's OWN audit
+ *   trail from them — the `OPEN-AUDIT-SCOPE` complaint, re-created in the UI
+ *   after the server had stopped making it.
+ *
+ * Without these fields a caller would be offered tabs that answer 403 or 404,
+ * which is worse than not offering them: it reads as a broken panel rather
+ * than as access they do not have. See `visibleTabs` for the filter and
+ * `AdminPage.test.tsx` for the property that keeps this list honest against
+ * the server's. */
 export const GROUPS = {
   setup: {
     label: "Setup",
     hint: "How this installation is configured. Mostly set once.",
     tabs: [
-      { value: "auth", label: "Authentication", render: () => <AuthPanel /> },
-      { value: "llm", label: "LLM Provider", render: () => <LLMPanel /> },
-      { value: "feedback", label: "Analyst feedback", render: () => <FeedbackPanel /> },
-      { value: "storage", label: "Storage", render: () => <StoragePanel /> },
-      { value: "environment", label: "Environment", render: () => <EnvironmentPanel /> },
+      { value: "auth", label: "Authentication", systemAdmin: true, render: () => <AuthPanel /> },
+      { value: "llm", label: "LLM Provider", systemAdmin: true, render: () => <LLMPanel /> },
+      { value: "feedback", label: "Analyst feedback", systemAdmin: true, render: () => <FeedbackPanel /> },
+      { value: "storage", label: "Storage", systemAdmin: true, render: () => <StoragePanel /> },
+      { value: "environment", label: "Environment", systemAdmin: true, render: () => <EnvironmentPanel /> },
+      // Which products this installation runs. System-admin only, like every
+      // tab in this group: it names every module in the release, so it answers
+      // "what did this institution buy" — the fact `require_module_member`'s
+      // 404 keeps from an admin of a different module.
+      { value: "modules", label: "Modules", systemAdmin: true, render: () => <ModulesTab /> },
     ],
   },
   people: {
     label: "People",
     hint: "Who can sign in, and what they are allowed to do.",
-    tabs: [{ value: "users", label: "Users", render: () => <UsersPanel /> }],
+    tabs: [
+      { value: "users", label: "Users", render: () => <UsersPanel /> },
+      {
+        value: "vendor",
+        label: "Vendor access",
+        systemAdmin: true,
+        render: () => <VendorAccessTab />,
+      },
+    ],
   },
   content: {
     label: "Content",
     hint: "What the system has been given to work with — models, institution documents, examples.",
     tabs: [
-      { value: "components", label: "Components", render: () => <ComponentsPanel /> },
-      { value: "kb", label: "Knowledge Base", render: () => <KnowledgeBaseTab /> },
-      { value: "calibration", label: "Calibration", render: () => <LearningTab /> },
+      { value: "components", label: "Components", systemAdmin: true, render: () => <ComponentsPanel /> },
+      {
+        value: "kb",
+        label: "Knowledge Base",
+        moduleAdmin: "irb_review",
+        render: () => <KnowledgeBaseTab />,
+      },
+      {
+        value: "calibration",
+        label: "Calibration",
+        moduleAdmin: "irb_review",
+        render: () => <LearningTab />,
+      },
     ],
   },
   records: {
@@ -108,19 +163,79 @@ export const GROUPS = {
     hint: "What has happened, and what is kept.",
     tabs: [
       { value: "audit", label: "Audit", render: () => <AuditPanel /> },
-      { value: "documents", label: "Documents", render: () => <RemovedDocumentsPanel /> },
-      { value: "retention", label: "Retention", render: () => <RetentionPanel /> },
-      { value: "signal", label: "Signal", render: () => <SignalPanel /> },
+      {
+        value: "documents",
+        label: "Documents",
+        moduleAdmin: "irb_review",
+        render: () => <RemovedDocumentsPanel />,
+      },
+      { value: "retention", label: "Retention", systemAdmin: true, render: () => <RetentionPanel /> },
+      { value: "signal", label: "Signal", systemAdmin: true, render: () => <SignalPanel /> },
     ],
   },
 } as const;
 
 type GroupKey = keyof typeof GROUPS;
 
+/*
+ * Concrete parameter type rather than `<T extends { moduleAdmin?: Module }>`,
+ * which did not typecheck — `tsc -b` failed at every call site, in this file
+ * and in `AdminPage.test.tsx`, for two reasons at once. A constraint whose
+ * properties are all optional is a "weak type", so a tab object sharing none
+ * of them (any tab without `moduleAdmin`) was rejected outright; and with
+ * that fixed, `g.tabs` at the call sites is a UNION of the four `as const`
+ * tuples, from which TypeScript infers `T` as the first member and then
+ * rejects the rest. Naming the element type sidesteps both, and the function
+ * never needed the caller's literal types — it returns tabs to render, not
+ * tabs to switch on.
+ */
+export type AdminTab = {
+  readonly value: string;
+  readonly label: string;
+  readonly moduleAdmin?: Module;
+  readonly systemAdmin?: boolean;
+  readonly render: () => ReactNode;
+};
+
+/**
+ * The tabs this caller can actually open, in order.
+ *
+ * A pure function of the tab list, `module_roles` and the system tier — no
+ * hooks, no fetch — because the property worth testing is "a tab whose server
+ * router the caller cannot reach is not offered", and that is a statement
+ * about data. Exported for `AdminPage.test.tsx`.
+ *
+ * `systemAdmin` short-circuits everything, which is the waterfall: the
+ * install's administrator reaches every router, including the module-owned
+ * ones they hold no role in (`AuthUser.is_module_admin` on the server says
+ * so). Written as an early return rather than folded into the filter so it
+ * cannot be read as "and also holds the module role".
+ *
+ * Fail-closed on an absent `moduleRoles`: while `/auth/me` is unresolved the
+ * module-scoped tabs are hidden rather than shown-then-withdrawn. The panel
+ * as a whole does not render until `me` resolves, so this costs nothing at
+ * runtime and is the right default if that ever changes.
+ */
+export function visibleTabs(
+  tabs: readonly AdminTab[],
+  moduleRoles: Partial<Record<Module, ModuleRole>> | undefined,
+  systemAdmin = false,
+): AdminTab[] {
+  if (systemAdmin) return [...tabs];
+  return tabs.filter(
+    (t) =>
+      !t.systemAdmin &&
+      (!t.moduleAdmin || moduleRoles?.[t.moduleAdmin] === "admin"),
+  );
+}
+
 export default function AdminPage() {
   const [group, setGroup] = useState<string>("setup");
   const [tab, setTab] = useState<string>(GROUPS.setup.tabs[0].value);
   const me = useCurrentUser();
+  const anyAdmin = useIsAnyModuleAdmin();
+  const systemAdmin = useIsSystemAdmin();
+  const roles = me.data?.module_roles;
 
   if (me.isLoading) {
     return (
@@ -136,21 +251,32 @@ export default function AdminPage() {
       </div>
     );
   }
-  if (me.data.role !== "admin") {
+  if (!anyAdmin) {
     return (
       <div className="">
         <Card>
           <CardHeader>
             <CardTitle>Admin only</CardTitle>
             <CardDescription>
-              You're signed in as {me.data.email} ({me.data.role}). The
-              admin panel is restricted to administrators.
+              You're signed in as {me.data.email}. The admin panel is
+              restricted to administrators.
             </CardDescription>
           </CardHeader>
         </Card>
       </div>
     );
   }
+
+  // A group with nothing in it for this caller is not offered either — the
+  // same rule as `visibleTabs`, one level up. Without this a module admin
+  // lands on "Setup", every tab of which is now system-admin-only, and the
+  // panel opens on an empty page telling them so.
+  const openGroups = (Object.keys(GROUPS) as GroupKey[]).filter(
+    (key) => visibleTabs(GROUPS[key].tabs, roles, systemAdmin).length > 0,
+  );
+  const activeGroup = openGroups.includes(group as GroupKey)
+    ? group
+    : (openGroups[0] ?? group);
 
   return (
     <div>
@@ -175,39 +301,56 @@ export default function AdminPage() {
         * install configured, who can use it, what has it been taught, what has
         * it recorded. */}
       <Tabs
-        defaultValue="setup"
-        value={group}
+        defaultValue={activeGroup}
+        value={activeGroup}
         onValueChange={(g) => {
           setGroup(g);
-          setTab(GROUPS[g as GroupKey].tabs[0].value);
+          // The first tab this caller can OPEN, not the first one declared:
+          // a Consent-only admin selecting "Records" must not land on Audit,
+          // which their session cannot reach.
+          const open = visibleTabs(GROUPS[g as GroupKey].tabs, roles, systemAdmin);
+          if (open.length > 0) setTab(open[0].value);
         }}
       >
         <TabsList>
-          {Object.entries(GROUPS).map(([key, g]) => (
+          {openGroups.map((key) => (
             <TabsTrigger key={key} value={key}>
-              {g.label}
+              {GROUPS[key].label}
             </TabsTrigger>
           ))}
         </TabsList>
 
-        {Object.entries(GROUPS).map(([key, g]) => (
-          <TabsContent key={key} value={key} className="space-y-4">
-            <p className="text-sm text-muted-foreground">{g.hint}</p>
-            {/* Second level. A group with one member needs no sub-nav. */}
-            {g.tabs.length > 1 && (
-              <Tabs defaultValue={g.tabs[0].value} value={tab} onValueChange={setTab}>
-                <TabsList>
-                  {g.tabs.map((s) => (
-                    <TabsTrigger key={s.value} value={s.value}>
-                      {s.label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            )}
-            {(g.tabs.find((s) => s.value === tab) ?? g.tabs[0]).render()}
-          </TabsContent>
-        ))}
+        {openGroups.map((key) => {
+          const g = GROUPS[key];
+          // Filtered once per group: the sub-nav and the rendered panel must
+          // agree, and a tab hidden from one but reachable through the other
+          // is exactly the bug this is here to prevent.
+          const open = visibleTabs(g.tabs, roles, systemAdmin);
+          return (
+            <TabsContent key={key} value={key} className="space-y-4">
+              <p className="text-sm text-muted-foreground">{g.hint}</p>
+              {/* Second level. A group with one member needs no sub-nav. */}
+              {open.length > 1 && (
+                <Tabs defaultValue={open[0].value} value={tab} onValueChange={setTab}>
+                  <TabsList>
+                    {open.map((s) => (
+                      <TabsTrigger key={s.value} value={s.value}>
+                        {s.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              )}
+              {open.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Nothing here is available to your account.
+                </p>
+              ) : (
+                (open.find((s) => s.value === tab) ?? open[0]).render()
+              )}
+            </TabsContent>
+          );
+        })}
       </Tabs>
     </div>
   );
@@ -293,20 +436,6 @@ function AuthPanel() {
               setForm({
                 ...form,
                 allowed_email_pattern: e.target.value || null,
-              })
-            }
-          />
-        </Field>
-        <Field label="Admin emails (comma-separated)">
-          <Input
-            value={form.admin_emails.join(", ")}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                admin_emails: e.target.value
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean),
               })
             }
           />
@@ -513,6 +642,45 @@ function LLMPanel() {
 // deploy's key comes from real process env / container secrets, and this
 // panel's backend 404s there on purpose (src/api/admin/environment.py).
 
+/** Bring back the Getting Started checklist.
+ *
+ *  The card auto-closes once setup is complete and can also be dismissed by
+ *  hand. Both were one-way doors — the state is per-browser localStorage the
+ *  server never sees, so a user who dismissed it had no route back to the one
+ *  screen that explains where documents go. This is that route.
+ */
+function GettingStartedReset() {
+  const [reopened, setReopened] = useState(false);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Getting started checklist</CardTitle>
+        <CardDescription>
+          The setup checklist on the studies screen. It closes itself once
+          everything required is done, and can be dismissed at any time.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-sm text-muted-foreground">
+          Reopening it shows the checklist again in this browser, including the
+          note about which uploads go where. It is a display preference — no
+          setup state is changed.
+        </p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            reopenGettingStarted();
+            setReopened(true);
+            toast.success("The checklist will show again on the studies screen.");
+          }}
+        >
+          {reopened ? "Reopened" : "Show it again"}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 function EnvironmentPanel() {
   const q = useEnvironment();
   const putKey = usePutAnthropicKey();
@@ -525,6 +693,7 @@ function EnvironmentPanel() {
 
   return (
     <div className="space-y-4">
+      <GettingStartedReset />
       {env.local_mode ? (
         <Card>
           <CardHeader>
@@ -815,111 +984,6 @@ function RetentionPanel() {
             {sweep.isPending ? "Sweeping…" : "Run sweep now"}
           </Button>
         </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-// --- Users panel -----------------------------------------------------------
-
-function UsersPanel() {
-  const q = useUsers();
-  const me = useCurrentUser();
-  const mut = usePatchUserRole();
-
-  if (q.isLoading) return <PanelLoading error={q.error} />;
-  const users = q.data ?? [];
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Users</CardTitle>
-        <CardDescription>
-          Users are created on first OIDC sign-in. Grant the admin role
-          to unlock this panel for additional operators.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="p-0">
-        <table className="w-full text-sm">
-          <thead className="border-b border-border text-left text-muted-foreground">
-            <tr>
-              <th className="px-4 py-2 font-medium">Email</th>
-              <th className="px-4 py-2 font-medium">Institution</th>
-              <th className="px-4 py-2 font-medium">Role</th>
-              <th className="px-4 py-2 font-medium">Last sign-in</th>
-              <th className="px-4 py-2 font-medium">
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {users.map((u: AdminUser) => {
-              const isSelf = u.id === me.data?.id;
-              const next = u.role === "admin" ? "user" : "admin";
-              const cannotDemote = isSelf && u.role === "admin";
-              return (
-                <tr key={u.id}>
-                  <td className="px-4 py-2">
-                    {u.email}
-                    {isSelf ? (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        (you)
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="px-4 py-2 text-muted-foreground">
-                    {u.institution ?? "—"}
-                  </td>
-                  <td className="px-4 py-2">
-                    <span
-                      className={
-                        u.role === "admin"
-                          ? "rounded bg-success/10 px-2 py-0.5 text-xs text-success"
-                          : "rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-                      }
-                    >
-                      {u.role}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2 text-muted-foreground">
-                    {u.last_login_at
-                      ? new Date(u.last_login_at).toLocaleString()
-                      : "—"}
-                  </td>
-                  <td className="px-4 py-2 text-right">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={cannotDemote || mut.isPending}
-                      onClick={() =>
-                        mut.mutate(
-                          { userId: u.id, role: next },
-                          {
-                            onSuccess: () =>
-                              toast.success(`${u.email} → ${next}`),
-                            onError: (err) => toast.error(String(err)),
-                          },
-                        )
-                      }
-                    >
-                      Make {next}
-                    </Button>
-                  </td>
-                </tr>
-              );
-            })}
-            {users.length === 0 && (
-              <tr>
-                <td
-                  colSpan={5}
-                  className="px-4 py-6 text-center text-muted-foreground"
-                >
-                  No users yet. They'll appear here after first sign-in.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
       </CardContent>
     </Card>
   );

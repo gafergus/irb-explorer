@@ -251,7 +251,8 @@ def decide_jurisdictional_gate(
     """Record the analyst's HITL decision on one gate.
 
     `user_id` on the audit events is the analyst's email (human-readable
-    actor string); `user_id_fk` is the `users.id` FK stored on the check
+    actor string); `user_id_fk` is the `users.id` stored, with the analyst's
+    name, on the check
     row. The decisions module only flushes — this endpoint commits.
     """
     _require_submission(session, submission_id)

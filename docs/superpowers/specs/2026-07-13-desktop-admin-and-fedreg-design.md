@@ -55,7 +55,7 @@ endpoint.
 registered unconditionally, which would expose an unauthenticated
 `/api/desktop/configure` on a server deploy running `AUTH_ENABLED=true`.
 
-Recovery: `IRB Explorer.app/Contents/MacOS/irb-explorer --reset-admin`
+Recovery: `VIA.app/Contents/MacOS/irb-explorer --reset-admin`
 clears credentials + sessions so setup reappears. No in-app reset flow,
 no secret questions.
 

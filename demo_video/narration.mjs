@@ -1,4 +1,4 @@
-// Per-step narration for the IRB Explorer demo, voiced by OpenAI nova.
+// Per-step narration for the VIA demo, voiced by OpenAI nova.
 // Keys match driver.mjs step names; `intro`/`outro` are title-card steps.
 // tts.mjs turns each into out/audio/<key>.wav; the driver holds each step at
 // least as long as its clip (and a shared minimum) while slowly scrolling the
@@ -7,7 +7,7 @@
 
 export const NARRATION = {
   intro:
-    "IRB Explorer. Automated I-R-B review, confirmed by a human at every step. " +
+    "VIA. Automated I-R-B review, confirmed by a human at every step. " +
     "In this walkthrough, the desktop application takes one real research " +
     "submission through all six review stages — from intake to a final " +
     "determination — and then tours the administrator console, downloadable " +
@@ -164,7 +164,7 @@ export const NARRATION = {
     "the workspace.",
 
   outro:
-    "That's IRB Explorer: a complete six-stage review, grounded in pinned " +
+    "That's VIA: a complete six-stage review, grounded in pinned " +
     "regulation, with a human analyst confirming every determination — and a " +
     "full audit trail behind it. Thank you for watching.",
 };

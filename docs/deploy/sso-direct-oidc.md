@@ -2,7 +2,7 @@
 
 Use this path when the partner IdP speaks OIDC natively (Entra ID,
 Okta, Auth0, modern Keycloak). The bundled Authentik service stays
-running but is unused by the app — you point IRB Explorer at the
+running but is unused by the app — you point VIA at the
 partner IdP's issuer directly.
 
 ## What the partner IdP team needs to know

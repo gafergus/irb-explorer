@@ -1,3 +1,24 @@
+"""ORM models.
+
+**Attribution is a snapshot, not a join.** A column that names WHO did
+something -- ``Finding.analyst_user_id``, ``Determination.decided_by``,
+``KBDocument.uploaded_by``, ``AuditEvent.user_id_fk`` and their siblings --
+stores the acting ``users.id`` AND, beside it in a ``*_name`` column, the
+display name that id resolved to at the moment of the action (migration
+0031; written via ``attribution.py``). Those id columns carry NO
+foreign key: an FK is a standing claim that the referenced row still exists,
+and every way of satisfying one when a user is deleted (block, cascade, set
+null) destroys either the delete or the record of what that person did. The
+snapshot is the record; a join to ``users`` is a convenience that may return
+nothing.
+
+The four FKs to ``users.id`` that remain are not attribution -- they ARE the
+account: ``user_sessions``, ``user_module_roles.user_id``,
+``system_admins.user_id`` and ``super_admin_grants.user_id`` each say "this
+person currently has this access", and access must not outlive the person.
+Deleting a user deletes those rows (see ``desktop/main.py::_reset_admin``).
+"""
+
 from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
@@ -16,6 +37,11 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+# `audit.scope` deliberately imports nothing from `src/` (see its docstring),
+# so this direction is safe and there is one spelling of "install" in the
+# codebase rather than a literal here and a constant there.
+from audit.scope import INSTALL_SCOPE
 
 
 class Base(DeclarativeBase):
@@ -86,40 +112,15 @@ class LLMCallStatus(StrEnum):
 
 
 class UserRole(StrEnum):
-    """Who a person is in this system.
+    """Legacy column, retained only so migration 0028 can read it.
 
-    ``REVIEWER`` was added 2026-08-15. SME ask 4.3 Q2 asked whether the
-    software should grow a subject-matter reviewer role distinct from system
-    administrator, and answered "Yes." Until then the person who administers
-    the software was also the person who decided what the system was taught,
-    how letters read, and which of the institution's documents it may consult
-    — at an IRB those are not the same person.
-
-    The role's owner is stated generally, not per-institution: "generally, the
-    IRB director or designee should be approving a teaching example."
-
-    What this role does NOT do: enforce separation of duties. Ask 4.3 Q3 asked
-    whether an analyst may approve their own proposed example and answered
-    "Analyst can approve it themselves." So `reviewer` gates WHO may change
-    shared content, not whether the same person may both propose and approve.
-
-    Ask 8.4 settled the other end: admin stays one undivided role ("No need
-    for finer roles"), held by both the IRB Director and an IT security
-    officer. `reviewer` is the one new tier, and that is the end of it.
+    Live authorization is `user_module_roles` (see `auth/roles.py`). `reviewer`
+    was retired 2026-09-03 -- the reversal and its consequence are recorded in
+    `tests/auth/test_reviewer_role_retired.py`.
     """
 
     USER = "user"
-    REVIEWER = "reviewer"
     ADMIN = "admin"
-
-
-#: Roles permitted to change content that affects every future review — the
-#: institution knowledge base and the house-voice addendum. Admin is included
-#: because an admin can already reach these settings; the point of the reviewer
-#: role is to let an institution grant this WITHOUT granting admin.
-CONTENT_REVIEWER_ROLES: frozenset[str] = frozenset(
-    {UserRole.REVIEWER.value, UserRole.ADMIN.value}
-)
 
 
 class ElementType(StrEnum):
@@ -259,9 +260,9 @@ class Submission(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     analyst_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    analyst_user_id_fk: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id_fk: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
     # Denormalized mirror of TriageClassification.analyst_review_type;
     # decide_triage() is the sole writer (set together with triage_confirmed_at,
@@ -311,6 +312,8 @@ class Document(Base):
     removed_by_user_id: Mapped[str | None] = mapped_column(
         String(36), nullable=True
     )
+    #: Attribution snapshot for the id above — see the module docstring.
+    removed_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     removed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     submission: Mapped["Submission"] = relationship(back_populates="documents")
@@ -359,14 +362,30 @@ class AuditEvent(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
     user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    user_id_fk: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    user_id_fk: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     submission_id: Mapped[str | None] = mapped_column(
         ForeignKey("submissions.id"), nullable=True, index=True
     )
     event_type: Mapped[str] = mapped_column(String(64), index=True)
     payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # --- module scope (migration 0030) ---
+    # Which module's records this row belongs to — a `Module` value, or the
+    # literal `install` for rows no module owns. A string rather than an FK or
+    # an enum: `install` is not a module and has no row to point at, and the
+    # set has to be able to grow with the modules without a migration per
+    # module. Assigned at the one chokepoint that writes rows
+    # (audit/log.py::record_event) from the event-type prefix; see
+    # audit/scope.py for the table and why the fallback is `install`.
+    #
+    # NOT part of the hash chain. `compute_row_hash` does not read it, which
+    # is what let 0030 add it without invalidating every row written before
+    # it — pinned by tests/audit/test_scope_column.py.
+    scope: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=INSTALL_SCOPE, index=True
+    )
 
     # --- tamper-evidence chain (migration 0018) ---
     # seq gives the chain its total order; row_hash chains to prev_hash.
@@ -496,9 +515,9 @@ class JurisdictionalCheck(Base):
     analyst_reason_code: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
-    analyst_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     analyst_decided_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
@@ -562,9 +581,9 @@ class TriageClassification(Base):
     analyst_reason_code: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
-    analyst_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     analyst_decided_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
@@ -752,9 +771,9 @@ class Finding(Base):
     analyst_reason_code: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
-    analyst_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     analyst_decided_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
@@ -773,6 +792,52 @@ class AppSetting(Base):
 
     key: Mapped[str] = mapped_column(String(32), primary_key=True)
     value_encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class ModuleEntitlement(Base):
+    """Whether a module is switched on. One row per module, or no row at all.
+
+    Separate from identity on purpose: `user_module_roles` says what a person
+    may do *in* a module, and this says whether that module exists on this
+    install at all. A role may be granted for a module nobody has enabled, and
+    simply does nothing until somebody does.
+
+    **Absence means off, and no migration seeds a row.** A seed row with
+    `enabled=False` would make "enabled" mean "nobody has turned it off yet",
+    which is a much weaker fact than "somebody bought this and switched it
+    on" — and it is the fact a licence check would otherwise have to carry.
+    There is no licence key and no phone-home here; this row IS the
+    commercial control, which is why what created it matters.
+
+    `enabled_by` carries no foreign key and travels with an
+    `enabled_by_name` snapshot, per migration 0031: the record of who
+    switched a product on must outlive that person's account.
+    """
+
+    __tablename__ = "module_entitlements"
+
+    #: A :class:`~auth.roles.Module` value. Stored as a plain string rather
+    #: than an enum column so a row written by a newer release naming a module
+    #: this one has never heard of is data to be ignored, not a read that
+    #: raises.
+    module: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: The installed pack's version; null for a bundled module, which never
+    #: installs and so has no version of its own to record. Survives a
+    #: disable — turning a module off is not an uninstall, and the schema it
+    #: left behind is still at this version.
+    version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Who last switched it ON, and when. Deliberately not touched by a
+    #: disable: the column says `enabled_by`, and overwriting it on the way
+    #: off would make it name somebody who did the opposite. The record of a
+    #: disable is `module.disabled` in the audit trail.
+    enabled_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    enabled_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
@@ -811,6 +876,91 @@ class User(Base):
         String(64), unique=True, index=True, nullable=True
     )
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class UserModuleRole(Base):
+    """What a person may do *in one module*.
+
+    Replaces `users.role`. The unique constraint is the interesting part: one
+    role per person per module, so "is this analyst also an admin here?" has
+    exactly one answer and no precedence rule to get wrong.
+    """
+
+    __tablename__ = "user_module_roles"
+    __table_args__ = (UniqueConstraint("user_id", "module", name="uq_user_module"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), index=True, nullable=False
+    )
+    module: Mapped[str] = mapped_column(String(32), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    granted_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    granted_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SystemAdmin(Base):
+    """Administrator of the whole install. The row IS the tier.
+
+    Deliberately not a value in :class:`~auth.roles.ModuleRole`, and
+    deliberately not a boolean on `users`. Not a module role because the tier
+    is install-scoped — the same reason vendor super-admin is not one — and a
+    schema in which "system admin" cannot be written down as a role in one
+    module is a stronger guarantee than a convention that nobody does.
+    Not a boolean because a boolean can drift from the thing it describes;
+    presence of a row cannot.
+
+    `granted_by` is nullable because the first one has no granter: first-run
+    setup, the desktop's local-admin creation, and the bootstrap-email
+    recovery path each mint system admin #1 with nobody above them.
+
+    No `revoked_at`, unlike `super_admin_grants`. That table keeps revoked
+    rows because a vendor grant's *history* is the point — access existed for
+    a window, and the window is the record. Here the row is a standing
+    privilege with no window: a revocation deletes it, exactly as
+    `revoke_module_role` deletes a module grant, and `auth.system_admin_revoked`
+    in the audit trail is what keeps the fact that it once existed.
+    """
+
+    __tablename__ = "system_admins"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    #: Unique: the tier is held or it is not. Two rows for one person would
+    #: make "revoke" ambiguous and could leave a deleted-but-still-a-system-
+    #: admin state behind.
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), unique=True, index=True, nullable=False
+    )
+    granted_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    granted_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SuperAdminGrant(Base):
+    """Time-limited vendor elevation. The row IS the privilege.
+
+    `expires_at` is NOT NULL because there is no permanent grant: a vendor with
+    standing access to a system holding human-subjects data is the thing this
+    design exists to prevent. Revocation sets `revoked_at` rather than deleting,
+    so the audit trail keeps the fact that access once existed.
+    """
+
+    __tablename__ = "super_admin_grants"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), index=True, nullable=False
+    )
+    granted_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    #: Attribution snapshot for the id above — see the module docstring.
+    granted_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class UserSession(Base):
@@ -928,9 +1078,9 @@ class Determination(Base):
     suggested_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
     rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
-    decided_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    decided_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    decided_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Bumps each time the PI resubmits in response to a Contingent determination.
     revision_cycle: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -985,6 +1135,8 @@ class Stipulation(Base):
     adequacy_decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Plain column (no DB-level FK: added via SQLite ALTER); holds users.id.
     adequacy_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    adequacy_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     determination: Mapped["Determination"] = relationship(back_populates="stipulations")
@@ -1039,6 +1191,8 @@ class ClarificationLetter(Base):
     finding_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     confirmed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    confirmed_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     blob_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -1125,9 +1279,9 @@ class ElementFeedback(Base):
     rerun_llm_call_id: Mapped[str | None] = mapped_column(
         ForeignKey("llm_calls.id"), nullable=True
     )
-    analyst_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    analyst_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     retention_purged_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
@@ -1271,9 +1425,9 @@ class KBDocument(Base):
         ForeignKey("kb_documents.id"), nullable=True
     )
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    uploaded_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    uploaded_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    uploaded_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     chunks: Mapped[list["KBChunk"]] = relationship(
@@ -1392,16 +1546,16 @@ class ExampleCandidate(Base):
         Boolean, nullable=False, default=False
     )
     phi_gate_note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    reviewed_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    reviewed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    reviewed_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     review_reason_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     promoted_to: Mapped[str | None] = mapped_column(String(16), nullable=True)
     promoted_ref_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    created_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    created_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -1431,9 +1585,9 @@ class ExampleSet(Base):
     rendered_block: Mapped[str] = mapped_column(Text, nullable=False)
     example_count: Mapped[int] = mapped_column(Integer, nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    published_by: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    published_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: Attribution snapshot for the id above — see the module docstring.
+    published_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 

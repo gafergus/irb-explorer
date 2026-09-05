@@ -1,4 +1,4 @@
-# IRB Explorer — open SME items
+# VIA — open SME items
 
 **Date:** 2 August 2026
 **From:** Glen Ferguson

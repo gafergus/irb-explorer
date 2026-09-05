@@ -44,6 +44,7 @@ from typing import NamedTuple
 
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
 from db.models import (
     AnalystAction,
@@ -132,7 +133,8 @@ def decide_gate(
     and fresh audit/signal events are emitted.
 
     `user_id` rides the audit events (free-form actor string);
-    `user_id_fk` is the `users.id` FK stored on the check row.
+    `user_id_fk` is the `users.id` stored on the check row, beside the
+    display-name snapshot taken here (see attribution.py).
 
     The caller owns the commit — this function only flushes, so the
     returned `JurisdictionalCheck` carries fresh state but nothing is
@@ -167,12 +169,14 @@ def decide_gate(
     check.analyst_action = action.value
     check.analyst_reason_code = reason_code
     check.analyst_user_id = user_id_fk
+    check.analyst_user_name = actor_display_name(session, user_id_fk)
     check.analyst_decided_at = now
 
     decided_event = record_event(
         event_type="juris.gate_decided",
         submission_id=submission_id,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "gate": gate.value,
             "action": action.value,
@@ -189,6 +193,7 @@ def decide_gate(
             event_type="stage.applicability_override",
             submission_id=submission_id,
             user_id=user_id,
+            user_id_fk=user_id_fk,
             payload={
                 "gate": gate.value,
                 "llm_result": check.result,

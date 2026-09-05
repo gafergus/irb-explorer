@@ -14,12 +14,11 @@ everyone is best" — and ``learning.policy`` enforces that below the settings
 layer. The read routes still work: an institution that published a set before
 the refusal landed can still see it. Nothing new can be created.
 
-Gated on the `admin` role. SME ask 4.3 Q2 approved a distinct `reviewer` role
-("Yes"), and `UserRole.REVIEWER` now exists — but the SME also declined this
-feature, so there is nothing here for a reviewer to review. The reviewer role
-gates the surfaces that ARE live: the institution knowledge base and the
-house-voice addendum. If the learning loop is ever re-enabled, this router
-moves to `CONTENT_REVIEWER_ROLES` with it.
+Gated on admin of IRB Review, alongside the knowledge base — what this loop
+would teach is IRB Review's content, not the install's configuration. SME ask
+4.3 Q2 (2026-08-15) approved a distinct `reviewer` role for exactly these
+content surfaces; the product owner retired that role on 2026-09-03 in favour
+of roles held per module, which is what `require_module_admin` now reads.
 
 Ask 4.3 Q3 answered the separation-of-duties question in advance: "Analyst can
 approve it themselves." So when this does come back, do not build a
@@ -36,7 +35,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from auth.dependency import AuthUser, get_current_user
+from auth.dependency import AuthUser, get_current_user, require_module_admin
+from auth.roles import Module
 from db.models import (
     CandidateKind,
     CandidateStatus,
@@ -50,7 +50,11 @@ from learning import sets as sets_mod
 from learning.policy import LearningLoopDisabled, learning_loop_enabled
 from learning.promotion import PHIGateBlocked
 
-router = APIRouter(prefix="/learning", tags=["admin", "learning"])
+router = APIRouter(
+    prefix="/learning",
+    tags=["admin", "learning"],
+    dependencies=[Depends(require_module_admin(Module.IRB_REVIEW))],
+)
 
 
 # --- schemas ----------------------------------------------------------------

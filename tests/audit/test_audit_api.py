@@ -505,7 +505,51 @@ def test_export_capability_serves_the_pdf_cap_the_renderer_enforces(client):
     assert body["pdf_max_events"] == PDF_MAX_EVENTS
 
 
-def test_non_admin_is_refused():
+@pytest.mark.parametrize("path", ["events", "export-capability"])
+def test_someone_who_administers_nothing_is_refused_at_the_door(path):
+    """The gate is weak on purpose, and this is where "weak" stops.
+
+    The router asks `require_any_module_admin()`, because since migration
+    0030 the ROWS carry the module and `_filter` narrows them per caller —
+    "which rows are yours" is the real question, not "may you open the
+    screen". But a caller who administers nothing is still refused before any
+    of that runs, rather than being handed an empty page: a 200 with no rows
+    says "there is nothing here", which is a different and false statement.
+
+    403, not the 404 this answered while the router sat on
+    `require_module_admin(IRB_REVIEW)`. The 404 hid a module from someone
+    with no role in it; this surface belongs to no single module any more, so
+    there is no such secret to keep.
+
+    Mutation: drop `dependencies=` from `api/admin/audit.py`'s router. This
+    fails with 200 — and `visible_scopes` would have returned `[]`, so the
+    caller would see a plausible, empty audit trail.
+    """
     client = TestClient(create_app())
-    for path in ("events", "export-capability"):
-        assert client.get(f"/api/admin/audit/{path}").status_code in (401, 403)
+    assert client.get(f"/api/admin/audit/{path}").status_code == 403
+
+
+@pytest.mark.parametrize("path", ["events", "export-capability"])
+def test_an_irb_review_analyst_gets_a_403(path):
+    """Membership is not administration, and reading the trail is the larger
+    privilege: an analyst works on studies, an admin reads the record of
+    every study in the module.
+
+    This is the half `visible_scopes` alone would not hold — it filters on
+    `role is ModuleRole.ADMIN`, so an analyst would get `[]` and an empty
+    page rather than a refusal, which reads as "nothing happened".
+
+    Mutation: change the router's gate to `require_module_member(
+    Module.IRB_REVIEW)`. This fails with 200.
+    """
+    from auth.dependency import AuthUser, get_current_user
+    from auth.roles import Module, ModuleRole
+
+    app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(
+        id="analyst",
+        subject_id="test:analyst",
+        email="analyst@example.test",
+        module_roles={Module.IRB_REVIEW: ModuleRole.ANALYST},
+    )
+    assert TestClient(app).get(f"/api/admin/audit/{path}").status_code == 403

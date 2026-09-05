@@ -39,12 +39,42 @@ engineering decision to make and document, not an ask to file.
   labeling"; the discriminator is whether it is evaluated for safety/efficacy.
 - **Learning loop declined** (ask 4.2), hard-gated in `learning/policy.py`.
 - **KB opened at every stage** (ask 6.1); past determinations refused (ask 6.2).
-- **Reviewer role** (ask 4.3), **steer cap 5 / 0 = unlimited** (ask 4.1),
+- **Reviewer role** (ask 4.3) — **REVERSED by the product owner
+  2026-09-03; the role is retired and an institution admin now controls
+  what the model is taught. See the Auth section.**
+- **Steer cap 5 / 0 = unlimited** (ask 4.1),
   **dictation off by default** (ask 5.2), **contrast override** (ask 8.2).
 
 ## Status snapshot (R6 determination + revision loop; desktop app; ML packs; audit admin screen)
 
-**Newest work (on `main`):**
+**Newest work** (everything below is on `main` unless a bullet names a
+branch):
+
+- **Identity and module roles (branch `feat/identity-and-module-roles`)** —
+  migration 0028 replaces the global `users.role` with `user_module_roles`
+  (one role per person per module) and adds time-limited
+  `super_admin_grants`; access is gated once per router rather than once per
+  route (20 per-route gates deleted; 3 router declarations now cover 74
+  admin routes — counting method pinned in design.md §16.4 and enforced by
+  `tests/auth/test_route_count.py`, because this figure has been wrong four
+  times); identity arrives through an `AuthProvider` seam with a real
+  in-process mock OIDC IdP behind `MOCK_IDP_ENABLED`. The `reviewer` role is
+  retired, reversing SME ask 4.3 Q2 — see the Auth section below for the
+  consequence, which is that an institution admin now controls what the
+  model is taught.
+
+- **The module system (branch `feat/identity-and-module-roles`)** —
+  migration 0032 adds `module_entitlements`, and **absence of a row means
+  OFF**. A module runs when its code is present AND it is entitled;
+  `src/app.py` mounts `registry.active()`, the conjunction of the two, so a
+  module nobody bought serves no routes and answers 404 rather than 403.
+  First run switches IRB Review on through the activation layer, wired at all
+  four call sites that mint the first administrator. Module-owned migrations
+  run under their own `version_table` (`alembic_version_consent`), never as a
+  branch of the core chain. `src/modules/pack.py` is the single install
+  gateway. Consent is the second module and a deliberate shell — it exists so
+  install → migrate → enable → disable actually runs against something. See
+  "Modules" below and `docs/MODULE_PACKS.md`.
 
 - **Final SME answer packet applied (2026-08-15)** — the largest single
   content change since R5, and the reason the SME tracking documents are
@@ -86,7 +116,7 @@ engineering decision to make and document, not an ask to file.
   uvicorn-in-thread + WKWebView window + auto-migrate + per-user data dir,
   local single-user mode, first-run Anthropic-key/offline setup
   (`src/api/desktop.py`), back/forward nav. `resource_root()` for frozen-bundle
-  paths; signed + notarized `.dmg` pipeline (`IRB Explorer.spec`,
+  paths; signed + notarized `.dmg` pipeline (`VIA.spec`,
   `entitlements.plist`). numpy k-means replaced sklearn in the branding palette.
 - **ML packs** — `src/mlpacks/` + `corpus/ml_packs.yaml`: optional heavy ML
   components install on demand outside the bundle (SHA-256 verify, safe
@@ -157,19 +187,35 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**Tests passing** (one skips until `make fixtures` downloads the binary
-fixtures; frontend: 49 vitest tests).
-Migrations chain `0001 → 0007 → 0009 (branding) →
+**Tests passing** — 2307 Python tests collected, 2306 passing and 1 skipped
+(`tests/evals/test_head_to_head_eval.py` skips until someone records real
+competitor-model responses; nothing in this repo fabricates them). Frontend:
+116 vitest tests across 17 files, plus `tsc -b --noEmit`. Both figures are
+what `PYTHONPATH=src pytest -q` and `npx vitest run` printed on 2026-09-05 on
+`feat/identity-and-module-roles`; the previous 2292/110 were stale.
+The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
 → 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop
 → 0017_local_auth → 0018_audit_chain → … → 0023_example_sets → 0024_study_archive
 → 0025_finding_clarification → 0026_document_removal
-→ 0027_clarification_letters`
-(the numerically-odd ordering is intentional — `0008_llm_call_provider`
+→ 0027_clarification_letters → 0028_identity_and_module_roles
+→ 0029_system_admin → 0030_audit_event_scope → 0031_attribution_snapshots
+→ 0032_module_entitlements`.
+(An earlier draft of this file said 0030 and 0032 were "claimed by parallel
+work in flight" and that attribution chained 0031 off 0029. Both branches
+landed here; read the chain off `down_revision` and it is linear, 0028 through
+0032, with no fork.)
+(The numerically-odd ordering earlier in the chain is intentional —
+`0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
 the file's `down_revision`).
+
+**A module's chain is not part of that one.** Consent's is `c001` alone,
+recorded in `alembic_version_consent` and run by `modules/migrate.py`, never
+by `alembic upgrade head`. See "Modules" below; `make db-upgrade` moves core
+and nothing else, which is why enabling a module is what applies its schema.
 
 The partner's IRB application form arrived 2026-05-25 (OneAegis xForm
 export, PR #9). The SMEs approved the jurisdictional gates, all six
@@ -243,6 +289,25 @@ click gets a 409 instead of queueing a duplicate set of LLM calls. Every
 runner must release in a `finally` — a stuck claim turns a transient provider
 failure into a permanent block.
 
+## The request body is capped before a route exists
+
+`app.py` mounts `api/body_limit.py::BodySizeLimitMiddleware` first, ahead of
+everything. It counts `http.request` bodies as they arrive and refuses past
+`MAX_REQUEST_BODY_BYTES` with a 413, so the application below never asks for
+the next chunk.
+
+This is not the same cap as `modules/pack.py::MAX_PACK_BYTES`, and the two
+must not be collapsed. `MAX_PACK_BYTES` caps the *pack* and produces the
+readable 422; the transport cap is deliberately looser by an envelope's worth,
+so an oversized pack is answered by the layer that knows what a pack is. A
+route cannot do the transport's job here — `UploadFile` spools the whole body
+to disk before a route body runs, so by the time `write_capped` gets control
+the bytes have already landed.
+
+If you add an upload endpoint, it inherits this. If you need a tighter limit
+for one route, cap it in the route as well; never raise the transport cap to
+suit a single endpoint.
+
 ## Documents are removed, never deleted
 
 An analyst can take a document off a study; it goes to Admin → Documents,
@@ -260,6 +325,38 @@ Removal is not retention. The sweeper still purges a removed document's blobs
 on schedule (`test_removal_does_not_exempt_a_document_from_retention` pins
 this) — retention governs how long data is kept, not who can see it.
 
+## Attribution is a snapshot, not a join
+
+A column that names WHO did something stores two values, written together at
+the moment of the action: the acting `users.id` and the display name that id
+resolved to *then*. Migration 0031 added the `*_name` half beside every actor
+id and **dropped the foreign key from the id** — so a finding still says who
+made it after that account is gone, and deleting a person stops raising.
+
+Resolve names through `src/attribution.py` and nowhere else:
+`actor_display_name(session, user_id)` on write, `attributed_name(snapshot,
+session, user_id)` on read (snapshot first — display must not depend on the
+`users` row existing). `record_event` resolves its own `user_name` from
+`user_id_fk`, so audit call sites pass nothing new.
+
+**Never put a `ForeignKey("users.id")` on an actor column.** An FK is a
+standing claim that the row still exists, and all three things it can do on
+delete are wrong here: RESTRICT is the bug this fixed, CASCADE deletes the
+review record, SET NULL erases who made it.
+`tests/attribution/test_snapshots.py` enforces this structurally — the set of
+FKs to `users.id` must be exactly the four *access* ones
+(`user_sessions.user_id`, `user_module_roles.user_id`,
+`system_admins.user_id`, `super_admin_grants.user_id`), which are not
+attribution: each row IS a live grant, and access must not outlive the
+person. Deleting a user deletes those rows and nothing else.
+
+`audit_events.user_name` is hashed with the row, but appended to the hashed
+material only when it has a value — otherwise every row written before 0031
+would fail verification. It is in `redact.py`'s `_IDENTITY_COLUMNS`: a
+display name identifies a person at least as well as the uuid beside it.
+
+See design.md §16.11.
+
 ## The 6-Stage Architecture
 
 Every PR should reinforce this shape; never re-introduce a linear pipeline:
@@ -274,7 +371,13 @@ Research" call at Stage 2 short-circuits Stages 3, 4, 6. Each submission
 carries a `submission_stages` record per stage with state in
 `{pending, applicable, not_applicable, skipped}`. See design.md §5.13.
 
-Cross-cutting subsystems land alongside the 6-stage spine:
+**The six stages are IRB Review's.** They are that module's spine, not the
+application's: `modules/irb_review.py` is the descriptor that mounts them, and
+an install where IRB Review is switched off runs none of them while the app
+still starts, serves the admin surface, and can switch it back on. Do not add
+a stage to a second module; a module that needs a workflow describes its own.
+
+Cross-cutting subsystems land alongside that spine, and belong to no module:
 
 - **Branding** (`src/branding/`) — institution-skin setup wizard +
   extraction pipeline. Not in any stage; gates on `BRAND_ADMIN_ENABLED`.
@@ -292,6 +395,11 @@ Cross-cutting subsystems land alongside the 6-stage spine:
   audit log, consent-gated operator-pull export. Module is named
   `telemetry` (not `signal`) to avoid shadowing the stdlib `signal`
   module under flat `PYTHONPATH=src`. See design.md §21.
+- **Modules** (`src/modules/`, `src/api/admin/modules.py`) — which products
+  this install runs: descriptors, discovery, `module_entitlements`, the
+  install gateway and module-owned migrations. Not itself a module — it is
+  what decides which ones mount, so it has to answer for an install where
+  every module is off. See "Modules" below and design.md §23.
 
 ## Conventions
 
@@ -336,6 +444,13 @@ Cross-cutting subsystems land alongside the 6-stage spine:
   a later head no longer matches. Migration 0018's backfill certifies
   the table's state on migration day and nothing earlier. See
   design.md §22.
+- **Module install gateway.** Every module pack that reaches disk goes
+  through [`src/modules/pack.py`](src/modules/pack.py)'s
+  `install_module_pack` — no exceptions, for the same reason the three
+  gateways above have none. It verifies the pinned SHA-256 before anything is
+  extracted and refuses a URL install without one; `tests/modules/
+  test_install_gateway.py` forbids any other file in `src/` from unpacking an
+  archive, writing into the modules directory, or touching `sys.path`.
 - **Prompt versioning.** Prompts are versioned strings under
   [`src/llm/prompts/`](src/llm/prompts/). Bump `PROMPT_VERSION` on any text
   change.
@@ -383,18 +498,413 @@ server re-runs the WCAG-AA contrast check on confirm and refuses any
 kit with failing tokens. Rollback via `POST /api/admin/brand/rollback/{id}`
 is one DB update + an `audit_events` row.
 
-## Auth: every API route is gated except healthz
+## Auth: a role is held in a module, and the gate is on the router
 
-The OIDC auth middleware runs ahead of every route except `/api/healthz`.
-Unauthenticated requests get 401. Until the institution's IdP is wired,
-sign-in uses the bundled Authentik broker (see admin panel → Auth tab).
-The user record carries `subject_id` (OIDC `sub` — stable identity),
-`email`, `display_name`, `institution`, `role ∈ {user, admin}`. Admin
-role is required for `/api/admin/*` and `/admin/brand`.
+Every API route except `/api/healthz` requires a session; unauthenticated
+requests get 401. The user record carries `subject_id` (the IdP's stable
+`sub`), `email`, `display_name`, `institution`. It no longer carries the
+role that decides anything: **`users.role` survives migration 0028 only as
+a legacy column**, read by bootstrap and by that migration. Live
+authorization is [`src/auth/roles.py`](src/auth/roles.py). If you find
+yourself reading `users.role` to decide access, you are reading a fossil.
 
-`OPEN-B1` markers in `src/web/brand_routes.py` and `src/config.py` are
-the temporary `BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard
-until the admin-role check supplants it.
+**A role is held *in a module*, not in the system.** `Module` is
+`irb_review | consent`; `ModuleRole` is `admin | analyst`. Migration 0028
+replaced the global role with `user_module_roles` — one row per person per
+module, `UNIQUE (user_id, module)`, so re-granting is how a role is
+*changed* and there is no precedence rule to get wrong. An analyst on IRB
+Review has no business in Consent unless someone granted it. Grant and
+revoke go through `grant_module_role` / `revoke_module_role` and nowhere
+else; those are the only writers of that table, the same way `record_event`
+is the only writer of `audit_events`.
+
+**Super-admin is deliberately NOT a module role.** It is install-wide
+vendor access and it expires. `super_admin_grants.expires_at` is NOT NULL,
+so *"forever" is unrepresentable in the schema* rather than merely
+discouraged by convention. An unexpired, unrevoked row **is** the
+privilege: `auth.roles.active_grant` is queried per request and never
+cached into the session, so a revocation takes effect on the next request
+rather than at next login — a vendor whose access was pulled loses it while
+still holding the page open.
+
+**The `reviewer` role was retired (2026-09-03).** This **reverses SME ask
+4.3 Q2** (2026-08-15), which asked whether a subject-matter reviewer should
+be distinct from a system administrator and answered "Yes" — the reasoning
+being that the person who administers the software is not the person who
+decides what it is taught. The product owner reversed it once the cost was
+put to them.
+
+State the consequence, not just the change: **an institution admin now
+controls what the model is taught.** The knowledge base, the learning loop,
+the example sets and removed documents are gated by
+`require_module_admin(Module.IRB_REVIEW)`, and no role now separates
+administering the software from deciding what it learns. If that ownership
+belongs back with the SMEs, it returns as a decision to revisit — not as a
+bug. [`tests/auth/test_reviewer_role_retired.py`](tests/auth/test_reviewer_role_retired.py)
+is where that is recorded, and it exists precisely so a deleted test does
+not become an accident six months from now. Existing reviewers mapped to
+`irb_review:admin` in migration 0028 — retired *upward*, so nobody lost
+access mid-upgrade.
+
+**Access is gated at the router, not the route.** Five factories in
+[`src/auth/dependency.py`](src/auth/dependency.py), all called with
+parentheses:
+
+| Gate | Means | Applied to |
+|---|---|---|
+| `require_module_member(Module)` | any role in that module, or the system tier | Consent's router (`src/modules/consent/api.py`) — the module's own surface |
+| `require_module_admin(Module)` | admin of that module, or the system tier | IRB Review's own content: KB, learning, removed documents |
+| `require_any_module_admin()` | admin of *any* module | the Users screen, **the audit trail**, and reading the module catalog — surfaces whose content is filtered per caller once inside, or (the catalog) grants nothing by being read |
+| `require_system_admin()` | a `system_admins` row | install-wide: settings, retention, signal, components, environment, vendor, the mock-IdP directory, `system-admins`, the brand wizard, and every write on the Modules surface |
+| `require_super_admin()` | a live vendor grant | **no router yet** — so `auth.superadmin_used` cannot fire; see design.md §16.4 |
+
+**`require_install_admin()` is gone (2026-09-04) — renamed, not redefined.**
+It meant admin of *any* module, so administering one product silently
+conferred authority over the whole install, and three privilege escalations
+arrived through it. Renaming forced all 36 call sites in `src/` (36 lines across 15 files, by
+`git grep -o "is_install_admin\|require_install_admin" 1ba2cd1 -- src`) to be
+re-read rather than inherit a new meaning. Its replacements are named for what they ask:
+`require_system_admin()` for install-wide surfaces, `require_any_module_admin()`
+for the one surface where "admin of something" was genuinely right (staffing).
+The defining property of the new tier — **holding `irb_review:admin` AND
+`consent:admin` is still not a system admin** — is pinned at three layers by
+`tests/auth/test_module_roles.py`, `test_system_admin_grants.py` and
+`test_system_admin_scope.py`. See design.md §16.2a.
+
+**The waterfall lives on `AuthUser`, not in the gate factories.** A system
+admin passes `has_module` and `is_module_admin` for every module, which is
+what makes `_must_administer` (users.py) and `_authorize_group_map_change`
+(settings.py) answer correctly too — both ask those methods directly from
+inside route bodies. They therefore never see the 404 that hides a module
+from someone with no role in it, which is right: that rule hides what an
+institution bought from people who should not learn it, and the install's own
+administrator is not one of them.
+
+The audit trail moved twice on 2026-09-04 — see "The audit trail is scoped
+by module" below for where it ended up and why.
+
+The per-route `Depends(require_admin)` parameters were deleted for this —
+**20** of them across `src/api/admin/`, replaced by **three** router-level
+declarations now covering **74** route decorators there. (Count them from
+the diff and you may get 24 or 42; those are the lines that *contain*
+`Depends(require_admin)` and the lines that merely *mention* `require_admin`
+— imports, prose, the alias and the old router-level declaration included.
+20 is the number of actual route parameters. For the 74, the counting method
+is pinned in design.md §16.4 and enforced by
+`tests/auth/test_route_count.py`: the pattern must allow a prefix before
+`router`, because two routers there are not named plain `router` —
+`kb._context_router` and `modules.catalog_router` — and every pattern that
+misses them yields 72.) The rule is stated once on
+the router in
+[`src/api/admin/__init__.py`](src/api/admin/__init__.py), so a route added
+to one of those files inherits its file's rule without anybody remembering
+to decorate it — which is the difference between a rule and a habit.
+`tests/auth/test_router_scoping.py` holds that line. The IRB router is a
+*sibling* of the install router, not a child: a FastAPI child cannot loosen
+a dependency its parent declares, so nesting would silently keep the
+stricter gate.
+
+**404 versus 403 divides on knowledge.** No role in a module → **404**: an
+institution that did not buy Consent should not learn it exists from an
+error code. In the module but not admin → **403**: an analyst already knows
+the module exists, so hiding it buys nothing and only confuses.
+
+**Identity arrives through a seam.** [`src/auth/providers/`](src/auth/providers/)
+defines an `AuthProvider` protocol whose whole job is to yield one
+`ExternalIdentity` (`subject_id`, `email`, `display_name`, `groups`).
+group → role mapping lives **outside every provider**, in
+[`src/auth/mapping.py`](src/auth/mapping.py), because what an institution's
+group names mean is the institution's decision, edited by an admin — not a
+provider's business. `auth.mapping.apply_group_map` is what WRITES that
+decision, and **both** provisioning paths call it — the `/api/auth/callback`
+round trip and the `Authorization: Bearer` path in
+`auth.dependency._get_or_create_user`. Only the first did until 2026-09-04,
+which made "a federated login is a second door" true for `mock` and false for
+`oidc`. Three implementations ship: `mock`, `oidc`, `local`.
+
+**`/api/auth/callback` answers differently per provider**, and it is
+unauthenticated, so what it does is entirely the provider's answer to "who is
+this request from": `mock` spends a one-time code; `oidc` exchanges a valid
+bearer token for a browser session; `local` returns **501**, because there is
+no round trip to finish. `local` used to accept the caller's own `irb_session`
+cookie and mint a fresh one from it — unlimited session renewal without
+re-authentication, on the provider an unconfigured install actually runs.
+`mock` is covered by `tests/mockidp/test_oidc_roundtrip.py`; the other two,
+which had no coverage at all, by `tests/auth/test_callback_providers.py`.
+**SAML is a reserved slot, deliberately unwritten** — building it blind
+produces code that looks finished and fails on first contact with a real
+IdP; what makes SAML cheap later is this seam, not a speculative
+implementation.
+
+`mock` is a real in-process OIDC IdP with **its own SQLite database**, so
+the login round trip under test is the same dance as production rather than
+a stub. It is fail-closed twice over: it is the *default* value of
+`AuthSettings.provider`, so it additionally requires `MOCK_IDP_ENABLED`,
+and an install that configured nothing falls back to `local` — the offline
+desktop credential — rather than to a demo IdP that mints its own users.
+
+**`PATCH /api/admin/users/{id}/role` returns 501.** It wrote a column that
+no longer affects access, so demoting someone looked like it worked and did
+nothing; 501 rather than 404, because the endpoint is not gone and the
+request is not malformed — the operation is no longer implementable in
+those terms. Real grant and revoke are `PUT` / `DELETE
+/api/admin/users/{id}/modules/{module}`, which refuse with **409** rather
+than leave a module with no administrator. That refusal is enforced inside
+`grant_module_role` / `revoke_module_role`, not only at the route, because
+a federated login is a second door: a group reassignment in the
+institution's IdP would otherwise demote the last admin with nobody at a
+keyboard to refuse it. On the `idp` path the refusal is caught and logged
+inside `apply_group_map` — a directory edit must not fail someone's login,
+only fail to demote them.
+
+**A refusal is audited when it is news.** `apply_group_map` runs on every
+bearer request (not once per login), so a directory that calls a module's last
+administrator an analyst re-decides the same refusal on every request that
+person makes. `auth.module_role_lockout_refused` is therefore written once per
+standing misconfiguration for the `idp` source and every single time for a
+source with a person behind it (`auth.roles._refusal_is_news` /
+`_AUTOMATIC_SOURCES`). For the same reason the last-admin count is read
+unlocked on the refusing path and the write lock is taken only when a demotion
+is about to be ALLOWED — refusing on a stale count is fail-closed, allowing is
+not.
+
+**`PUT /api/admin/settings/auth` needs a system admin, and still runs two
+field-level gates underneath.** Everything in the group except `group_map`
+decides who someone IS — identity is keyed on the OIDC `sub` alone, so
+repointing `oidc_issuer` at a directory you control is equivalent to granting
+yourself every role in the install — and `group_map` is a standing grant that
+`apply_group_map` turns into `user_module_roles` rows on every request. Both
+were reachable by an admin of any module until the system tier landed; the
+router now refuses a module admin before either gate runs. The gates stay
+because neither is the router's to state: `_authorize_group_map_change` is per
+module (a system admin satisfies it by the waterfall) and
+`_authorize_identity_change` is the rule written where the fields are. Pinned
+in `tests/auth/test_system_admin_scope.py`, HTTP for the reachable directions
+and at the function for the one the router now hides.
+
+**Sessions renew by sliding, on an authenticated request.** `POST
+/api/auth/session/renew` extends `user_sessions.expires_at` when the caller's
+live session is within `SESSION_RENEW_WITHIN` (7 of the 30 days) of expiring.
+It requires a valid session — expired and revoked ones answer 401 and are
+never resurrected — and the threshold is what keeps it from being a write per
+request. `/api/auth/callback` stays **501** under `local`: it is the OIDC
+redirect handler, and the renewal that used to fall out of it was
+unauthenticated and minted a fresh session from any cookie it was handed.
+
+**`BOOTSTRAP_ADMIN_EMAIL` after install is an operator decision.** While it is
+set, whoever controls that address becomes an administrator on sign-in if the
+install has none — since 2026-09-04 that promotion grants the system tier as
+well as `irb_review:admin`, because a module admin who cannot configure the
+install has not been let back in. The door was deliberately NOT widened to
+fire when the install has module admins but no system admin: that would make
+control of one email address control of any install, a larger hole than the
+lockout it would fix. Recovery from a lost system tier is the vendor grant or
+direct database access. The product cannot reach that state (the last-admin guard),
+but a restored database or a hand-run DELETE can — which is why it is also the
+only lockout recovery left: there is no per-user delete, `POST /api/auth/setup`
+404s forever once any user exists, and vendor super-admin is granted by the
+institution, never self-granted. Unset it and accept that recovery means
+database access, or leave it set and treat the address as a credential. See
+`src/auth/bootstrap.py`'s docstring; what is not defensible is leaving it set
+by accident.
+
+**`users.role` is written, shown, and read by nothing.** Migration 0028
+replaced it with `user_module_roles` but did not drop it, and
+`grant_module_role` / `revoke_module_role` never mirror into it — so demote
+an administrator and the column says `admin` forever. `auth/bootstrap.py`
+stopped consulting it on 2026-09-04 (a column conferring nothing must not
+answer "does this install have an administrator"), and
+`tests/auth/test_legacy_role_column.py` holds the structural half: **every
+`.role` attribute read in `src/` is one of a short list traced by hand**, and
+exactly one of them touches `users.role` at all (the Users list rendering it).
+No test can tell an access decision from any other expression — the judgement
+is a human one, made per listed read, and the test is what forces it to be
+made again whenever the list would change. It said "no module decides access
+from it" before 2026-09-04 while matching literally nothing: the old matcher
+required the string `User.role`, which appears nowhere in `src/`, and could
+not see `user.role` even in principle.
+
+## The audit trail is scoped by module
+
+`audit_events.scope` (migration 0030) is either a `Module` value or the
+literal `install`. It is what makes one table serve three readers without
+serving each of them everything.
+
+**Derived at the write, never passed in.** `record_event` stamps
+`scope_for_event_type(event_type)` and has no `scope=` parameter — the same
+single-writer discipline the chain has, for the same reason: a hundred call
+sites are a hundred chances to be wrong, and a row visible to the wrong
+people is not a bug anyone reports. The table is keyed by the WHOLE event
+type, not by its prefix (see :1110 and `audit/scope.py`'s docstring for why a
+prefix was not small enough), and lives in
+[`src/audit/scope.py`](src/audit/scope.py); `tests/audit/test_scope.py` scans
+`src/` by AST and fails on an event type with no entry, on an entry no event
+type uses, and on a `record_event(event_type=<not a literal>)` the scan cannot
+resolve. **Adding a `consent.*` event and its `EVENT_SCOPES` entry belongs in
+one commit** — the structural test will stop you otherwise, and that is the
+guard working.
+
+**An unknown prefix falls to `install`**, which is fail-closed: install rows
+are the system administrator's alone, so a forgotten classification hides a
+row rather than showing one.
+
+**Reads filter, and there is one read path.** `AuditFilter.scopes` rides
+`audit/query.py`'s single builder, so browse, summary, facets and all three
+export formats inherit the rule by construction. `api/admin/audit.py::_filter`
+sets it from `visible_scopes(current_user)` and never from the query string.
+`None` means unrestricted and `[]` means nothing — `build_query` tests
+`is not None`, because a truthiness test would hand the whole table to exactly
+the caller entitled to none of it.
+
+**Who sees what:** a system admin, everything. A module admin, their own
+module(s) and *never* `install` — no combination of module admin roles adds up
+to the install, which is the property the system tier exists to make true. An
+analyst, nothing (and they are refused at the door as well).
+
+**The chain is not involved.** `scope` is not hashed, which is what let 0030
+add it — and let its backfill rewrite the column on every existing row —
+without invalidating history. `build_manifest` still verifies the whole table
+for every caller, so a scoped export shows only permitted rows while
+witnessing that the entire log is intact.
+
+**The accepted cost** (product owner, 2026-09-04): a module admin cannot see
+install-wide events, `llm.*` included — so not even the record of the calls
+their own module's reviews made, since the same gateway serves branding vision
+calls. If it becomes a real complaint the fix is a third scope, not a widening
+of this one.
+
+**There is no `OPEN-B1` marker in `src/`** — only B2 and B3 — and there was
+none on `main` either, so this was never a marker this branch removed. The
+access half of what it described is done: `src/web/brand_routes.py`'s
+`admin_router` carries `Depends(require_system_admin())`. `BRAND_ADMIN_ENABLED`
+remains beside it and is not a placeholder for that check: it decides whether
+the wizard is mounted at all, is checked first so a disabled wizard is a 404
+rather than a 403, and whether an institution wants the wizard present is a
+product question, not an open dependency.
+
+## Modules: a product is code plus an entitlement
+
+**Two facts decide whether a module runs, and they have two mechanisms.**
+Code **present** — bundled in the release or installed under
+`registry.installed_root()` — is `registry.discover()`. **Entitled** — a row
+in `module_entitlements` (migration 0032) saying yes — is
+`entitlement.is_enabled()`. `registry.active()` is the conjunction and the
+only thing [`src/app.py`](src/app.py) asks. **No row means OFF**: nothing is
+seeded, so a customer who did not buy Consent has its code on disk and no
+entitlement, which is off.
+
+**A disabled module 404s, and that is the point.** Nothing is mounted, so
+there is no route to refuse; a 403 would tell the caller the feature exists.
+That holds for a system administrator too — the absence is structural, not a
+gate being strict. `_mount_active_modules` runs at app construction (discovery
+imports code, and FastAPI has no supported unmount), so **enabling takes
+effect at the next process start**, and the enable endpoint says so in its
+response.
+
+**A module is a descriptor, not a directory.** `ModuleDescriptor`
+(`src/modules/__init__.py`) carries id, display name, routers, nav entries and
+an optional `migrations_dir`. Extracting a module system from a one-module app
+was affordable only because it cost zero file moves: `modules/irb_review.py`
+names the routers `api/` already defined, and its `migrations_dir` is `None`
+because IRB Review's tables were created by the core chain and always will
+have been.
+
+**Two delivery routes, one discovery.** *Bundled* code ships inside the
+release under `src/modules/<id>/`; *installed* code lands under
+`installed_root()` — `MODULES_DIR`, else `IRB_DATA_DIR/modules`, else
+`~/Library/Application Support/IRB Explorer/modules` on macOS, else
+`STORAGE_DIR/modules`. Bundled always beats installed. An installed pack is
+imported **by file location** under a private module name — never by putting
+its directory on `sys.path`, which would let a pack named `consent` claim that top-level
+name for the whole process (the same shadowing problem `PYTHONPATH=src` and
+the `telemetry` rename exist to avoid). A pack that will not import is skipped
+with a warning, not fatal: a half-downloaded Consent must not take IRB Review
+down with it.
+
+**Install gateway.** [`src/modules/pack.py`](src/modules/pack.py)'s
+`install_module_pack` is the **only** way a module's code reaches disk — the
+fourth gateway in this codebase, beside `llm/client.py`, `corpus/loader.py`
+and `record_event`, and here for the same reason: an unverified install is
+never a decision somebody makes, it is a second code path that skipped a check
+the first one does. It verifies, in this order and all *before* anything
+existing is touched: a URL install has a pinned SHA-256 in the catalog (refused
+here, not at the caller); the checksum matches, on every install including a
+reinstall or an upgrade; the archive format and every member; the layout (a
+package root, and `migrations/` carrying version scripts only — an `env.py` in
+a pack is a way to reach the core chain). Only then does
+`archives.install_archive` swap the tree in by rename. `tests/modules/
+test_install_gateway.py` makes that a rule rather than a docstring: nothing
+else in `src/` may unpack an archive, write into the modules directory, or put
+a path on `sys.path`, and a fourth rail reads the gateway's own AST so the
+checksum cannot become conditional. **Verified means "these are the bytes the
+catalog named", never "this archive is trustworthy"** — signing is the next
+layer and is deliberately out of scope, so until it exists the trust boundary
+is whoever controls the catalog URL.
+
+**Module-owned migrations are a second chain, not a branch.**
+`modules/migrate.py` runs a pack's version scripts under
+`alembic_version_<module id>`, through the one shared env at
+`src/modules/_alembic/`. Not an alembic branch: branches share a single
+version table and need merge revisions, which is exactly the entanglement a
+separately-sellable module must not create. `alembic upgrade head` and `make
+db-upgrade` move core and nothing else — a module's schema is applied by
+enabling it. Six rails in `tests/modules/test_structural_rails.py` (one test
+each, `test_rail_*`) hold the separation: every module table carries its
+module's prefix (`consent_`); no core migration references a module table
+(rail 2), no core model FKs one (2b), no core model declares one (2c); every
+module chain has its own version table (3) and is not a branch of core (3b).
+Rail 2 is the one that could only ever fail in the field — a core migration touching a module's table works perfectly on
+the machine doing the reviewing.
+
+**Nothing drops a module's tables. Ever.** Disabling unmounts routers;
+uninstalling removes code. Neither touches schema, and there is no
+`downgrade_module` — a module switched back on must find its data where it
+left it, and a determination that relied on it still has to be explicable.
+Retention governs how long data is kept; uninstalling is not retention. This
+is the same rule documents live under.
+
+**Uninstall means "stop running this", including where we cannot delete the
+bytes.** An installed pack's directory is deleted. A bundled module's code is
+in the release — unremovable in the signed `.app` and wrong to delete anywhere
+else — so `registry.mark_uninstalled` writes a marker that takes it out of
+discovery: nothing mounts, the endpoints 404, and the screen says "not
+installed". IRB Review is `PERMANENT_MODULE` and behaves identically from
+outside; that the release still carries its bytes is our release-engineering
+detail, not a fact the institution has any use for.
+
+**The catalog is a sales surface, not an entitlement.**
+`corpus/module_catalog.yaml` is the release's default answer and
+`MODULE_CATALOG_URL` (or `catalog_url` in that file) is the live one, fetched
+and validated by `POST /api/admin/modules/catalog/refresh` before it replaces
+the cached copy. The whole catalog is listed to **any** administrator,
+including modules the institution has not bought — showing them is how an
+administrator learns those modules exist — and every row reports **five**
+separate facts, because they fail independently and a combined status hides
+which one is false: `installed` (the code is here and not removed),
+`code_present` (the code is reachable at all — differs from `installed` only
+on a row somebody removed, and is the difference between needing the pack back
+and needing a click), `enabled` (an entitlement row says yes), `availability`
+(anybody has ever decided about this module), and `installable` (a pack could
+be installed *here* — false for a catalog entry a later release will carry,
+which both install endpoints 404 for). The fixes are a deployment, a click,
+and a purchase order. An unowned row is greyed on screen and its action reads
+"Add to this install" rather than "Enable" — presentation only; the control
+stays live, because enabling is what creates ownership, and the server never
+consults `availability`. A module whose migrations refuse is a 422 carrying
+alembic's own words (`activation.ModuleMigrationError`), never a 500: install →
+migrate → entitle means that failure leaves the module off and the app serving.
+Reading the list is `require_any_module_admin()`
+(`catalog_router`); every write — enable, disable, install, uninstall, catalog
+refresh — is `require_system_admin()`. An unowned module is still not mounted,
+so listing it grants nothing. The pack format, the catalog entry shape and how
+`MODULE_CATALOG_URL` is configured are written down for module authors in
+[`docs/MODULE_PACKS.md`](docs/MODULE_PACKS.md).
+
+**Nav is server data.** `GET /api/modules` returns the active modules *this
+caller holds a role in*, with the `NavEntry` list off each descriptor;
+`AppShell.tsx` renders that. The frontend used to keep its own map of modules
+and routes, which knew nothing about entitlement and so offered links to
+routes that 404'd.
 
 ## eCFR MCP: refresh-only
 
@@ -504,9 +1014,15 @@ PYTHONPATH=src .venv/bin/pytest -q       # PYTHONPATH is load-bearing, see below
 
 Two things to know when you do:
 
-- **`transformers` cannot match CI on macOS.** `docling-ibm-models` caps it at
-  `<5.9.0` for `sys_platform == "darwin"` only, so CI gets 5.15 and macOS gets
-  5.8. Forcing CI's version makes `pip check` fail. Leave it.
+- **`transformers` may or may not match CI on macOS — it depends on which
+  `docling-ibm-models` you have.** Up to 3.14.0 it capped transformers at
+  `<5.9.0` for `sys_platform == "darwin"` only, so CI got 5.15 while macOS got
+  5.8 and forcing CI's version made `pip check` fail. Upstream lifted that on
+  the version CI now resolves: both bounds are `<6.0.0`. So a current venv
+  matches CI and a drifted one still does not — check the installed bound
+  before concluding anything. `tests/test_transformers_platform_cap.py` asserts
+  the part that is true either way: macOS's ceiling is never *higher* than
+  everywhere else's.
 - **An in-place upgrade can leave `docling` half-installed.** `docling` and
   `docling-slim` both write into `site-packages/docling/`, and uninstalling the
   old version deletes files the new one already wrote — so
@@ -588,7 +1104,50 @@ Branding events follow the same pattern: `brand.extract_started`,
 `brand.drift_detected`. Signal events likewise:
 `signal.suggestion_surfaced`, `signal.suggestion_dispositioned`,
 `signal.consent_recorded` — emitted only via `src/telemetry/emit.py`
-(the consent event via `src/api/admin/signal.py`). The audit trail also
+(the consent event via `src/api/admin/signal.py`).
+
+Identity and access changes are namespaced under `auth.`:
+`auth.superadmin_granted`, `auth.superadmin_used`,
+`auth.superadmin_revoked` (`src/api/admin/vendor.py`, `_used` from
+`require_super_admin()` in `src/auth/dependency.py`);
+`auth.module_role_granted`, `auth.module_role_changed`,
+`auth.module_role_revoked`, `auth.module_role_lockout_refused` — all four
+emitted only from `src/auth/roles.py`, the same single-writer discipline
+`record_event` has. `_granted` vs `_changed` divides on whether a role
+already existed, and re-granting the role someone already holds writes
+**nothing**: otherwise every federated login would rewrite the row and bury
+the real change under a stream of identical events. Payload `source` is the
+provenance — `"idp"` means the claims decided it and no person did, which is
+why `granted_by` is null there rather than misleadingly blank.
+
+There is deliberately **no `auth.superadmin_expired`**. Expiry is a clock
+fact, not an act anyone performs; a background job existing only to log it
+would be the wrong shape. `_used` says when vendor access was exercised and
+`expires_at` says when it lapsed, which is what an auditor actually asks.
+(The identity spec §6 lists four event types — the spec is what is wrong
+here, not the code.)
+
+Which products this install runs is namespaced under `module.`:
+`module.enabled`, `module.disabled`, `module.uninstalled`,
+`module.installed`, `module.install_failed`, `module.migration_failed`
+(the first three and the last from `src/modules/activation.py`, the install
+pair from `src/api/admin/modules.py`) and `module.catalog_refreshed`. They are
+written by the activation layer rather than by `entitlement.set_enabled`,
+which says nothing on purpose: an event written where the boolean flips would
+claim a module went live before the schema behind it existed. All of them are
+**install-scoped** despite naming a module in their payload — which products
+an institution has switched on is a fact about the install, and the act is a
+system administrator's. The mock IdP's directory logs `mockidp.user_added` /
+`mockidp.user_removed`, and ML packs `mlpack.install_started`,
+`mlpack.installed`, `mlpack.install_failed`, `mlpack.removed`.
+
+**Every event type must be classified in
+[`src/audit/scope.py`](src/audit/scope.py)** — per event type, not per
+prefix — or `tests/audit/test_scope.py` fails; a stale entry for an event type
+nothing emits fails it too. Adding an event and adding its scope are one
+change.
+
+The audit trail also
 logs its own egress: `audit.exported`, recorded by
 [`src/api/admin/audit.py`](src/api/admin/audit.py) on every export
 (CSV/JSONL/PDF, full or redacted), payload carrying `format`,
@@ -603,25 +1162,45 @@ guessing. With the SME cycle closed, most such dependencies are now
 engineering decisions to make and document rather than questions to
 file. Active markers:
 
-- `OPEN-B1` in `src/web/brand_routes.py` and `src/config.py` — replace
-  `BRAND_ADMIN_ENABLED` env-flag with admin-role check from `users`
-  table once auth is end-to-end.
+- `OPEN-AUDIT-SCOPE` — **closed 2026-09-04 by migration 0030.** Kept here
+  only so the closure is not re-opened from memory: `audit_events.scope`
+  exists, `record_event` derives it, the reads filter on it, and the surface
+  is back on `require_any_module_admin()`. See "The audit trail is scoped by
+  module" above. No marker remains in `src/`.
 - `OPEN-B2` in `src/branding/extractor.py` — brand-guidelines PDF
   parsing currently falls through to the existing PDF parsing infra; a
   dedicated SOP-style prompt would lift extraction quality.
 - `OPEN-B3` in `src/branding/extractor.py` — non-Latin / RTL
   institutional sites may need self-hosted typography this extractor
   does not yet vet.
-- `OPEN-PG` in `src/audit/chain.py` — the Postgres branch of
-  `lock_head()` (`SELECT ... FOR UPDATE`) and its unsynchronised
-  genesis-row insert are written and reviewed but have **never
-  executed**: `tests/conftest.py`'s `isolated_database` fixture stands
-  up SQLite only, so nothing in CI reaches them, and the concurrency
-  test that earns the whole function (`test_concurrent_writers_do_not_
-  fork_the_chain`) runs against the sibling SQLite branch. Treat the
-  Postgres path as ready, not proven. Minimum credible coverage before
-  a Postgres deploy: a postgres service in CI running `tests/audit/`
-  plus that concurrency test against it.
+- `OPEN-PG` in `src/audit/chain.py` — **closed 2026-08-04 for the code
+  path it named, and this entry is kept only so the closure is not
+  re-opened from memory.** `.github/workflows/tests.yml` runs the *whole*
+  suite twice on every push — once on SQLite, once against a Postgres 17
+  service via `TEST_DATABASE_URL`, which `tests/conftest.py` switches the
+  `isolated_database` fixture onto — so `lock_head()`'s `SELECT ... FOR
+  UPDATE` branch executes, and `test_concurrent_writers_do_not_fork_the_
+  chain` (the test that earns the whole function) passes against real
+  Postgres with 20 concurrent writers and no forked chain. Locally:
+  `make test-pg-docker`. `src/audit/chain.py` records the same correction
+  at the branch itself; full notes in `docs/postgres.md`. **Still genuinely
+  open:** the genesis-row insert below that branch remains unsynchronised
+  on Postgres — two writers racing there would collide on `id=1`. Left
+  deliberately un-papered-over, because the condition is unreachable on any
+  database migration 0018 has touched and a silent upsert would hide a
+  broken migration state.
+- **CLOSED 2026-09-04 (migration 0031): `--reset-admin` and the missing
+  per-user delete.** Kept here so the closure is not re-opened from memory.
+  Seven pre-0028 tables FK'd `users.id` with no cascade, so `delete(User)`
+  raised on any install whose admin had actually used the app. The product
+  owner answered the question that had kept it open — what happens to a
+  submission whose analyst is deleted — with **snapshot the actor, don't join
+  to them**: every actor column now stores the acting `users.id` AND the
+  display name it resolved to at write time, and the FK is gone. See
+  "Attribution is a snapshot, not a join" above and design.md §16.11.
+  **Still open, and it is a product surface rather than a schema problem:**
+  there is no per-user delete *endpoint*. The schema no longer refuses one;
+  nobody has built it. §16.11 says what it would have to delete.
 - `src/parsing/vision_fallback.py` — `NotImplementedError` until LLM
   client exercise.
 
@@ -636,7 +1215,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (941 tests)
+make test                        # full Python suite (2307 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
@@ -662,6 +1241,30 @@ OIDC via GHA — see workflow comments for the verify one-liner). The
 runner runs `jlumbroso/free-disk-space` ahead of the build to make room
 for the ML deps (scikit-learn, spacy, Pillow, etc.).
 
+**Modules in the image.** A bundled module needs no installer: its code is
+under `/app/src/modules`, copied with the rest of `src/`, so an image update
+*is* the install and `registry.discover()` finds it on the next start. Only
+the entitlement row decides whether it then mounts. Verified 2026-09-05
+against a locally built `--target runtime` image on linux/arm64 — both bundled
+modules discovered with `/var/lib/irb-explorer/data/modules` not existing at
+all, nothing mounted until entitled, Consent's chain applied under
+`alembic_version_consent` while core's `alembic_version` did not move, and
+disabling unmounted the routes without dropping `consent_documents`. The
+cheap version of that check:
+
+```bash
+docker run --rm <image> python -c \
+  "from modules.registry import present; print(sorted(m.value for m in present()))"
+```
+
+Installed packs land in `$STORAGE_DIR/modules` — inside
+`/var/lib/irb-explorer/data`, which the image now declares as a `VOLUME` and
+`docker-compose.yml` already mounts. There is deliberately **no** nested
+`VOLUME` on `.../data/modules`, though the module plan called for one: a
+nested anonymous volume is mounted over the operator's own mount of the
+parent, so packs would land somewhere nobody mounted and vanish on the next
+container recreation. The Dockerfile says so at the line.
+
 ## Files Claude Code should not touch without confirmation
 
 - `corpus/cfr_45_46/*.md` — committed regulatory text. Refresh via
@@ -675,6 +1278,11 @@ for the ML deps (scikit-learn, spacy, Pillow, etc.).
 - `corpus/ml_packs.yaml` — optional ML-pack catalog (id/version/url/sha256).
   Engineering owns the mechanism; the id/version list + pinned checksums are
   release-managed (fill `sha256` before publishing a pack URL).
+- `corpus/module_catalog.yaml` — which products exist and where each pack
+  lives (id/name/description/version/url/sha256, plus `catalog_url`). Same
+  class as `ml_packs.yaml`: engineering owns the mechanism, the entry list and
+  the pinned checksums are vendor-owned and release-managed. Fill `sha256`
+  before publishing a `url` — an unpinned URL install is refused, by design.
 - `corpus/cfr_45_46/_meta.yaml` — corpus pin date. Updated by
   `scripts/refresh_corpus.py` only.
 - `corpus/document_requirements.yaml` — SME-owned matrix of which

@@ -62,8 +62,8 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from attribution import actor_display_name
 from audit.log import record_event
-from db.session import SessionLocal
 from corpus.loader import current_corpus_version
 from db.models import (
     ElementFeedback,
@@ -74,6 +74,7 @@ from db.models import (
     InputMode,
     ReviewCheck,
 )
+from db.session import SessionLocal
 from feedback import gate_steer
 from feedback.errors import (
     ElementLockedError,
@@ -238,6 +239,7 @@ def record_feedback(
         feedback_text_sha256=_sha256(text) if text else None,
         input_mode=input_mode.value,
         analyst_user_id=user_id_fk,
+        analyst_user_name=actor_display_name(session, user_id_fk),
     )
     session.add(feedback)
     session.flush()
@@ -249,6 +251,7 @@ def record_feedback(
         event_type="feedback.recorded",
         submission_id=resolved_submission,
         user_id=user_id,
+        user_id_fk=user_id_fk,
         payload={
             "element_type": element_type.value,
             "element_id": element_id,

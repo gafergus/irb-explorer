@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for the IRB Explorer standalone macOS .app (Phase-0 POC).
+"""PyInstaller spec for the VIA standalone macOS .app (Phase-0 POC).
 
 Excludes the heavy torch/Docling parse stack (~800 MB) — parsing is lazy and
 gets replaced by the lightweight parser in the slimming phase — while keeping
@@ -50,6 +50,18 @@ datas = [
     ("alembic.ini", "."),
     ("src/web/static", "src/web/static"),
     ("src/letters/templates", "src/letters/templates"),
+    # The one alembic env every module's migrations run under. alembic reads
+    # env.py off the FILESYSTEM, so this cannot ride in the PYZ archive with
+    # the rest of `modules/` — `modules/migrate.py` resolves it through
+    # `resource_root()` and expects it here. Without this line a module pack
+    # installs fine in dev and fails to migrate only inside the signed .app.
+    ("src/modules/_alembic", "src/modules/_alembic"),
+    # Consent's own version scripts, for the same reason one line up: alembic
+    # reads them off the filesystem, `modules/consent/__init__.py` resolves
+    # `MIGRATIONS_DIR` through `resource_root()`, and without this line
+    # enabling Consent works in dev and fails only in the notarized build.
+    # A bundled module that owns a chain needs one of these lines each.
+    ("src/modules/consent/migrations", "src/modules/consent/migrations"),
     # Usage docs served by the in-app /docs viewer. Keep in step with
     # `_DOCS` in src/api/docs.py — a file listed there but not bundled here
     # silently vanishes from the viewer in the packaged app, and one bundled
@@ -102,7 +114,7 @@ for pkg in [
 for pkg in ["uvicorn", "api", "db", "llm", "auth", "settings", "telemetry",
             "corpus", "deidentify", "parsing", "branding", "review",
             "triage", "jurisdictional", "retention", "ingest", "audit", "web",
-            "determination", "letters", "mlpacks", "desktop"]:
+            "determination", "letters", "mlpacks", "desktop", "modules"]:
     _found = collect_submodules(pkg)
     if not _found:
         raise SystemExit(
@@ -179,7 +191,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="IRB Explorer",
+    name="VIA",
     debug=False,
     strip=False,
     upx=False,
@@ -192,16 +204,24 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="IRB Explorer",
+    name="VIA",
 )
 app = BUNDLE(
     coll,
-    name="IRB Explorer.app",
+    name="VIA.app",
     icon=None,
-    bundle_identifier="com.irbexplorer.desktop",
+    # Renamed with the product, deliberately and once. macOS keys the
+    # code-signing identity, the notarization ticket and TCC grants (the
+    # microphone permission a user has already granted) to this string, so
+    # changing it makes VIA a different app to the OS and re-prompts for
+    # everything. That is a migration cost, and there is nothing to migrate:
+    # the product is pre-release with no installed base. Pre-release is the
+    # only moment this is free -- after a customer has it, every future
+    # version must keep this string or break their permissions and updates.
+    bundle_identifier="com.via.desktop",
     info_plist={
-        "CFBundleName": "IRB Explorer",
-        "CFBundleDisplayName": "IRB Explorer",
+        "CFBundleName": "VIA",
+        "CFBundleDisplayName": "VIA — Virtual IRB Assistant",
         "CFBundleShortVersionString": "0.3.0",
         "CFBundleVersion": "0.3.0",
         "NSHighResolutionCapable": True,
@@ -211,7 +231,7 @@ app = BUNDLE(
         # the mic button. Required alongside the audio-input entitlement, or
         # getUserMedia() fails silently in WKWebView.
         "NSMicrophoneUsageDescription": (
-            "IRB Explorer uses the microphone only when you choose to dictate "
+            "VIA uses the microphone only when you choose to dictate "
             "feedback. Speech is transcribed on this machine; no audio is "
             "stored or sent anywhere."
         ),

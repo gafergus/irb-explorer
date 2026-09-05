@@ -375,6 +375,7 @@ def _upsert_check(
         row.analyst_action = None
         row.analyst_reason_code = None
         row.analyst_user_id = None
+        row.analyst_user_name = None
         row.analyst_decided_at = None
     if payload is not None:
         row.result = payload.result

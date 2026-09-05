@@ -16,15 +16,61 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
+import { ElevatedBanner } from "@/components/ElevatedBanner";
+import { isAnyModuleAdmin } from "@/api/admin";
+import { useModules } from "@/api/modules";
+import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
 import type { components } from "@/api/types.gen";
 
 type AppInfo = components["schemas"]["AppInfo"];
 
-const NAV = [
-  { to: "/studies", label: "Studies", end: true },
-  { to: "/docs", label: "Documentation", end: false },
-  { to: "/admin", label: "Administration", end: false },
-];
+export interface NavEntry {
+  to: string;
+  label: string;
+  end: boolean;
+}
+
+/**
+ * Nav, as data from the server.
+ *
+ * `GET /api/modules` returns one entry per module that is BOTH active on this
+ * install and enterable by this caller, each carrying the nav its descriptor
+ * declares. Three facts, each answered where it is known: what exists
+ * (`registry.discover`), what is switched on (`module_entitlements`), and who
+ * may enter (`AuthUser.has_module`, the same question the module's own routes
+ * ask, waterfall included).
+ *
+ * It used to be built here, from `module_roles` against a `MODULE_ROUTES` map
+ * the frontend kept. That map could not know about entitlement, so it offered
+ * a link to a disabled module's route — and once `app.py` began mounting only
+ * what is switched on, that link led to a 404. Hiding a nav item is not a
+ * security control (every module route gates itself regardless); offering one
+ * the server would refuse is a product defect, and a frontend list of modules
+ * guarantees one of the two eventually.
+ *
+ * "Documentation" is install-wide and shown to anyone signed in;
+ * "Administration" is gated exactly as the server gates the panel's door
+ * (`isAnyModuleAdmin`), because a module admin still has the Users screen and
+ * their own module's tabs in there. Which tabs they then see is `AdminPage`'s
+ * `visibleTabs`.
+ *
+ * Returns `[]` while either query is unresolved — an unauthenticated or
+ * still-loading caller sees no destinations rather than a flash of ones they
+ * may not have.
+ */
+export function useNav(): NavEntry[] {
+  const { data } = useCurrentUser();
+  const modules = useModules();
+  if (!data) return [];
+  const items: NavEntry[] = (modules.data ?? []).flatMap((m) =>
+    m.nav.map((entry) => ({ to: entry.path, label: entry.label, end: true })),
+  );
+  items.push({ to: "/docs", label: "Documentation", end: false });
+  if (isAnyModuleAdmin(data)) {
+    items.push({ to: "/admin", label: "Administration", end: false });
+  }
+  return items;
+}
 
 export const THEME_KEY = "irb-explorer-theme";
 
@@ -91,6 +137,8 @@ function CorpusPin() {
 export function AppShell() {
   const { theme, toggle } = useTheme();
   const location = useLocation();
+  const activeGrant = useActiveGrant();
+  const nav = useNav();
 
   return (
     <div className="min-h-screen bg-background">
@@ -101,18 +149,26 @@ export function AppShell() {
         Skip to content
       </a>
 
+      {/* Vendor access must never be ambient — see ElevatedBanner. Mounted
+          here, above the header, so it is the first thing on every screen
+          inside the shell for as long as the elevation is live. */}
+      <ElevatedBanner
+        grantedBy={activeGrant?.grantedBy}
+        expiresAt={activeGrant?.expiresAt}
+      />
+
       <header className="sticky top-0 z-40 border-b border-border bg-surface/85 backdrop-blur">
         <div className="flex h-14 items-center gap-4 px-4 sm:px-6">
           <Link to="/" className="flex items-baseline gap-2">
             <span className="font-heading text-base font-semibold tracking-tight">
-              IRB Explorer
+              VIA
             </span>
           </Link>
 
           {/* The menu bar. Duplicated in the sidebar at wide widths on
               purpose: the bar is for orientation, the sidebar for reach. */}
           <ul className="hidden items-center gap-1 md:flex">
-            {NAV.map((item) => (
+            {nav.map((item) => (
               <li key={item.to}>
                 <NavLink
                   to={item.to}
@@ -159,7 +215,7 @@ export function AppShell() {
           className="hidden w-52 shrink-0 border-r border-border xl:block"
         >
           <ul className="sticky top-14 space-y-0.5 p-3">
-            {NAV.map((item) => (
+            {nav.map((item) => (
               <li key={item.to}>
                 <NavLink
                   to={item.to}
@@ -186,7 +242,7 @@ export function AppShell() {
           aria-label="Sections"
           className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-surface md:hidden"
         >
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}

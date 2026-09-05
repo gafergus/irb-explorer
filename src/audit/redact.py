@@ -48,7 +48,35 @@ PII_KEYS = frozenset(
         "filename",
         "pi_name",
         "target_user_id",
+        # `granted_to` (src/api/admin/vendor.py, `auth.superadmin_*`) is the
+        # same thing as `target_user_id` above wearing a different name: the
+        # raw `users.id` of the person a vendor grant was made to, and
+        # GET /users returns that id verbatim. A redacted export that kept it
+        # would name whoever held vendor access. The full export keeps it, and
+        # "vendor access was used, and on what" still survives redaction via
+        # `auth.superadmin_used` — which carries no identifier at all.
+        "granted_to",
+        # `revoked_by` (src/auth/roles.py, `auth.module_role_revoked` /
+        # `auth.module_role_lockout_refused`) is the same class again: the
+        # raw `users.id` of the admin who took (or tried to take) another
+        # person's module role away. It also rides `user_id_fk` on the same
+        # event — a real FK, not a payload key, so it isn't listed here —
+        # but the payload copy exists because the row that used to be the
+        # only place a revocation's actor survived (`UserModuleRole.
+        # granted_by`) is deleted the instant the revoke happens.
+        "revoked_by",
+        # `granted_by` (src/auth/roles.py, `auth.system_admin_granted`) is
+        # the same class one more time: the raw `users.id` of the system
+        # administrator who made another one. It rides `user_id_fk` on the
+        # same event as well, and the payload copy exists because deleting
+        # the `system_admins` row on revocation deletes the only other place
+        # the granter was recorded.
+        "granted_by",
         "recorded_by",
+        # `mockidp.user_added` (src/api/admin/mockidp.py). The optional
+        # display name an admin types when adding someone to the mock IdP's
+        # directory -- a person name, same class as `pi_name` above.
+        "display_name",
         "error",
         "error_message",
         "reason",
@@ -159,6 +187,13 @@ REVIEWED_SAFE_KEYS = frozenset(
         "closed_at",
         "completed_at",
         "count",
+        # `module.uninstalled` (src/modules/activation.py). A boolean saying
+        # whether a pack directory was actually deleted, or whether the code
+        # was bundled and the removal is the discovery marker instead. It
+        # describes our release engineering, not any person — and it is the
+        # fact that tells a later reader whether a reinstall means re-
+        # downloading a pack or just switching the module back on.
+        "code_removed",
         "created_at",
         "cycle",
         "decision",
@@ -179,6 +214,16 @@ REVIEWED_SAFE_KEYS = frozenset(
         "input_tokens",
         "institution",
         "kb_document_id",
+        # `kb.downloaded`, `kb.bundle_exported`, `kb.bundle_imported` — the
+        # egress and restore events on knowledge-base documents. All four are
+        # sizes, counts, or a two-value enum ("original" / "deidentified"):
+        # none names a person, and none carries document text. The document's
+        # `filename` is deliberately NOT in these payloads — it is PII above,
+        # and `kb_document_id` already identifies the row.
+        "byte_count",
+        "chunk_count",
+        "embedded_count",
+        "variant",
         "kind",
         "latency_ms",
         "letter_id",
@@ -191,6 +236,39 @@ REVIEWED_SAFE_KEYS = frozenset(
         "model_primary",
         "needs_human_review",
         "outcome",
+        # `auth.superadmin_used` (src/auth/dependency.py). The request path
+        # and HTTP method on which a vendor's elevated privilege was actually
+        # exercised. Neither is analyst or PI text: the method is one of a
+        # handful of verbs, and the path is a route the application itself
+        # defines. Path segments can carry internal UUIDs (a submission id,
+        # a user id) — the same class as `submission_id` and `document_id`
+        # already here, opaque outside the instance that minted them. Keeping
+        # both in a redacted export is the point: "vendor access was used,
+        # and on what" is the claim a security reviewer needs, and it names
+        # nobody.
+        "method",
+        "path",
+        # `auth.superadmin_granted` / `_revoked` (src/api/admin/vendor.py).
+        # `grant_id` is the internal UUID of a `super_admin_grants` row — the
+        # same class as `document_id` and `llm_call_id` already here, opaque
+        # outside the instance that minted it. `duration` is one of exactly
+        # three tokens ("1h" / "8h" / "7d"); a closed vocabulary cannot carry
+        # prose. Keeping both is the point: a redacted export can still show
+        # that vendor access was granted for a week and revoked after an hour,
+        # without saying to whom. The operator-typed `reason` alongside them
+        # is classified PII above, on the same footing as `recorded_by`.
+        "grant_id",
+        "duration",
+        # `auth.session_renewed` (src/api/auth.py). `session_id` is the
+        # internal UUID of a `user_sessions` row — the same class as
+        # `grant_id` just above, opaque outside the instance that minted it,
+        # and never returned by any listing endpoint (unlike `target_user_id`
+        # and `granted_to`, which GET /users hands back verbatim and which are
+        # PII above for exactly that reason). `expires_at` is a timestamp. A
+        # redacted export keeps "a session was extended to this date", which
+        # names nobody; who held it is the pseudonymised actor.
+        "session_id",
+        "expires_at",
         "output_hash",
         "output_tokens",
         "pack",
@@ -218,10 +296,27 @@ REVIEWED_SAFE_KEYS = frozenset(
         "input_mode",
         "lint_codes",
         "lint_flag_count",
+        # auth.module_role_granted / auth.module_role_changed /
+        # auth.module_role_revoked / auth.module_role_lockout_refused
+        # (src/auth/roles.py). `module` and `role` / `previous_role` are the
+        # Module and ModuleRole enums — closed vocabularies that cannot carry
+        # prose — and `source` (further down) is one of a fixed set naming
+        # WHERE the grant came from: "idp", "bootstrap", "setup", "admin".
+        # None of the four narrows who the pseudonymised actor is; what a
+        # redacted export keeps is "somebody became an admin of irb_review,
+        # and the IdP decided it", which is the auditable claim.
+        # `attempted` (module_role_lockout_refused only) is a closed
+        # two-value vocabulary, "grant" or "revoke" — which shape of change
+        # was refused, never who requested it (that's `revoked_by`/
+        # `user_id_fk`, both PII above).
+        "attempted",
+        "module",
         "pack_version",
+        "previous_role",  # see the auth.module_role_* note above
         "reason_codes",
         "rerun_llm_call_id",
         "revision",
+        "role",  # see the auth.module_role_* note above
         "round",
         "steer_given",
         "steer_hash",
@@ -243,8 +338,24 @@ REVIEWED_SAFE_KEYS = frozenset(
         "timestamp",
         "to_role",
         "url",
+        # `version` (src/modules/activation.py, `module.enabled`) is the
+        # version string of the module pack that was switched on — "0.1.0",
+        # the same class as `pack_version` above and `clause_version` /
+        # `prompt_version` elsewhere in this set. A release identifier, chosen
+        # by whoever built the pack, never typed by an analyst and never
+        # derived from a submission. The exception text from a failed module
+        # migration is deliberately NOT here: it rides `error`, classified as
+        # PII above, because an alembic traceback cannot be vouched for.
+        "version",
         "version_id",
         "was_removed_at",
+        # `mockidp.user_added` / `mockidp.user_removed` (src/api/admin/
+        # mockidp.py). `groups` is the directory-group list an admin assigns
+        # at the mock's `/mock-idp/users` endpoint -- the claim `group_map`
+        # later turns into a module role. Like `role`/`module` above, it
+        # describes what access was granted, never who: the email and any
+        # display name on the same event are already PII above.
+        "groups",
     }
 )
 
@@ -286,7 +397,13 @@ REVIEWED_INDIRECT_PAYLOAD_SITES = frozenset(
 )
 
 #: Row-level columns that identify a person.
-_IDENTITY_COLUMNS = ("user_id", "user_id_fk")
+#:
+#: `user_name` (migration 0031's attribution snapshot) is here because a
+#: display name identifies a person more directly than the uuid beside it
+#: does: leaving it out would have made the redacted export name every actor
+#: it was pseudonymising. Pseudonymised rather than dropped, like the other
+#: two, so correlation survives — the same actor still hashes the same.
+_IDENTITY_COLUMNS = ("user_id", "user_id_fk", "user_name")
 
 #: --- The export MANIFEST's copy of the filter -------------------------------
 #:
@@ -335,8 +452,14 @@ _IDENTITY_COLUMNS = ("user_id", "user_id_fk")
 #:                         `test_redact_filter_keeps_scope_and_drops_free_text`)
 #:                         gets the already-reviewed answer instead of a
 #:                         silently-dropped field.
+#: KEPT in a redacted manifest. `scopes` is here rather than dropped: it is a
+#: closed vocabulary (a `Module` value or `install`), it is set by the server
+#: from the caller's roles and can never carry prose an analyst typed, and
+#: leaving it out would be actively misleading — a scoped export's `row_count`
+#: is smaller than its `chain_rows_checked`, and a header that does not say
+#: the file is scoped reads as missing data rather than as a filtered view.
 MANIFEST_SAFE_FILTER_FIELDS = frozenset(
-    {"start", "end", "event_types", "submission_id", "max_seq"}
+    {"start", "end", "event_types", "submission_id", "max_seq", "scopes"}
 )
 
 #: DROPPED from a redacted manifest, with why each one is on this side:

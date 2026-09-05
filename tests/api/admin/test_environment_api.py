@@ -13,12 +13,24 @@ from fastapi.testclient import TestClient
 
 from api.admin import router as admin_router
 from auth.dependency import AuthUser, get_current_user
-from db.models import UserRole
+from auth.roles import Module, ModuleRole
 
 
 def _admin_user() -> AuthUser:
+    """The install's administrator.
+
+    `/api/admin/environment` moved behind `require_system_admin` on
+    2026-09-04 — feature flags, the Anthropic key and the offline switch are
+    install-wide, and a module admin reaching them was one more instance of
+    "admin of ANY module" standing in for install authority. Deliberately
+    holds NO module role, so nothing here can pass by way of one.
+    """
     return AuthUser(
-        id="u-admin", subject_id="s-admin", email="admin@e.com", role=UserRole.ADMIN
+        id="u-admin",
+        subject_id="s-admin",
+        email="admin@e.com",
+        module_roles={},
+        is_system_admin=True,
     )
 
 
@@ -79,12 +91,32 @@ def test_anthropic_key_rejects_bad_prefix(monkeypatch, tmp_path, client: TestCli
     assert r.status_code == 400
 
 
-def test_non_admin_gets_403(app: FastAPI):
-    def _non_admin() -> AuthUser:
+@pytest.mark.parametrize(
+    "roles",
+    [
+        {Module.IRB_REVIEW: ModuleRole.ANALYST},
+        {Module.IRB_REVIEW: ModuleRole.ADMIN},
+        {Module.IRB_REVIEW: ModuleRole.ADMIN, Module.CONSENT: ModuleRole.ADMIN},
+    ],
+    ids=["analyst", "one-module-admin", "admin-of-every-module"],
+)
+def test_anyone_short_of_the_system_tier_gets_403(app: FastAPI, roles):
+    """Not just an analyst. Admin of every module is refused too — the
+    environment flags, the Anthropic key and the offline switch are the
+    install's, not a module's.
+
+    Mutation: gate this router on `require_any_module_admin`. The two admin
+    cases answer 200.
+    """
+
+    def _caller() -> AuthUser:
         return AuthUser(
-            id="u-non-admin", subject_id="s-x", email="bystander@e.com", role=UserRole.USER
+            id="u-non-admin",
+            subject_id="s-x",
+            email="bystander@e.com",
+            module_roles=roles,
         )
 
-    app.dependency_overrides[get_current_user] = _non_admin
+    app.dependency_overrides[get_current_user] = _caller
     client = TestClient(app)
     assert client.get("/api/admin/environment").status_code == 403

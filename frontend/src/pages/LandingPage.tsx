@@ -19,6 +19,10 @@ import { useQuery } from "@tanstack/react-query";
 
 import { AuroraField, Guilloche, RuledPaper } from "@/components/Ornament";
 import { Button } from "@/components/ui/button";
+import { ElevatedBanner } from "@/components/ElevatedBanner";
+import { isAnyModuleAdmin } from "@/api/admin";
+import { useActiveGrant, useCurrentUser } from "@/hooks/useAdmin";
+import { useModules } from "@/api/modules";
 import type { components } from "@/api/types.gen";
 
 type AppInfo = components["schemas"]["AppInfo"];
@@ -59,8 +63,68 @@ function useAppInfo() {
   });
 }
 
+/**
+ * "Sign in" for a visitor with no session; for a signed-in one, a link per
+ * module this install actually runs AND they may enter — never a fixed "IRB
+ * Review / Consent" pair the frontend decided on its own, and no longer a
+ * `module_roles` map either: a role may be held in a module the institution
+ * has switched off, and offering its console would be a link to a route that
+ * is not mounted.
+ *
+ * Reads `useModules()` — the same `GET /api/modules` `AppShell`'s in-app nav
+ * uses, so there is one answer rather than a second hand-rolled copy of it.
+ *
+ * "Open console" only appears when there is a module to send them to. A
+ * signed-in caller with no module (or whose only module contributes no nav
+ * entry yet) gets no button rather than one pointed at `/studies` regardless.
+ * The server would refuse them there anyway; the frontend has no business
+ * offering a destination it was never told the caller may reach.
+ */
+function ConsoleNav() {
+  const me = useCurrentUser();
+  const modules = useModules();
+
+  if (!me.data) {
+    return (
+      <>
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/signin">Sign in</Link>
+        </Button>
+        <Button asChild size="sm">
+          <Link to="/studies">Open console</Link>
+        </Button>
+      </>
+    );
+  }
+
+  const consoles = (modules.data ?? []).flatMap((m) =>
+    m.nav.map((entry) => ({ id: `${m.id}${entry.path}`, ...entry })),
+  );
+
+  return (
+    <>
+      {consoles.map((c) => (
+        <Button key={c.id} asChild variant="ghost" size="sm">
+          <Link to={c.path}>{c.label}</Link>
+        </Button>
+      ))}
+      {isAnyModuleAdmin(me.data) && (
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/admin">Administration</Link>
+        </Button>
+      )}
+      {consoles.length > 0 && (
+        <Button asChild size="sm">
+          <Link to={consoles[0].path}>Open console</Link>
+        </Button>
+      )}
+    </>
+  );
+}
+
 export default function LandingPage() {
   const info = useAppInfo();
+  const activeGrant = useActiveGrant();
   const [mounted, setMounted] = useState(false);
 
   // A single orchestrated entrance rather than scattered scroll effects.
@@ -79,6 +143,10 @@ export default function LandingPage() {
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-background">
+      {/* Vendor access must never be ambient, on this page either — a
+          signed-in vendor can land here (it's still "/"). */}
+      <ElevatedBanner grantedBy={activeGrant?.grantedBy} expiresAt={activeGrant?.expiresAt} />
+
       {/* --- imagery ------------------------------------------------------ */}
       <AuroraField className="pointer-events-none absolute inset-0" />
       <RuledPaper className="pointer-events-none absolute inset-0" />
@@ -98,7 +166,7 @@ export default function LandingPage() {
       <header className="relative z-20 border-b border-border/60 backdrop-blur-sm">
         <nav className="mx-auto flex h-16 max-w-6xl items-center gap-8 px-6">
           <span className="font-heading text-lg font-semibold tracking-tight">
-            IRB Explorer
+            VIA
           </span>
           <ul className="hidden items-center gap-6 text-sm text-muted-foreground md:flex">
             <li><a className="transition-colors hover:text-foreground" href="#pipeline">The pipeline</a></li>
@@ -106,12 +174,7 @@ export default function LandingPage() {
             <li><Link className="transition-colors hover:text-foreground" to="/docs">Documentation</Link></li>
           </ul>
           <div className="ml-auto flex items-center gap-3">
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/signin">Sign in</Link>
-            </Button>
-            <Button asChild size="sm">
-              <Link to="/studies">Open console</Link>
-            </Button>
+            <ConsoleNav />
           </div>
         </nav>
       </header>

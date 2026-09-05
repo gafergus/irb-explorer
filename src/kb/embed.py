@@ -5,7 +5,7 @@
 The model is ``bge-small-en-v1.5`` (384-dim) running on ONNX Runtime, shipped
 as an ML pack. ``onnxruntime`` and ``tokenizers`` both publish macOS wheels for
 arm64 and x86_64 and pull no torch; sentence-transformers would drag in ~800 MB
-of torch that ``IRB Explorer.spec`` excludes on purpose, and would be
+of torch that ``VIA.spec`` excludes on purpose, and would be
 arm64-only.
 
 A remote embedding API through the existing gateway was considered and
@@ -123,6 +123,58 @@ def embedding_capability() -> Capability:
     )
 
 
+#: bge-small-en-v1.5 is a BERT-family model with 512 learned position
+#: embeddings. Feeding it a longer sequence does not degrade gracefully — it
+#: fails inside ONNX Runtime with a broadcast error naming the two lengths
+#: ("512 by 545"), which says nothing about which document caused it.
+#:
+#: `chunking.DEFAULT_MAX_CHUNK_CHARS` is 2000 characters. That is under the
+#: limit for ordinary prose and over it for the dense, citation-heavy writing
+#: an SOP is made of, so this is a routine input rather than an edge case.
+MAX_SEQUENCE_TOKENS = 512
+
+#: Sequences per ONNX forward pass.
+#:
+#: ``embed_kb_document`` hands ``embed_texts`` every pending chunk of a
+#: document at once. Unbatched that is one forward pass over the whole
+#: document, and ONNX Runtime materialises every layer's activations for the
+#: entire batch at the same time. Measured on Tulane's 807-chunk HRPP manual:
+#: **15.7 GB resident and still climbing** before the run was killed.
+#:
+#: 32 keeps peak memory in the low hundreds of MB with no measurable throughput
+#: cost at this model size. The vectors are identical either way — only the
+#: peak differs, and unbatched a real policy manual cannot be indexed at all on
+#: a normal machine.
+EMBED_BATCH_SIZE = 32
+
+
+def build_batch(encodings: list) -> tuple:
+    """Pad a batch of tokenizer encodings into (input_ids, attention_mask).
+
+    Padded to the longest sequence *in the batch*, then clamped to
+    :data:`MAX_SEQUENCE_TOKENS`. Padding every batch to 512 regardless would
+    make short batches several times more expensive for no benefit.
+
+    Over-long sequences keep their FIRST tokens. For a policy section that is
+    the heading and opening statement — the part a similarity query matches on.
+    Dropping the chunk instead would silently remove institutional content from
+    retrieval, which is a worse failure than a truncated vector.
+
+    Separated from the embedder so it is testable without the ML pack
+    installed, which is what let this ship broken.
+    """
+    import numpy as np
+
+    width = min(max(len(e.ids) for e in encodings), MAX_SEQUENCE_TOKENS)
+    ids = np.zeros((len(encodings), width), dtype=np.int64)
+    mask = np.zeros((len(encodings), width), dtype=np.int64)
+    for i, enc in enumerate(encodings):
+        n = min(len(enc.ids), width)
+        ids[i, :n] = enc.ids[:n]
+        mask[i, :n] = enc.attention_mask[:n]
+    return ids, mask
+
+
 class _OnnxEmbedder:
     """bge-small-en-v1.5 over ONNX Runtime, loaded from the installed pack."""
 
@@ -136,6 +188,11 @@ class _OnnxEmbedder:
                 "the application so it is activated on sys.path."
             ) from exc
         self._tokenizer = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
+        # Belt: the tokenizer stops emitting ids past the model's limit.
+        # `build_batch` is the braces — a tokenizer.json without a truncation
+        # section would otherwise hand back a 545-token encoding and take the
+        # whole run down inside ONNX Runtime.
+        self._tokenizer.enable_truncation(max_length=MAX_SEQUENCE_TOKENS)
         self._session = onnxruntime.InferenceSession(
             str(model_dir / "model.onnx"), providers=["CPUExecutionProvider"]
         )
@@ -144,12 +201,7 @@ class _OnnxEmbedder:
         import numpy as np
 
         encodings = [self._tokenizer.encode(t) for t in texts]
-        max_len = max(len(e.ids) for e in encodings)
-        ids = np.zeros((len(texts), max_len), dtype=np.int64)
-        mask = np.zeros((len(texts), max_len), dtype=np.int64)
-        for i, enc in enumerate(encodings):
-            ids[i, : len(enc.ids)] = enc.ids
-            mask[i, : len(enc.attention_mask)] = enc.attention_mask
+        ids, mask = build_batch(encodings)
         outputs = self._session.run(
             None,
             {
@@ -189,10 +241,20 @@ def reset_embedder() -> None:
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
-    """Embed a batch. Raises :class:`EmbeddingUnavailable` with no pack."""
+    """Embed texts in memory-bounded batches, preserving input order.
+
+    Order is load-bearing: ``kb.ingest.embed_kb_document`` zips the returned
+    vectors back onto its chunk rows by position.
+
+    Raises :class:`EmbeddingUnavailable` with no pack.
+    """
     if not texts:
         return []
-    return get_embedder().embed(texts)
+    embedder = get_embedder()
+    out: list[list[float]] = []
+    for start in range(0, len(texts), EMBED_BATCH_SIZE):
+        out.extend(embedder.embed(texts[start : start + EMBED_BATCH_SIZE]))
+    return out
 
 
 def to_bytes(vector: list[float]) -> bytes:
@@ -212,6 +274,9 @@ def from_bytes(blob: bytes):
 __all__ = [
     "EMBEDDING_DIM",
     "EMBEDDING_MODEL_NAME",
+    "EMBED_BATCH_SIZE",
+    "MAX_SEQUENCE_TOKENS",
+    "build_batch",
     "EMBED_PACK_ID",
     "Capability",
     "Embedder",

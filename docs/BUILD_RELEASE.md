@@ -11,7 +11,7 @@ Everything is driven by three committed artifacts:
 
 | File | Purpose |
 |------|---------|
-| `IRB Explorer.spec` | PyInstaller recipe (what gets bundled, what's excluded) |
+| `VIA.spec` | PyInstaller recipe (what gets bundled, what's excluded) |
 | `entitlements.plist` | Hardened-runtime entitlements required by the bundled CPython |
 | `scripts/sign_app.sh`, `scripts/notarize_app.sh` | Signing + notarization (inside-out, not `--deep`) |
 
@@ -80,6 +80,26 @@ Check it exists later with:
 xcrun notarytool history --keychain-profile "irb-notary" | head -3
 ```
 
+> **If that reports `No Keychain password item found for profile: irb-notary`,
+> check the developer agreement BEFORE you go looking for the keychain item.**
+>
+> `notarytool` reports an unaccepted Apple Developer Program License Agreement
+> with that exact message, which is a lie: the credential is present and fine.
+> Apple pushes updated terms periodically, and until the Account Holder accepts
+> them at <https://developer.apple.com/account> every team lookup and every API
+> call fails. Xcode shows the same condition as *"Failed to retrieve development
+> teams for &lt;apple id&gt;"* — note that message means the Apple ID
+> **authenticated**, so it is not the wrong account.
+>
+> Cost the 2026-08-31 release about half an hour of hunting for a `.p8` that
+> was never needed. Tells:
+>
+> * notarization worked earlier the same day with the same profile;
+> * `curl https://developer.apple.com/` returns 200, so Apple is up;
+> * the App Store Connect key page still lists the key as active.
+>
+> All three were true, and the fix was one click on the agreement.
+
 ### A5. Keychain "Always Allow"
 
 The first `codesign` run prompts for the **login keychain password** (this is
@@ -139,10 +159,10 @@ PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
 
 ```bash
 rm -rf build dist
-.venv/bin/pyinstaller "IRB Explorer.spec" --clean --noconfirm
+.venv/bin/pyinstaller "VIA.spec" --clean --noconfirm
 ```
 
-Output: `dist/IRB Explorer.app` (~385 MB).
+Output: `dist/VIA.app` (~385 MB).
 
 ### B4. Smoke-test the **frozen** app before signing
 
@@ -152,7 +172,7 @@ before you spend 20 minutes on notarization.
 ```bash
 rm -rf /tmp/irb-frozen-smoketest
 IRB_DATA_DIR=/tmp/irb-frozen-smoketest IRB_SELFTEST=1 \
-  "dist/IRB Explorer.app/Contents/MacOS/IRB Explorer"
+  "dist/VIA.app/Contents/MacOS/VIA"
 # → SELFTEST OK: server healthy on :<port>     (exit 0)
 ```
 
@@ -200,7 +220,7 @@ times out, **do not resubmit** — poll the same submission:
 ```bash
 xcrun notarytool info <submission-id> --keychain-profile "irb-notary"
 xcrun notarytool wait <submission-id> --keychain-profile "irb-notary"
-xcrun stapler staple "dist/IRB Explorer.app"
+xcrun stapler staple "dist/VIA.app"
 ```
 
 If it comes back **Invalid**, get the reasons:
@@ -217,28 +237,28 @@ out of the image.
 ```bash
 ID="Developer ID Application: GLEN ALLEN FERGUSON (HP43XW323F)"
 
-rm -rf dist/dmg_stage "dist/IRB Explorer.dmg"
+rm -rf dist/dmg_stage "dist/VIA.dmg"
 mkdir -p dist/dmg_stage
-cp -R "dist/IRB Explorer.app" dist/dmg_stage/      # the STAPLED app
+cp -R "dist/VIA.app" dist/dmg_stage/      # the STAPLED app
 ln -s /Applications dist/dmg_stage/Applications
-hdiutil create -volname "IRB Explorer" -srcfolder dist/dmg_stage \
-  -ov -format UDZO "dist/IRB Explorer.dmg"
+hdiutil create -volname "VIA" -srcfolder dist/dmg_stage \
+  -ov -format UDZO "dist/VIA.dmg"
 
-codesign --force --timestamp -s "$ID" "dist/IRB Explorer.dmg"
-xcrun notarytool submit "dist/IRB Explorer.dmg" \
+codesign --force --timestamp -s "$ID" "dist/VIA.dmg"
+xcrun notarytool submit "dist/VIA.dmg" \
   --keychain-profile "irb-notary" --wait --timeout 45m
-xcrun stapler staple "dist/IRB Explorer.dmg"
+xcrun stapler staple "dist/VIA.dmg"
 ```
 
 ### B8. Final verification (do this every time)
 
 ```bash
-xcrun stapler validate "dist/IRB Explorer.dmg"
-spctl -a -vvv -t open --context context:primary-signature "dist/IRB Explorer.dmg"
+xcrun stapler validate "dist/VIA.dmg"
+spctl -a -vvv -t open --context context:primary-signature "dist/VIA.dmg"
 # → source=Notarized Developer ID
 ```
 
-Ship `dist/IRB Explorer.dmg` (~180 MB).
+Ship `dist/VIA.dmg` (~180 MB).
 
 ---
 
@@ -267,7 +287,7 @@ stale). Creates a dedicated `.venv-x86` with Intel wheels and freezes into
 
 ```bash
 bash scripts/build_intel_app.sh
-# → built: dist-x86/IRB Explorer.app
+# → built: dist-x86/VIA.app
 #   x86_64
 #   BUILD_INTEL_DONE
 ```
@@ -281,15 +301,15 @@ emulation). Overrides if your python lives elsewhere:
 ```bash
 rm -rf /tmp/irb-frozen-x86
 IRB_DATA_DIR=/tmp/irb-frozen-x86 IRB_SELFTEST=1 \
-  arch -x86_64 "dist-x86/IRB Explorer.app/Contents/MacOS/IRB Explorer"
+  arch -x86_64 "dist-x86/VIA.app/Contents/MacOS/VIA"
 # → SELFTEST OK: server healthy on :<port>
 ```
 
 ### C4. Sign + notarize (same scripts, `APP_PATH`)
 
 ```bash
-APP_PATH="dist-x86/IRB Explorer.app" bash scripts/sign_app.sh
-APP_PATH="dist-x86/IRB Explorer.app" bash scripts/notarize_app.sh
+APP_PATH="dist-x86/VIA.app" bash scripts/sign_app.sh
+APP_PATH="dist-x86/VIA.app" bash scripts/notarize_app.sh
 ```
 
 ### C5. Build, sign, notarize + staple the Intel `.dmg`
@@ -300,24 +320,24 @@ collides with the arm64 dmg:
 ```bash
 ID="Developer ID Application: GLEN ALLEN FERGUSON (HP43XW323F)"
 
-rm -rf dist-x86/dmg_stage "dist-x86/IRB Explorer (Intel).dmg"
+rm -rf dist-x86/dmg_stage "dist-x86/VIA (Intel).dmg"
 mkdir -p dist-x86/dmg_stage
-cp -R "dist-x86/IRB Explorer.app" dist-x86/dmg_stage/      # the STAPLED app
+cp -R "dist-x86/VIA.app" dist-x86/dmg_stage/      # the STAPLED app
 ln -s /Applications dist-x86/dmg_stage/Applications
-hdiutil create -volname "IRB Explorer (Intel)" -srcfolder dist-x86/dmg_stage \
-  -ov -format UDZO "dist-x86/IRB Explorer (Intel).dmg"
+hdiutil create -volname "VIA (Intel)" -srcfolder dist-x86/dmg_stage \
+  -ov -format UDZO "dist-x86/VIA (Intel).dmg"
 
-codesign --force --timestamp -s "$ID" "dist-x86/IRB Explorer (Intel).dmg"
-xcrun notarytool submit "dist-x86/IRB Explorer (Intel).dmg" \
+codesign --force --timestamp -s "$ID" "dist-x86/VIA (Intel).dmg"
+xcrun notarytool submit "dist-x86/VIA (Intel).dmg" \
   --keychain-profile "irb-notary" --wait --timeout 45m
-xcrun stapler staple "dist-x86/IRB Explorer (Intel).dmg"
+xcrun stapler staple "dist-x86/VIA (Intel).dmg"
 
-xcrun stapler validate "dist-x86/IRB Explorer (Intel).dmg"
-spctl -a -vvv -t open --context context:primary-signature "dist-x86/IRB Explorer (Intel).dmg"
+xcrun stapler validate "dist-x86/VIA (Intel).dmg"
+spctl -a -vvv -t open --context context:primary-signature "dist-x86/VIA (Intel).dmg"
 ```
 
-Ship `dist-x86/IRB Explorer (Intel).dmg` to Intel users; ship
-`dist/IRB Explorer.dmg` (Part B) to Apple Silicon users. Both are notarized
+Ship `dist-x86/VIA (Intel).dmg` to Intel users; ship
+`dist/VIA.dmg` (Part B) to Apple Silicon users. Both are notarized
 under the same identity.
 
 > **Which do I send?** Intel Macs: the `(Intel)` dmg. Apple Silicon (M-series):
@@ -329,12 +349,12 @@ under the same identity.
 
 ## What the SME sees on first launch
 
-1. Open the `.dmg` → drag **IRB Explorer** to Applications → launch (no Gatekeeper
+1. Open the `.dmg` → drag **VIA** to Applications → launch (no Gatekeeper
    warning).
 2. **Setup step 1** — create their **own admin username + password**. Nothing is
    pre-filled and no default account ships. This account is always admin.
    *(Forgot it? Quit, then run once with `--reset-admin`:*
-   `"/Applications/IRB Explorer.app/Contents/MacOS/IRB Explorer" --reset-admin`*, then relaunch.)*
+   `"/Applications/VIA.app/Contents/MacOS/VIA" --reset-admin`*, then relaunch.)*
 3. **Setup step 2** — paste their **own Anthropic API key**, or choose
    **offline** (Presidio-only de-identification). Changeable later in
    **Admin → Environment**.

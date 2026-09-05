@@ -1,4 +1,4 @@
-"""Render the IRB Explorer 6-stage workflow diagram (v0.3).
+"""Render the VIA 6-stage workflow diagram (v0.3).
 
 Produces docs/workflow_v0_3.png — a hand-laid-out clone of IMG_6081.png
 that reflects the v0.3 additions: Study/multi-doc intake, 7 review
@@ -163,7 +163,7 @@ def render() -> Image.Image:
     d = ImageDraw.Draw(img)
 
     # Title
-    title = "IRB Explorer — 6-Stage Workflow (v0.3)"
+    title = "VIA — 6-Stage Workflow (v0.3)"
     tw, _ = text_size(d, title, F_TITLE)
     d.text(((W - tw) // 2, 24), title, font=F_TITLE, fill=TEXT)
     sub = "Study  >  Submissions  >  Documents   ·   7 review types   ·   RNI terminology"
