@@ -235,13 +235,15 @@ def _target_url(tmp_dir: Path) -> str:
     if base is None:
         return f"sqlite:///{tmp_dir / 'populated.db'}"
     joiner = "&" if "?" in base else "?"
-    # `=` left unescaped on purpose. `alembic/env.py` feeds the URL to
-    # `config.set_main_option`, which is configparser, which performs `%`
-    # interpolation on the value — so a percent-escaped `%3D` dies with
-    # "invalid interpolation syntax" before a single migration runs.
-    # `parse_qsl` splits a query value on its FIRST `=`, so the raw form
-    # round-trips through SQLAlchemy's URL parser intact.
-    return f"{base}{joiner}options=-csearch_path={UPGRADE_SCHEMA}"
+    # `=` percent-escaped, which is how it is supposed to be written inside a
+    # query value. This used to be spelled with a raw `=` because
+    # `alembic/env.py` fed the URL to `config.set_main_option` — configparser,
+    # which interpolates `%` — so `%3D` died with "invalid interpolation
+    # syntax" before a single migration ran. `env.py::database_url` no longer
+    # touches the ini, and `tests/alembic/test_percent_in_database_url.py`
+    # holds that fixed; writing the escape properly here means this file runs
+    # over it too rather than routing around it.
+    return f"{base}{joiner}options=-csearch_path%3D{UPGRADE_SCHEMA}"
 
 
 def _prepare_schema() -> None:
