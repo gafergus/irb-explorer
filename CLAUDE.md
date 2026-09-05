@@ -1014,9 +1014,15 @@ PYTHONPATH=src .venv/bin/pytest -q       # PYTHONPATH is load-bearing, see below
 
 Two things to know when you do:
 
-- **`transformers` cannot match CI on macOS.** `docling-ibm-models` caps it at
-  `<5.9.0` for `sys_platform == "darwin"` only, so CI gets 5.15 and macOS gets
-  5.8. Forcing CI's version makes `pip check` fail. Leave it.
+- **`transformers` may or may not match CI on macOS — it depends on which
+  `docling-ibm-models` you have.** Up to 3.14.0 it capped transformers at
+  `<5.9.0` for `sys_platform == "darwin"` only, so CI got 5.15 while macOS got
+  5.8 and forcing CI's version made `pip check` fail. Upstream lifted that on
+  the version CI now resolves: both bounds are `<6.0.0`. So a current venv
+  matches CI and a drifted one still does not — check the installed bound
+  before concluding anything. `tests/test_transformers_platform_cap.py` asserts
+  the part that is true either way: macOS's ceiling is never *higher* than
+  everywhere else's.
 - **An in-place upgrade can leave `docling` half-installed.** `docling` and
   `docling-slim` both write into `site-packages/docling/`, and uninstalling the
   old version deletes files the new one already wrote — so
