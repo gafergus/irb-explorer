@@ -289,6 +289,25 @@ click gets a 409 instead of queueing a duplicate set of LLM calls. Every
 runner must release in a `finally` — a stuck claim turns a transient provider
 failure into a permanent block.
 
+## The request body is capped before a route exists
+
+`app.py` mounts `api/body_limit.py::BodySizeLimitMiddleware` first, ahead of
+everything. It counts `http.request` bodies as they arrive and refuses past
+`MAX_REQUEST_BODY_BYTES` with a 413, so the application below never asks for
+the next chunk.
+
+This is not the same cap as `modules/pack.py::MAX_PACK_BYTES`, and the two
+must not be collapsed. `MAX_PACK_BYTES` caps the *pack* and produces the
+readable 422; the transport cap is deliberately looser by an envelope's worth,
+so an oversized pack is answered by the layer that knows what a pack is. A
+route cannot do the transport's job here — `UploadFile` spools the whole body
+to disk before a route body runs, so by the time `write_capped` gets control
+the bytes have already landed.
+
+If you add an upload endpoint, it inherits this. If you need a tighter limit
+for one route, cap it in the route as well; never raise the transport cap to
+suit a single endpoint.
+
 ## Documents are removed, never deleted
 
 An analyst can take a document off a study; it goes to Admin → Documents,
