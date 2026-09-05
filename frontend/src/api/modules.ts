@@ -50,6 +50,16 @@ export interface ModuleState {
   description: string;
   /** Code present, and not removed by an administrator. */
   installed: boolean;
+  /**
+   * Code reachable on the machine, whatever an administrator did about it.
+   * Differs from `installed` on exactly one kind of row — one somebody removed
+   * — and there it is the whole difference between a removal that needs the
+   * pack back and one that needs a click. Without it this screen has to treat
+   * both as terminal, which made Remove a one-way door out of IRB Review: its
+   * code ships in the release, so there is no pack to reinstall from and the
+   * only route back was the Enable button the screen had greyed out.
+   */
+  code_present: boolean;
   /** An entitlement row saying yes. False includes "nobody ever decided". */
   enabled: boolean;
   /**
@@ -62,6 +72,14 @@ export interface ModuleState {
   version: string | null;
   /** A download exists AND its checksum is pinned. Not the URL — a bit. */
   url_installable: boolean;
+  /**
+   * Whether a pack could be installed for this module here at all. False for a
+   * catalog entry a later release will carry: it is listed so an administrator
+   * learns the product exists, and both install endpoints answer 404 for it —
+   * so offering "Install from file" on that row can only ever hand somebody a
+   * 404 about a file that was fine.
+   */
+  installable: boolean;
 }
 
 export interface ModuleChange {

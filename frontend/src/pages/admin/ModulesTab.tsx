@@ -20,11 +20,25 @@
  * because offering a control whose only outcome is an error message is a worse
  * way to say "this is not deployed" than saying it.
  *
+ * **"Not installed" is two situations, and the screen has to tell them apart.**
+ * It used to disable Enable on `!installed`, which is right for a module nobody
+ * deployed and wrong for one an administrator removed: `activate` clears the
+ * removal marker before it looks for code, so a module whose code is still on
+ * the machine comes straight back. Removing IRB Review therefore greyed out the
+ * only control that could undo it, on a module with no pack to reinstall from —
+ * a one-way door out of the product, with a tooltip blaming a deployment that
+ * had happened. `code_present` is the fact that distinguishes them, the Code
+ * column says "Removed" rather than "Not installed" when it holds, and Enable
+ * stays live with a tooltip that says what is actually true.
+ *
  * **Download is offered only when the catalog pins a checksum.** A module is
  * executable code, so the server refuses an unpinned URL install outright; a
  * button that could only ever produce that refusal is not a feature. The
- * offline path — an archive the administrator already has — is always there,
- * because somebody carried that file here themselves.
+ * offline path — an archive the administrator already has — is offered whenever
+ * this release could run the module at all (`installable`): a catalog entry a
+ * later release will carry is listed so the product can be announced without a
+ * release, and both install endpoints 404 for it, so an upload control on that
+ * row could only ever blame a file that was fine.
  *
  * **Routes follow at the next restart, and the screen says so.** `app.py`
  * mounts `registry.active()` once at construction, because discovery imports
@@ -165,7 +179,11 @@ export function ModulesTab() {
                 </td>
                 <td className="py-3" data-testid={`${m.id}-installed`}>
                   <Badge variant={m.installed ? "pass" : "outline"}>
-                    {m.installed ? "Installed" : "Not installed"}
+                    {m.installed
+                      ? "Installed"
+                      : m.code_present
+                        ? "Removed"
+                        : "Not installed"}
                   </Badge>
                 </td>
                 <td className="py-3" data-testid={`${m.id}-enabled`}>
@@ -184,20 +202,26 @@ export function ModulesTab() {
                     <Button
                       size="sm"
                       variant={m.enabled ? "outline" : "default"}
-                      // Not merely cosmetic: with no code present the server
-                      // answers 422, and an error message is a poor way to say
-                      // "nobody deployed this".
-                      disabled={(!m.installed && !m.enabled) || busy}
+                      // `code_present`, NOT `installed`. With no code at all
+                      // the server answers 422 and an error message is a poor
+                      // way to say "nobody deployed this" — but a module an
+                      // administrator removed whose code is still here is one
+                      // the server will happily switch back on (`activate`
+                      // clears the removal marker first), and disabling this
+                      // on `installed` is what made Remove unrecoverable.
+                      disabled={(!m.code_present && !m.enabled) || busy}
                       title={
-                        !m.installed && !m.enabled
-                          ? `${m.display_name} cannot be switched on until its code is deployed.`
-                          : undefined
+                        m.enabled || m.installed
+                          ? undefined
+                          : m.code_present
+                            ? `${m.display_name} was removed. Switching it on again brings it straight back — its data was never touched.`
+                            : `${m.display_name} cannot be switched on until its code is deployed.`
                       }
                       onClick={() => toggle(m)}
                     >
                       {m.enabled ? "Disable" : "Enable"}
                     </Button>
-                    {m.url_installable && (
+                    {m.installable && m.url_installable && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -207,28 +231,32 @@ export function ModulesTab() {
                         Download
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => uploadFor.current[m.id]?.click()}
-                    >
-                      Install from file
-                    </Button>
-                    <input
-                      type="file"
-                      className="hidden"
-                      aria-label={`Install ${m.display_name} from a pack file`}
-                      title={`Install ${m.display_name} from a pack file`}
-                      ref={(el) => {
-                        uploadFor.current[m.id] = el;
-                      }}
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        event.target.value = "";
-                        if (file) void doInstall(m, file);
-                      }}
-                    />
+                    {m.installable && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => uploadFor.current[m.id]?.click()}
+                        >
+                          Install from file
+                        </Button>
+                        <input
+                          type="file"
+                          className="hidden"
+                          aria-label={`Install ${m.display_name} from a pack file`}
+                          title={`Install ${m.display_name} from a pack file`}
+                          ref={(el) => {
+                            uploadFor.current[m.id] = el;
+                          }}
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (file) void doInstall(m, file);
+                          }}
+                        />
+                      </>
+                    )}
                     {m.installed && (
                       <Button
                         size="sm"

@@ -43,6 +43,20 @@ ARCHIVE_FORMATS = "a .tar.gz, .tgz, .tar, or .zip archive"
 #: never part of a pack and would defeat the single-wrapper-dir detection below.
 _MAC_CRUFT = ("__MACOSX", ".DS_Store")
 
+#: The two names :func:`install_archive` puts BESIDE a destination while it is
+#: working: the extracted-but-not-yet-live tree, and the outgoing one during the
+#: swap. Both are removed on the way out of a normal install and on the way out
+#: of a failed one — but not out of a killed one, and a process can be killed
+#: mid-install. They are named here rather than spelled inline because the
+#: directory they land in is also somebody's scan target: `modules/registry.py`
+#: reads `installed_root()` and must know these are debris rather than a pack
+#: filed under a name it has never heard of.
+STAGING_SUFFIX = ".staging"
+PREVIOUS_SUFFIX = ".previous"
+
+#: Everything a killed install can leave behind next to a pack.
+LEFTOVER_SUFFIXES = (STAGING_SUFFIX, PREVIOUS_SUFFIX)
+
 
 class ArchiveError(Exception):
     """The archive is not one we will install."""
@@ -187,7 +201,7 @@ def install_archive(
                 f"checksum mismatch: expected {sha256[:12]}…, got {digest[:12]}…"
             )
 
-    staging = dest.with_name(dest.name + ".staging")
+    staging = dest.with_name(dest.name + STAGING_SUFFIX)
     shutil.rmtree(staging, ignore_errors=True)
     staging.parent.mkdir(parents=True, exist_ok=True)
     staging.mkdir(parents=True)
@@ -202,7 +216,7 @@ def install_archive(
 
     # Only now is the existing install touched. The window between these two
     # lines is the only moment a pack is absent, and nothing can fail in it.
-    previous = dest.with_name(dest.name + ".previous")
+    previous = dest.with_name(dest.name + PREVIOUS_SUFFIX)
     shutil.rmtree(previous, ignore_errors=True)
     if dest.exists():
         dest.rename(previous)

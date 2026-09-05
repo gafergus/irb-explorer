@@ -28,6 +28,7 @@ import pkgutil
 import sys
 from pathlib import Path
 
+from archives import LEFTOVER_SUFFIXES
 from auth.roles import Module
 from modules import ModuleDescriptor
 from modules.entitlement import enabled_modules
@@ -108,6 +109,25 @@ def clear_uninstalled(module: Module) -> None:
     _marker(module).unlink(missing_ok=True)
 
 
+def present() -> dict[Module, ModuleDescriptor]:
+    """Every module whose code is reachable, BEFORE the removal marker.
+
+    The distinction :func:`discover` cannot make, and the one the admin screen
+    needs: "there is no code here" and "there is code here and an administrator
+    took it out of service" are both `installed: false` to the institution, and
+    only the second one can be switched back on with a click. Without this,
+    a screen that hides Enable for the first case hides it for the second too —
+    which is a dead end for a module whose code cannot be reinstalled from a
+    pack because there is no pack, only a release.
+
+    Nothing MOUNTS from this. `app.py` mounts :func:`active`, which is a subset
+    of :func:`discover`, so a removed module still contributes no routes.
+    """
+    found = _installed_descriptors()
+    found.update(_bundled_descriptors())
+    return found
+
+
 def discover() -> dict[Module, ModuleDescriptor]:
     """Every module whose code is present AND not removed.
 
@@ -118,9 +138,7 @@ def discover() -> dict[Module, ModuleDescriptor]:
     `active()`, which is a subset of this, so a removed module contributes no
     routes even if an entitlement row somehow said yes.
     """
-    found = _installed_descriptors()
-    found.update(_bundled_descriptors())
-    return {mod: desc for mod, desc in found.items() if not is_uninstalled(mod)}
+    return {mod: desc for mod, desc in present().items() if not is_uninstalled(mod)}
 
 
 def active() -> dict[Module, ModuleDescriptor]:
@@ -161,6 +179,14 @@ def _installed_descriptors() -> dict[Module, ModuleDescriptor]:
     found: dict[Module, ModuleDescriptor] = {}
     for child in sorted(root.iterdir()):
         if not child.is_dir() or child.name.startswith((".", "_")):
+            continue
+        if child.name.endswith(LEFTOVER_SUFFIXES):
+            # `consent.staging` / `consent.previous`: an install that was
+            # killed between `archives.install_archive`'s extract and its swap.
+            # Debris, not a pack — and warning about it on every boot for the
+            # rest of the install's life would train an operator to ignore the
+            # warning that means something.
+            log.debug("modules: skipping install debris %s", child.name)
             continue
         try:
             Module(child.name)

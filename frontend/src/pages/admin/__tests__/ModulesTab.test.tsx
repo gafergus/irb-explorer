@@ -22,10 +22,12 @@ function moduleRow(over: Partial<ModuleState> = {}): ModuleState {
     display_name: "Consent",
     description: "Informed-consent document management.",
     installed: true,
+    code_present: true,
     enabled: false,
     availability: "owned",
     version: null,
     url_installable: false,
+    installable: true,
     ...over,
   };
 }
@@ -78,7 +80,11 @@ describe("ModulesTab", () => {
     //
     // Mutation: derive `installed` from `enabled`. "Not installed" then never
     // renders and this fails.
-    mockModulesApi([moduleRow({ installed: false })]);
+    //
+    // `code_present: false` is the case being staged — nobody deployed this.
+    // A row where the code IS still here reads "Removed" instead, which is a
+    // different sentence with a different remedy; see the test below.
+    mockModulesApi([moduleRow({ installed: false, code_present: false })]);
     renderWithProviders(<ModulesTab />);
 
     await waitFor(() =>
@@ -104,14 +110,84 @@ describe("ModulesTab", () => {
     expect(screen.getByText(/informed-consent document management/i)).toBeInTheDocument();
   });
 
-  it("disables the enable action when no code is present", async () => {
-    // Mutation: drop the `!m.installed` term from `disabled`. The button
+  it("disables the enable action when the code genuinely never arrived", async () => {
+    // This used to key on `installed: false` alone, which made it an assertion
+    // about the bug: a module an administrator REMOVED also reports
+    // `installed: false`, and the server switches that one back on happily.
+    // The row staged here is the other one — nobody deployed the code — and
+    // `code_present: false` is what says so.
+    //
+    // Mutation: drop the `!m.code_present` term from `disabled`. The button
     // becomes clickable and its only possible outcome is a 422 toast.
-    mockModulesApi([moduleRow({ installed: false })]);
+    mockModulesApi([moduleRow({ installed: false, code_present: false })]);
     renderWithProviders(<ModulesTab />);
 
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^enable$/i })).toBeDisabled(),
+    );
+    expect(screen.getByRole("button", { name: /^enable$/i })).toHaveAttribute(
+      "title",
+      expect.stringMatching(/until its code is deployed/i),
+    );
+  });
+
+  it("lets an administrator switch a module they removed back on", async () => {
+    // The dead end, and the reason `code_present` exists. Removing IRB Review
+    // sets `installed: false` — the product decision, and what the institution
+    // sees — while its code is still in the release, so `activate` clears the
+    // removal marker and finds it. The server proves this works
+    // (`test_an_uninstalled_module_can_be_switched_back_on`); the screen used
+    // to grey out the only button that could reach it, on the flagship module,
+    // with a tooltip blaming a deployment that had happened. There was no
+    // other route back: Remove is hidden once removed, Download needs a
+    // pinned catalog URL, and Install-from-file needs a pack that does not
+    // exist for a module that ships in the release.
+    //
+    // Mutation: go back to `disabled={(!m.installed && !m.enabled) || busy}`.
+    // Both assertions fail and the product becomes unrecoverable from its own
+    // admin screen.
+    const calls = mockModulesApi([
+      moduleRow({
+        id: "irb_review",
+        display_name: "IRB Review",
+        installed: false,
+        code_present: true,
+      }),
+    ]);
+    renderWithProviders(<ModulesTab />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^enable$/i })).toBeEnabled(),
+    );
+    expect(screen.getByRole("button", { name: /^enable$/i })).toHaveAttribute(
+      "title",
+      expect.stringMatching(/was removed.*brings it straight back/i),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^enable$/i }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url.endsWith("/api/admin/modules/irb_review/enable"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("says Removed, not Not installed, when the code is still here", async () => {
+    // Both are `installed: false` and they are not the same situation: one
+    // needs a deployment (or the pack back), the other needs a click. The
+    // badge is where the screen stops calling them the same thing.
+    //
+    // Mutation: render the badge from `installed` alone. This row reads "Not
+    // installed" — which points the administrator at a deployment for a
+    // removal they performed themselves a minute ago.
+    mockModulesApi([moduleRow({ installed: false, code_present: true })]);
+    renderWithProviders(<ModulesTab />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("consent-installed")).toHaveTextContent(/^removed$/i),
     );
   });
 
@@ -172,14 +248,50 @@ describe("ModulesTab", () => {
     );
   });
 
-  it("offers no Remove for a module whose code is not here", async () => {
+  it("offers no Remove for a module already removed, or never deployed", async () => {
     // The other direction, so the test above cannot be satisfied by rendering
-    // Remove unconditionally.
-    mockModulesApi([moduleRow({ installed: false })]);
+    // Remove unconditionally. Both rows are `installed: false` and neither has
+    // anything left to remove — which is why Remove keys on `installed` and
+    // Enable does not: there is nothing to take away, and there IS something
+    // to switch on.
+    //
+    // Mutation: render Remove on `code_present`. The removed row grows a
+    // button that removes what is already gone.
+    mockModulesApi([
+      moduleRow({ installed: false, code_present: false }),
+      moduleRow({ id: "irb_review", display_name: "IRB Review", installed: false }),
+    ]);
     renderWithProviders(<ModulesTab />);
 
-    await waitFor(() => screen.getByRole("button", { name: /^enable$/i }));
+    await waitFor(() => screen.getAllByRole("button", { name: /^enable$/i }));
     expect(screen.queryByRole("button", { name: /remove/i })).toBeNull();
+  });
+
+  it("offers no install controls for a module this release cannot run", async () => {
+    // A catalog entry a LATER release will carry. It is listed on purpose —
+    // that is how an administrator learns the product exists — and both
+    // install endpoints answer 404 for it, because this build could not mount
+    // it if the archive were perfect.
+    //
+    // Mutation: render "Install from file" unconditionally, as it was. An
+    // administrator uploads a valid pack and is told 404 about a file that was
+    // fine.
+    mockModulesApi([
+      moduleRow({
+        id: "billing",
+        display_name: "Billing",
+        installed: false,
+        code_present: false,
+        availability: "available",
+        installable: false,
+        url_installable: true,
+      }),
+    ]);
+    renderWithProviders(<ModulesTab />);
+
+    await waitFor(() => screen.getByText(/billing/i));
+    expect(screen.queryByRole("button", { name: /install from file/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /download/i })).toBeNull();
   });
 
   it("offers Download only when the catalog pins a checksum", async () => {
