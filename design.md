@@ -127,7 +127,7 @@ It goes back to the SMEs as a decision to revisit, not a bug;
 Access is gated **once per router** rather than once per route: three
 declarations (`require_module_member` / `require_module_admin` /
 `require_any_module_admin` / `require_system_admin` / `require_super_admin`,
-all factories) now cover **67** route decorators, replacing 20 per-route
+all factories) now cover **71** route decorators, replacing 20 per-route
 gates. 404 vs 403 divides on knowledge — no role in a module hides the
 module, analyst-in-the-module gets a 403; a **system admin** (§16.6) sees
 neither, because the waterfall means there is no module they cannot
@@ -1920,10 +1920,11 @@ is not a secret from somebody who has an account here.
 
 **20** per-route `Depends(require_admin)` parameters were deleted from
 `src/api/admin/` for this, replaced by **three** router-level declarations
-that now cover **67** route decorators between them (two declarations and 64
-routes until the system-admin tier landed — see §16.6).
+that now cover **71** route decorators between them (two declarations and 64
+routes until the system-admin tier landed — see §16.2a; `api/admin/
+modules.py`, the surface that switches a module on, added the last four).
 
-*How that 67 is counted*, because it has been wrong four times — the
+*How that 71 is counted*, because it has been wrong four times — the
 near-miss is 66, and the reason is below:
 
 ```

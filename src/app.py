@@ -5,22 +5,15 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from api.admin import irb_router as admin_irb_router
 from api.admin import router as admin_router
 from api.admin import any_admin_router as admin_any_admin_router
 from api.auth import router as auth_router
-from api.determination import router as determination_router
 from api.desktop import router as desktop_router
 from api.desktop import setup_router
 from api.docs import router as docs_router
-from api.feedback import router as feedback_router
 from api.health import router as health_router
+from api.modules import router as modules_router
 from api.onboarding import router as onboarding_router
-from api.jurisdictional import router as jurisdictional_router
-from api.review import router as review_router
-from api.studies import router as studies_router
-from api.submissions import router as submissions_router
-from api.triage import router as triage_router
 from config import get_settings
 from resources import resource_root
 from web.routes import router as web_router
@@ -82,6 +75,50 @@ def _mock_idp_is_the_provider() -> bool:
         return False
 
 
+def _mount_active_modules(app: FastAPI) -> None:
+    """Mount the routers of every module that is both present and switched on.
+
+    This loop is what makes `module_entitlements` a real switch rather than a
+    boolean nobody reads. Before it, `app.py` mounted IRB Review's seven
+    routers plus its admin router unconditionally, so a disabled module still
+    served every one of its endpoints.
+
+    **`active()`, never `discover()`.** The conjunction — code present AND
+    entitled — is the product decision; mounting what is merely present would
+    serve a module nobody bought.
+
+    **A disabled module 404s, and that is the point.** Nothing is mounted, so
+    there is no route to refuse: a 403 would tell a caller the feature exists,
+    which is the fact the module system is supposed to be able to keep. See
+    `modules/consent/api.py` for the same reasoning one level down, at the
+    per-caller gate.
+
+    **Called at app construction, so a change needs a new app.** Discovery
+    imports code (`registry.discover`'s docstring argues why that is not a
+    per-request operation), and FastAPI has no supported unmount. Enabling a
+    module through the admin API therefore takes effect on the next process
+    start — which is what `POST /api/admin/modules/{id}/enable` tells the
+    caller in its response.
+
+    **An unanswerable question mounts nothing**, the same posture as
+    `_mock_idp_is_the_provider` above: reading entitlement needs a migrated
+    database, and `app = create_app()` runs at import, ahead of the migration
+    job in a container that starts in the wrong order. A module that fails to
+    appear is a restart; one that appears because the switch could not be read
+    is a product served unbought.
+    """
+    try:
+        from modules.registry import active
+
+        descriptors = active()
+    except Exception:  # noqa: BLE001 — see docstring; never mount on doubt
+        log.warning("could not read module entitlements; no module mounted")
+        return
+    for descriptor in descriptors.values():
+        for router in descriptor.routers:
+            app.include_router(router)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.storage_dir.mkdir(parents=True, exist_ok=True)
@@ -117,18 +154,13 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(admin_router)
-    # Same /api/admin prefix, IRB-Review-admin gate — see api/admin/__init__.
-    app.include_router(admin_irb_router)
     # Same prefix again, any-module-admin gate: the Users screen, which a
     # module admin must reach to staff their own module.
     app.include_router(admin_any_admin_router)
-    app.include_router(submissions_router)
-    app.include_router(jurisdictional_router)
-    app.include_router(triage_router)
-    app.include_router(review_router)
-    app.include_router(determination_router)
-    app.include_router(feedback_router)
-    app.include_router(studies_router)
+    # Which modules this install runs, as data — the nav endpoint. Core, not a
+    # module: it has to answer for a caller whose every module is switched off.
+    app.include_router(modules_router)
+    _mount_active_modules(app)
     app.include_router(brand_router)
     # The wizard: flag-gated then install-admin — see web/brand_routes.
     app.include_router(brand_admin_router)

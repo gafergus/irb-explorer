@@ -24,6 +24,31 @@ def modules_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+@pytest.fixture(autouse=True)
+def unset_baseline_entitlement() -> None:
+    """Take back the entitlement `tests/conftest.py` seeds for every test.
+
+    That seed models an install after first run, which is what every OTHER
+    package needs — `app.py` mounts what is switched on, so without it every
+    route test would be asking an unconfigured install for a product. This
+    package is the one whose subject IS first run, entitlement and mounting,
+    and a pre-seeded row would make its assertions vacuous in the quietest
+    possible way: `ensure_first_run_entitlement` would find a row and correctly
+    do nothing, and the tests asserting it had acted would be asserting the
+    fixture's work.
+
+    Deletes rather than disabling: "never decided" is the state a fresh install
+    is in, and it is the state `entitlement_recorded` exists to tell apart from
+    "decided against".
+    """
+    import sqlalchemy as sa
+
+    from db.session import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM module_entitlements"))
+
+
 @pytest.fixture
 def install_fake_module(modules_root: Path) -> Callable[..., Path]:
     """Write a minimal module package into `installed_root()/<id>/`.

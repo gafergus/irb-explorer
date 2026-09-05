@@ -82,6 +82,18 @@ def active() -> dict[Module, ModuleDescriptor]:
     return {mod: desc for mod, desc in discover().items() if mod in enabled}
 
 
+def bundled_ids() -> set[Module]:
+    """The modules whose code ships inside this release.
+
+    A public answer to a question the admin surface has to ask and cannot
+    infer: `uninstall` removes an installed pack's directory, and a bundled
+    module has no such directory — its code is in the release and is still
+    there, still discoverable, afterwards. `api/admin/modules.py` refuses the
+    removal rather than performing one that cannot do what its name says.
+    """
+    return set(_bundled_descriptors())
+
+
 def _bundled_descriptors() -> dict[Module, ModuleDescriptor]:
     """Descriptors shipped inside `src/modules/`.
 

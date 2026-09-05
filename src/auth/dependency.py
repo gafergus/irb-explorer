@@ -240,10 +240,20 @@ def _get_or_create_user(claims: dict[str, Any]) -> User:
         # The `groups` claim, if this IdP sends one. Absent claim -> `[]` ->
         # `map_groups` returns `{}` -> nothing granted and nothing revoked.
         apply_group_map(row.id, list(claims.get("groups") or []), session)
-        maybe_grant_bootstrap_admin(row, session)
+        promoted = maybe_grant_bootstrap_admin(row, session)
         session.commit()
         session.refresh(row)
-        return row
+    if promoted:
+        # The bearer door into the bootstrap promotion — `api.auth.
+        # _provision_from_identity` is the callback door, and both have to
+        # leave an entitlement behind or a recovered install comes back with
+        # an administrator and no module mounted. Outside the `with` block:
+        # `activate` opens its own session and its audit row carries a real FK
+        # to this user.
+        from modules.activation import ensure_first_run_entitlement
+
+        ensure_first_run_entitlement(row.id)
+    return row
 
 
 def _dev_user() -> AuthUser:

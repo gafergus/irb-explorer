@@ -87,6 +87,7 @@ from .kb import router as kb_router
 from .learning import router as learning_router
 from .mlpacks import router as mlpacks_router
 from .mockidp import router as mockidp_router
+from .modules import router as modules_router
 from .retention import router as retention_router
 from .settings import router as settings_router
 from .signal import router as signal_router
@@ -109,6 +110,12 @@ router.include_router(retention_router)
 router.include_router(signal_router)
 router.include_router(mlpacks_router)
 router.include_router(environment_router)
+#: Which products this install runs. A system-admin surface on purpose: it
+#: names every module in the release, and "what did this institution buy" is
+#: the fact `require_module_member`'s 404 keeps from an admin of a different
+#: module. It also must stay reachable with every module switched off, which
+#: is why it belongs to no module — see `modules/irb_review.py`.
+router.include_router(modules_router)
 #: Vendor access is granted BY the institution, so it is an institution-admin
 #: surface, not a super-admin one: an elevation that can renew itself has no
 #: expiry in practice.

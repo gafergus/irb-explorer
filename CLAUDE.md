@@ -54,7 +54,7 @@ branch):
   migration 0028 replaces the global `users.role` with `user_module_roles`
   (one role per person per module) and adds time-limited
   `super_admin_grants`; access is gated once per router rather than once per
-  route (20 per-route gates deleted; 3 router declarations now cover 67
+  route (20 per-route gates deleted; 3 router declarations now cover 71
   admin routes — counting method pinned in design.md §16.4 and enforced by
   `tests/auth/test_route_count.py`, because this figure has been wrong four
   times); identity arrives through an `AuthProvider` seam with a real
@@ -525,11 +525,11 @@ by module" below for where it ended up and why.
 
 The per-route `Depends(require_admin)` parameters were deleted for this —
 **20** of them across `src/api/admin/`, replaced by **three** router-level
-declarations now covering **67** route decorators there. (Count them from
+declarations now covering **71** route decorators there. (Count them from
 the diff and you may get 24 or 42; those are the lines that *contain*
 `Depends(require_admin)` and the lines that merely *mention* `require_admin`
 — imports, prose, the alias and the old router-level declaration included.
-20 is the number of actual route parameters. For the 67, the counting method
+20 is the number of actual route parameters. For the 71, the counting method
 is pinned in design.md §16.4 and enforced by
 `tests/auth/test_route_count.py`: the pattern must allow a prefix before
 `router`, because `kb.py` decorates one route `@_context_router.get(...)` and
