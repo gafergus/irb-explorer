@@ -386,17 +386,58 @@ def test_the_old_role_patch_is_still_refused(client_factory, seeded_users):
     assert resp.status_code == 501
 
 
-def test_no_route_constructs_a_module_role_row_directly():
-    """`grant_module_role` is the only door, the same way `record_event` is.
+#: Every way a route could write a `user_module_roles` row without going
+#: through `grant_module_role`. `select` is deliberately absent: reading the
+#: table is fine and `api/admin/users.py` does it.
+_WRITING_CONSTRUCTS = frozenset(
+    {"insert", "update", "delete", "bulk_insert_mappings", "bulk_update_mappings"}
+)
 
-    Constructing `UserModuleRole` in a route would skip the upsert, the
-    audit event and the `source` provenance all at once — and none of those
-    absences would fail a test that only checked the role landed.
+
+def _module_role_writers() -> list[str]:
+    """Files under `src/api/` that write `user_module_roles` themselves.
+
+    AST rather than the substring `"UserModuleRole("` this used to grep for.
+    That matched exactly one spelling — direct construction — and
+    `insert(UserModuleRole).values(...)`, `update(UserModuleRole)` and
+    `delete(UserModuleRole)` all walked straight past it while doing the same
+    damage, which is the "one door" claim being asserted about the door's
+    nameplate rather than the wall.
     """
+    import ast
     import pathlib
 
     api = pathlib.Path(__file__).resolve().parents[2] / "src" / "api"
-    offenders = [
-        str(p) for p in api.rglob("*.py") if "UserModuleRole(" in p.read_text()
-    ]
-    assert offenders == []
+    offenders: list[str] = []
+    for path in api.rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            constructed = name == "UserModuleRole"
+            passed_to_a_write = name in _WRITING_CONSTRUCTS and any(
+                isinstance(a, ast.Name) and a.id == "UserModuleRole"
+                for a in node.args
+            )
+            if constructed or passed_to_a_write:
+                offenders.append(f"{path.name}:{node.lineno}")
+    return sorted(offenders)
+
+
+def test_no_route_writes_a_module_role_row_directly():
+    """`grant_module_role` is the only door, the same way `record_event` is.
+
+    Writing `UserModuleRole` in a route would skip the upsert, the audit
+    event, the last-admin guard and the `source` provenance all at once — and
+    none of those absences would fail a test that only checked the role
+    landed.
+
+    Mutation: add `session.execute(insert(UserModuleRole).values(...))` to any
+    route. The old substring grep saw nothing; this names the file and line.
+
+    Second mutation: `UserModuleRole(user_id=..., module=..., role=...)`. Both
+    spellings are one rule and both fail here.
+    """
+    assert _module_role_writers() == []

@@ -1,5 +1,7 @@
 """Vendor access is granted by the institution, bounded, and loud."""
 
+from datetime import datetime, timedelta
+
 import pytest
 
 from auth.roles import Module, ModuleRole
@@ -19,14 +21,40 @@ def _system(client_factory, **kw):
     return client_factory(module_roles={}, is_system_admin=True, **kw)
 
 
-@pytest.mark.parametrize("duration", ["1h", "8h", "7d"])
-def test_the_allowed_durations_are_granted(client_factory, seeded_users, duration):
+#: What each label MUST mean, spelled out here rather than imported from
+#: `api/admin/vendor.py::_DURATIONS`. Importing the table would test that the
+#: endpoint uses the table, which nobody doubts; the question is whether the
+#: table says what the label says.
+EXPECTED_DURATIONS = {
+    "1h": timedelta(hours=1),
+    "8h": timedelta(hours=8),
+    "7d": timedelta(days=7),
+}
+
+
+@pytest.mark.parametrize("duration", sorted(EXPECTED_DURATIONS))
+def test_the_allowed_durations_are_granted_for_the_length_they_name(
+    client_factory, seeded_users, duration
+):
+    """201 was the whole assertion here, which is the easy half: a `7d` that
+    granted seven HOURS passed, and the only person who would ever find out is
+    the vendor whose access died six days early — or the institution whose
+    "one hour" ran for a week.
+
+    Mutation: change `_DURATIONS["7d"]` to `timedelta(hours=7)`. The status
+    code is unchanged and this now fails.
+    """
     c = _system(client_factory)
     resp = c.post(
         "/api/admin/vendor/grant",
         json={"user_id": seeded_users["vendor"], "reason": "setup", "duration": duration},
     )
     assert resp.status_code == 201
+    body = resp.json()
+    granted = datetime.fromisoformat(body["granted_at"])
+    expires = datetime.fromisoformat(body["expires_at"])
+    assert expires - granted == EXPECTED_DURATIONS[duration]
+    assert body["active"] is True
 
 
 def test_an_unbounded_duration_is_refused(client_factory, seeded_users):

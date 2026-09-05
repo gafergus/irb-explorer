@@ -65,7 +65,19 @@ def test_a_rejected_archive_leaves_the_working_pack_intact(spec, tmp_path):
 
 def test_an_archive_failing_layout_verification_also_leaves_it_intact(spec, tmp_path):
     """Rejection at `_verify_layout` is later than rejection at `_extract`,
-    and must be just as harmless."""
+    and must be just as harmless.
+
+    `is_installed` alone was the easy half — and the weaker half, because this
+    rejection happens LATER: the archive has already been unpacked somewhere
+    by the time the layout is judged, so "the completion marker survived" is
+    consistent with a working pack that has been half overwritten. Its
+    `_extract` sibling asserts contents; so does this one now.
+
+    Mutation: have `_verify_layout` reject after moving the staged tree into
+    place rather than before. The marker still says installed, `demo_module/
+    __init__.py` is gone or holds the junk archive's file, and only this line
+    notices.
+    """
     store.install_from_file(spec, _good_archive(tmp_path))
 
     wrong = tmp_path / "wrong.tar.gz"
@@ -79,6 +91,9 @@ def test_an_archive_failing_layout_verification_also_leaves_it_intact(spec, tmp_
         store.install_from_file(spec, wrong)
 
     assert store.is_installed(spec)
+    assert (pack_dir(spec) / "demo_module" / "__init__.py").read_text() == "VALUE = 1\n"
+    # And the rejected archive left nothing of its own behind.
+    assert not (pack_dir(spec) / "not_demo_module").exists()
 
 
 def test_a_successful_reinstall_replaces_the_old_tree(spec, tmp_path):
