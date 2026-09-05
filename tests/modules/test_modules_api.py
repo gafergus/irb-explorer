@@ -7,12 +7,13 @@ action: an institution must not need the vendor on the phone to switch on a
 product it bought, and the vendor axis is time-limited setup and diagnostics
 that never reaches subject data.
 
-**Three facts, shown as three facts.** `installed` (is the code here),
+**Five facts, shown as five facts.** `installed` (is the code here),
 `enabled` (is there an entitlement row) and `availability` (has anybody ever
 decided about this module) fail independently and have three different fixes:
-a deployment, a click, and a purchase order. An operator debugging "why is
-Consent missing" needs to know which one is false, and one combined status is
-exactly what would hide it.
+a deployment, a click, and a purchase order; `code_present` and `installable`
+say what may be DONE about a row rather than what is true of it. An operator
+debugging "why is Consent missing" needs to know which one is false, and one
+combined status is exactly what would hide it.
 
 **Reading the list is open to every administrator (2026-09-05), and that is a
 reversal.** It was system-admin-only because the list names what the
@@ -331,6 +332,86 @@ def test_enabling_a_module_with_no_code_is_refused(
     assert response.status_code == 422
     assert "no code is installed" in response.json()["detail"]
     assert is_enabled(Module.CONSENT) is False
+
+
+def test_a_failing_migration_is_answered_to_the_operator_not_logged_as_a_crash(
+    client_factory, failing_installed_module, seeded_users
+) -> None:
+    """The failure the whole install → migrate → entitle ordering exists for,
+    at the layer where somebody reads the answer.
+
+    A pack whose chain will not apply is a DESIGNED outcome: the module stays
+    off, the app keeps serving, and the person who installed the pack is the
+    one who can fix it. `activate` re-raised the migration's own exception,
+    nothing at this layer had a type to catch, and it arrived as a 500 — "the
+    server broke" about the one failure that broke nothing, and the one message
+    that makes an operator escalate rather than rebuild the pack.
+
+    All four assertions matter and none of them substitutes for another: the
+    status is actionable, the detail names the failure (alembic's words, not a
+    summary — the revision that refused is the only part they can act on), the
+    module is still off, and the install is still answering.
+
+    Mutation: drop `ModuleMigrationError` from `_activate_or_422`'s except
+    clause. The RuntimeError escapes the route; `TestClient` re-raises it and
+    this test errors out, which is exactly what a 500 is in production.
+    """
+    client = client_factory(is_system_admin=True)
+    response = client.post("/api/admin/modules/consent/enable")
+
+    assert response.status_code == 422
+    assert "cannot apply" in response.json()["detail"]
+    assert is_enabled(Module.CONSENT) is False
+    assert client.get("/api/admin/modules").status_code == 200
+
+
+def test_a_pack_that_will_not_migrate_is_refused_through_the_install_door_too(
+    client_factory, failing_installed_module, seeded_users, tmp_path
+) -> None:
+    """The same failure through the other door, because a failure mode handled
+    at one entrance and not the other is not handled.
+
+    This is the realistic shape of it: an administrator uploads a pack they
+    built, the archive is fine, the code lands, and the chain refuses. The pack
+    stays on disk on purpose — a fixed pack resumes from the revision that DID
+    apply — so what has to be true afterwards is that they were told why, and
+    that nothing was switched on.
+
+    `failing_installed_module` is the sanctioned double (see conftest): the
+    archive uploaded here is a valid pack, and the chain that refuses is put in
+    front of `activate` rather than built into the tarball, because building it
+    in would test the pack format again rather than the endpoint's answer.
+
+    Mutation: revert `_install_then_activate` to catching `ValueError` only.
+    The upload 500s and the audit trail says a module was installed with
+    nothing saying why it is not running.
+    """
+    import tarfile
+
+    tree = tmp_path / "pack"
+    tree.mkdir()
+    (tree / "__init__.py").write_text(
+        "from auth.roles import Module\n"
+        "from modules import ModuleDescriptor\n\n"
+        'DESCRIPTOR = ModuleDescriptor(id=Module("consent"), display_name="Consent")\n'
+    )
+    archive = tmp_path / "consent.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(tree / "__init__.py", arcname="__init__.py")
+
+    client = client_factory(is_system_admin=True)
+    with archive.open("rb") as handle:
+        response = client.post(
+            "/api/admin/modules/consent/install-file",
+            files={"file": ("consent.tar.gz", handle, "application/gzip")},
+        )
+
+    assert response.status_code == 422
+    assert "cannot apply" in response.json()["detail"]
+    assert is_enabled(Module.CONSENT) is False
+    assert "module.migration_failed" in _audit_types()
+    assert "module.enabled" not in _audit_types()
+    assert client.get("/api/admin/modules").status_code == 200
 
 
 def test_an_unknown_module_id_is_a_404(client_factory) -> None:

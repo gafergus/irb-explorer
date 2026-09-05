@@ -18,22 +18,27 @@
   axis is time-limited setup and diagnostics, and an institution must not need
   the vendor on the phone to switch on a product it bought.
 
-**Three facts, reported separately.** `installed` is whether the code is here
-and not removed; `enabled` is whether an entitlement row says yes;
-`availability` is whether anybody has ever decided about this module at all.
-An operator debugging "why is Consent missing" needs to know which one is
-false, and they have three different fixes: a deployment, a click, and a
-purchase order. A single combined status is exactly what hides that.
+**Three facts about what is TRUE, reported separately.** `installed` is
+whether the code is here and not removed; `enabled` is whether an entitlement
+row says yes; `availability` is whether anybody has ever decided about this
+module at all. An operator debugging "why is Consent missing" needs to know
+which one is false, and they have three different fixes: a deployment, a
+click, and a purchase order. A single combined status is exactly what hides
+that.
 
-**And a fourth, which is about what may be DONE rather than what is true.**
-`code_present` is `installed` before the removal marker, and it differs from it
-only on a row an administrator removed. It is there because "removed" is one
-word for two situations: a pack whose directory is gone and needs the pack
-back, and a module whose code ships in the release and is one click from
-running again. Without it the screen has to treat both as terminal, and for
-IRB Review — which has no pack to reinstall from, only a release — that made
-Remove a one-way door out of the product. See `ModuleState.code_present` and
-`registry.present`.
+**And two more about what may be DONE, which makes five keys the screen reads
+as facts.** `code_present` is `installed` before the removal marker, and it
+differs from it only on a row an administrator removed. It is there because
+"removed" is one word for two situations: a pack whose directory is gone and
+needs the pack back, and a module whose code ships in the release and is one
+click from running again. Without it the screen has to treat both as terminal,
+and for IRB Review — which has no pack to reinstall from, only a release —
+that made Remove a one-way door out of the product. `installable` is whether a
+pack could be installed HERE at all: false for a catalog entry a later release
+will carry, which is listed so the product can be announced and 404s at both
+install endpoints, so an upload button on that row could only ever blame a
+file that was fine. See `ModuleState.code_present`, `ModuleState.installable`
+and `registry.present`.
 
 **What this surface deliberately does NOT say.** No pricing, no customer data,
 no internal identifier beyond the module id itself, and never the catalog's
@@ -76,7 +81,13 @@ from auth.dependency import (
 from auth.roles import Module
 from db.session import get_session
 from modules import ModuleDescriptor
-from modules.activation import activate, deactivate, refuse_downgrade, uninstall
+from modules.activation import (
+    ModuleMigrationError,
+    activate,
+    deactivate,
+    refuse_downgrade,
+    uninstall,
+)
 from modules.catalog import ModulePackSpec, get_spec, load_catalog, refresh_catalog
 from modules.entitlement import current_version, entitlement_recorded, is_enabled
 from modules.pack import install_module_pack
@@ -97,7 +108,7 @@ router = APIRouter(
 
 
 class ModuleState(BaseModel):
-    """One module, as three independent facts plus what may be done about it."""
+    """One module: three facts about what is true, two about what may be done."""
 
     id: str
     display_name: str
@@ -248,27 +259,53 @@ def _result(module: Module, *, changed: bool) -> EnableResult:
     return EnableResult(state=_state(module.value, present()), restart_required=changed)
 
 
+def _activate_or_422(
+    module: Module, *, actor_id: str, version: str | None = None
+) -> None:
+    """`activation.activate`, with its two refusals answered rather than raised.
+
+    Both doors into activation come through here, because a failure mode
+    handled at one of them and not the other is not handled.
+
+    **Everything `activate` refuses is 422, and a failed migration is the
+    reason this function exists.** `ValueError` is the request being wrong
+    about the world — no code deployed, or a version older than what is
+    recorded. `ModuleMigrationError` is a pack that will not apply, which used
+    to leave here as an untyped exception and reach the client as a 500. That
+    was untrue and expensive in the same breath: install → migrate → entitle
+    means a failed migration leaves the module OFF and the app SERVING, so
+    nothing broke — and "the server broke" is the one message that makes an
+    operator escalate instead of fixing the pack they just built.
+
+    `detail` is the exception verbatim, including alembic's own words. A
+    generic message would drop the revision id, which is the only part of this
+    the operator can act on.
+    """
+    try:
+        activate(module, actor_id=actor_id, version=version)
+    except (ModuleMigrationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+
 @router.post("/{module_id}/enable", response_model=EnableResult)
 def enable_module(
     module_id: str,
     current_user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> EnableResult:
-    """Run the module's migrations, then switch it on. 422 if code is absent.
+    """Run the module's migrations, then switch it on. 422 if either refuses.
 
     `activate` raises `ValueError` for a module with no code (the container
     operator who enabled Consent before deploying the image carrying it, and
-    the administrator re-enabling a pack they uninstalled) and for a
-    downgrade. Both are the caller's request being wrong about the world rather
-    than a missing resource, so both are 422 carrying the reason verbatim.
+    the administrator re-enabling a pack they uninstalled) and for a downgrade;
+    `ModuleMigrationError` when the module's chain will not apply. All are the
+    request being wrong about the world rather than a missing resource, and all
+    are 422 carrying the reason verbatim — see `_activate_or_422`.
     """
     module = _module_or_404(module_id)
     was_enabled = is_enabled(module)
-    try:
-        activate(module, actor_id=current_user.id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
+    _activate_or_422(module, actor_id=current_user.id)
     return _result(module, changed=not was_enabled)
 
 
@@ -342,8 +379,10 @@ def _install_then_activate(
     fail happens after the entitlement flips, so a failed migration leaves the
     module OFF rather than the app broken. Two different failures, two
     different answers: a bad archive is 422 from here (nothing was installed),
-    and a migration that will not apply is 422 from `activate` with the module
-    still switched off and its code on disk, ready for a fixed pack.
+    and a migration that will not apply is 422 from `_activate_or_422` with the
+    module still switched off and its code on disk, ready for a fixed pack —
+    carrying alembic's own words, because the revision that refused is the only
+    part of this the operator can do anything about.
     """
     source = "file" if archive is not None else "url"
     try:
@@ -381,12 +420,7 @@ def _install_then_activate(
     _record_install(session, user=user, spec=spec, source=source)
 
     was_enabled = is_enabled(module)
-    try:
-        activate(module, actor_id=user.id, version=spec.version or None)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
+    _activate_or_422(module, actor_id=user.id, version=spec.version or None)
     return _result(module, changed=not was_enabled)
 
 

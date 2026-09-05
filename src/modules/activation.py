@@ -45,13 +45,34 @@ BASELINE_MODULE = Module.IRB_REVIEW
 PERMANENT_MODULE = Module.IRB_REVIEW
 
 
+class ModuleMigrationError(RuntimeError):
+    """A module's own alembic chain would not apply.
+
+    **This is a designed outcome, not a crash.** Install → migrate → entitle
+    exists so that a pack whose migrations fail leaves the module OFF and the
+    application serving; the operator who installed that pack is then the one
+    person who can fix it, and what they need is the alembic text saying which
+    revision refused. `activate` used to re-raise the migration's own exception,
+    which reached the API layer as an untyped `Exception` and became a 500 — the
+    one answer that says "the server broke" about the one failure the ordering
+    was built to survive, and the one that makes an operator escalate instead of
+    rebuilding the pack.
+
+    Typed, so the API can answer 4xx for exactly this and let every genuine bug
+    keep its 500. A `RuntimeError` subclass, so a caller that only ever wanted
+    "activation did not happen" still catches it, and the message carries the
+    original text verbatim rather than replacing it with a summary.
+    """
+
+
 def activate(module: Module, *, actor_id: str, version: str | None = None) -> None:
     """Bring ``module``'s schema up to date, then switch it on.
 
     Raises `ValueError` if no code is installed for the module, or if
-    ``version`` is older than what is already recorded. Re-raises whatever the
-    migration raised, after recording it — a caller that cannot activate needs
-    to know, and the trail needs to say why the module is still off.
+    ``version`` is older than what is already recorded, and
+    :class:`ModuleMigrationError` if the module's chain would not apply — all
+    three after recording what happened, because a caller that cannot activate
+    needs to know and the trail needs to say why the module is still off.
 
     Clears any uninstall marker FIRST, because switching a module on is the
     statement that the institution has it. For a bundled module that brings the
@@ -78,7 +99,14 @@ def activate(module: Module, *, actor_id: str, version: str | None = None) -> No
             # exports, which is what an alembic traceback is.
             payload={"module": module.value, "error": str(exc)[:500]},
         )
-        raise
+        # Typed, and carrying the original text rather than summarising it.
+        # "A migration failed" tells an operator nothing they did not already
+        # know from the module still being off; the revision id and the reason
+        # are the only part they can act on, and this is the only place they
+        # appear outside a server log they cannot read.
+        raise ModuleMigrationError(
+            f"{module.value}: its migrations would not apply — {exc}"
+        ) from exc
 
     set_enabled(module, enabled=True, actor_id=actor_id, version=version)
     record_event(
