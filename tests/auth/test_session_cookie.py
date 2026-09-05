@@ -167,9 +167,15 @@ def _session_cookie_writers() -> set[str]:
             func = node.func
             if not (isinstance(func, ast.Attribute) and func.attr == "set_cookie"):
                 continue
-            segments = [
-                ast.get_source_segment(text, kw.value) or "" for kw in node.keywords
-            ]
+            # BOTH halves of the call. Reading only `node.keywords` was the
+            # easy half and it had a hole exactly the shape of the bug: the
+            # original longhand blocks passed the name POSITIONALLY
+            # (`set_cookie(SESSION_COOKIE_NAME, token, ...)`), so re-inlining
+            # one on the federated path — the one route this file cannot
+            # drive without the whole mock-OIDC dance — was invisible to the
+            # only guard it has.
+            values = list(node.args) + [kw.value for kw in node.keywords]
+            segments = [ast.get_source_segment(text, v) or "" for v in values]
             if any("SESSION_COOKIE_NAME" in seg for seg in segments):
                 writers.add(str(path.relative_to(SRC)))
     return writers
@@ -188,5 +194,11 @@ def test_the_session_cookie_is_set_in_exactly_one_place():
 
     Mutation: inline `response.set_cookie(key=local_auth.SESSION_COOKIE_NAME,
     ...)` back into any route. The set grows and this fails by name.
+
+    Second mutation, the one this used to miss: inline it POSITIONALLY —
+    `response.set_cookie(local_auth.SESSION_COOKIE_NAME, token, ...)`, which
+    is the shape the original four blocks were written in. `_session_cookie_
+    writers` read only `node.keywords` until 2026-09-05, so that call was
+    invisible to the single guard on the federated path.
     """
     assert _session_cookie_writers() == {"auth/local.py"}
