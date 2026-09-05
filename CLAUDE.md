@@ -63,6 +63,19 @@ branch):
   consequence, which is that an institution admin now controls what the
   model is taught.
 
+- **The module system (branch `feat/identity-and-module-roles`)** —
+  migration 0032 adds `module_entitlements`, and **absence of a row means
+  OFF**. A module runs when its code is present AND it is entitled;
+  `src/app.py` mounts `registry.active()`, the conjunction of the two, so a
+  module nobody bought serves no routes and answers 404 rather than 403.
+  First run switches IRB Review on through the activation layer, wired at all
+  four call sites that mint the first administrator. Module-owned migrations
+  run under their own `version_table` (`alembic_version_consent`), never as a
+  branch of the core chain. `src/modules/pack.py` is the single install
+  gateway. Consent is the second module and a deliberate shell — it exists so
+  install → migrate → enable → disable actually runs against something. See
+  "Modules" below and `docs/MODULE_PACKS.md`.
+
 - **Final SME answer packet applied (2026-08-15)** — the largest single
   content change since R5, and the reason the SME tracking documents are
   gone. Summarised under "The SME review cycle is closed" above; the two
@@ -174,26 +187,33 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**Tests passing** — 1931 Python tests, 1930 passing and 1 skipped
+**Tests passing** — 2292 Python tests, 2291 passing and 1 skipped
 (`tests/evals/test_head_to_head_eval.py` skips until someone records real
 competitor-model responses; nothing in this repo fabricates them). Frontend:
-82 vitest tests across 16 files, plus `tsc -b --noEmit`.
-Migrations chain `0001 → 0007 → 0009 (branding) →
+110 vitest tests across 17 files, plus `tsc -b --noEmit`.
+The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
 → 0014_review_checks_and_findings → 0015_determinations_and_letters → 0016_revision_loop
 → 0017_local_auth → 0018_audit_chain → … → 0023_example_sets → 0024_study_archive
 → 0025_finding_clarification → 0026_document_removal
 → 0027_clarification_letters → 0028_identity_and_module_roles
-→ 0029_system_admin → 0030_audit_event_scope`
-(the numerically-odd ordering is intentional — `0008_llm_call_provider`
-→ 0029_system_admin → 0031_attribution_snapshots`
-(0030 and 0032 are claimed by parallel work in flight, so the attribution
-work took 0031 and chains it off 0029.)
-(the numerically-odd ordering is also intentional — `0008_llm_call_provider`
+→ 0029_system_admin → 0030_audit_event_scope → 0031_attribution_snapshots
+→ 0032_module_entitlements`.
+(An earlier draft of this file said 0030 and 0032 were "claimed by parallel
+work in flight" and that attribution chained 0031 off 0029. Both branches
+landed here; read the chain off `down_revision` and it is linear, 0028 through
+0032, with no fork.)
+(The numerically-odd ordering earlier in the chain is intentional —
+`0008_llm_call_provider`
 chains after `0009_branding` to linearize the heads created when the
 branding work and the in-flight v0.3.x work merged out of order; see
 the file's `down_revision`).
+
+**A module's chain is not part of that one.** Consent's is `c001` alone,
+recorded in `alembic_version_consent` and run by `modules/migrate.py`, never
+by `alembic upgrade head`. See "Modules" below; `make db-upgrade` moves core
+and nothing else, which is why enabling a module is what applies its schema.
 
 The partner's IRB application form arrived 2026-05-25 (OneAegis xForm
 export, PR #9). The SMEs approved the jurisdictional gates, all six
@@ -330,7 +350,13 @@ Research" call at Stage 2 short-circuits Stages 3, 4, 6. Each submission
 carries a `submission_stages` record per stage with state in
 `{pending, applicable, not_applicable, skipped}`. See design.md §5.13.
 
-Cross-cutting subsystems land alongside the 6-stage spine:
+**The six stages are IRB Review's.** They are that module's spine, not the
+application's: `modules/irb_review.py` is the descriptor that mounts them, and
+an install where IRB Review is switched off runs none of them while the app
+still starts, serves the admin surface, and can switch it back on. Do not add
+a stage to a second module; a module that needs a workflow describes its own.
+
+Cross-cutting subsystems land alongside that spine, and belong to no module:
 
 - **Branding** (`src/branding/`) — institution-skin setup wizard +
   extraction pipeline. Not in any stage; gates on `BRAND_ADMIN_ENABLED`.
@@ -348,6 +374,11 @@ Cross-cutting subsystems land alongside the 6-stage spine:
   audit log, consent-gated operator-pull export. Module is named
   `telemetry` (not `signal`) to avoid shadowing the stdlib `signal`
   module under flat `PYTHONPATH=src`. See design.md §21.
+- **Modules** (`src/modules/`, `src/api/admin/modules.py`) — which products
+  this install runs: descriptors, discovery, `module_entitlements`, the
+  install gateway and module-owned migrations. Not itself a module — it is
+  what decides which ones mount, so it has to answer for an install where
+  every module is off. See "Modules" below and design.md §23.
 
 ## Conventions
 
@@ -392,6 +423,13 @@ Cross-cutting subsystems land alongside the 6-stage spine:
   a later head no longer matches. Migration 0018's backfill certifies
   the table's state on migration day and nothing earlier. See
   design.md §22.
+- **Module install gateway.** Every module pack that reaches disk goes
+  through [`src/modules/pack.py`](src/modules/pack.py)'s
+  `install_module_pack` — no exceptions, for the same reason the three
+  gateways above have none. It verifies the pinned SHA-256 before anything is
+  extracted and refuses a URL install without one; `tests/modules/
+  test_install_gateway.py` forbids any other file in `src/` from unpacking an
+  archive, writing into the modules directory, or touching `sys.path`.
 - **Prompt versioning.** Prompts are versioned strings under
   [`src/llm/prompts/`](src/llm/prompts/). Bump `PROMPT_VERSION` on any text
   change.
@@ -493,10 +531,10 @@ parentheses:
 
 | Gate | Means | Applied to |
 |---|---|---|
-| `require_module_member(Module)` | any role in that module, or the system tier | **no router yet** |
+| `require_module_member(Module)` | any role in that module, or the system tier | Consent's router (`src/modules/consent/api.py`) — the module's own surface |
 | `require_module_admin(Module)` | admin of that module, or the system tier | IRB Review's own content: KB, learning, removed documents |
-| `require_any_module_admin()` | admin of *any* module | the Users screen and **the audit trail** — the two surfaces whose content is filtered per caller once inside |
-| `require_system_admin()` | a `system_admins` row | install-wide: settings, retention, signal, components, environment, vendor, the mock-IdP directory, `system-admins`, the brand wizard |
+| `require_any_module_admin()` | admin of *any* module | the Users screen, **the audit trail**, and reading the module catalog — surfaces whose content is filtered per caller once inside, or (the catalog) grants nothing by being read |
+| `require_system_admin()` | a `system_admins` row | install-wide: settings, retention, signal, components, environment, vendor, the mock-IdP directory, `system-admins`, the brand wizard, and every write on the Modules surface |
 | `require_super_admin()` | a live vendor grant | **no router yet** — so `auth.superadmin_used` cannot fire; see design.md §16.4 |
 
 **`require_install_admin()` is gone (2026-09-04) — renamed, not redefined.**
@@ -715,6 +753,117 @@ of this one.
 the temporary `BRAND_ADMIN_ENABLED` env-flag gate for the brand wizard
 until a module-admin check supplants it.
 
+## Modules: a product is code plus an entitlement
+
+**Two facts decide whether a module runs, and they have two mechanisms.**
+Code **present** — bundled in the release or installed under
+`registry.installed_root()` — is `registry.discover()`. **Entitled** — a row
+in `module_entitlements` (migration 0032) saying yes — is
+`entitlement.is_enabled()`. `registry.active()` is the conjunction and the
+only thing [`src/app.py`](src/app.py) asks. **No row means OFF**: nothing is
+seeded, so a customer who did not buy Consent has its code on disk and no
+entitlement, which is off.
+
+**A disabled module 404s, and that is the point.** Nothing is mounted, so
+there is no route to refuse; a 403 would tell the caller the feature exists.
+That holds for a system administrator too — the absence is structural, not a
+gate being strict. `_mount_active_modules` runs at app construction (discovery
+imports code, and FastAPI has no supported unmount), so **enabling takes
+effect at the next process start**, and the enable endpoint says so in its
+response.
+
+**A module is a descriptor, not a directory.** `ModuleDescriptor`
+(`src/modules/__init__.py`) carries id, display name, routers, nav entries and
+an optional `migrations_dir`. Extracting a module system from a one-module app
+was affordable only because it cost zero file moves: `modules/irb_review.py`
+names the routers `api/` already defined, and its `migrations_dir` is `None`
+because IRB Review's tables were created by the core chain and always will
+have been.
+
+**Two delivery routes, one discovery.** *Bundled* code ships inside the
+release under `src/modules/<id>/`; *installed* code lands under
+`installed_root()` — `MODULES_DIR`, else `IRB_DATA_DIR/modules`, else
+`~/Library/Application Support/IRB Explorer/modules` on macOS, else
+`STORAGE_DIR/modules`. Bundled always beats installed. An installed pack is
+imported **by file location** under a private module name — never by putting
+its directory on `sys.path`, which would let a pack named `consent` claim that top-level
+name for the whole process (the same shadowing problem `PYTHONPATH=src` and
+the `telemetry` rename exist to avoid). A pack that will not import is skipped
+with a warning, not fatal: a half-downloaded Consent must not take IRB Review
+down with it.
+
+**Install gateway.** [`src/modules/pack.py`](src/modules/pack.py)'s
+`install_module_pack` is the **only** way a module's code reaches disk — the
+fourth gateway in this codebase, beside `llm/client.py`, `corpus/loader.py`
+and `record_event`, and here for the same reason: an unverified install is
+never a decision somebody makes, it is a second code path that skipped a check
+the first one does. It verifies, in this order and all *before* anything
+existing is touched: a URL install has a pinned SHA-256 in the catalog (refused
+here, not at the caller); the checksum matches, on every install including a
+reinstall or an upgrade; the archive format and every member; the layout (a
+package root, and `migrations/` carrying version scripts only — an `env.py` in
+a pack is a way to reach the core chain). Only then does
+`archives.install_archive` swap the tree in by rename. `tests/modules/
+test_install_gateway.py` makes that a rule rather than a docstring: nothing
+else in `src/` may unpack an archive, write into the modules directory, or put
+a path on `sys.path`, and a fourth rail reads the gateway's own AST so the
+checksum cannot become conditional. **Verified means "these are the bytes the
+catalog named", never "this archive is trustworthy"** — signing is the next
+layer and is deliberately out of scope, so until it exists the trust boundary
+is whoever controls the catalog URL.
+
+**Module-owned migrations are a second chain, not a branch.**
+`modules/migrate.py` runs a pack's version scripts under
+`alembic_version_<module id>`, through the one shared env at
+`src/modules/_alembic/`. Not an alembic branch: branches share a single
+version table and need merge revisions, which is exactly the entanglement a
+separately-sellable module must not create. `alembic upgrade head` and `make
+db-upgrade` move core and nothing else — a module's schema is applied by
+enabling it. Three rails in `tests/modules/test_structural_rails.py` hold the
+separation: every module table carries its module's prefix (`consent_`), no
+core migration or model references a module table or FKs one, and every module
+chain has its own version table. Rail 2 is the one that could only ever fail
+in the field — a core migration touching a module's table works perfectly on
+the machine doing the reviewing.
+
+**Nothing drops a module's tables. Ever.** Disabling unmounts routers;
+uninstalling removes code. Neither touches schema, and there is no
+`downgrade_module` — a module switched back on must find its data where it
+left it, and a determination that relied on it still has to be explicable.
+Retention governs how long data is kept; uninstalling is not retention. This
+is the same rule documents live under.
+
+**Uninstall means "stop running this", including where we cannot delete the
+bytes.** An installed pack's directory is deleted. A bundled module's code is
+in the release — unremovable in the signed `.app` and wrong to delete anywhere
+else — so `registry.mark_uninstalled` writes a marker that takes it out of
+discovery: nothing mounts, the endpoints 404, and the screen says "not
+installed". IRB Review is `PERMANENT_MODULE` and behaves identically from
+outside; that the release still carries its bytes is our release-engineering
+detail, not a fact the institution has any use for.
+
+**The catalog is a sales surface, not an entitlement.**
+`corpus/module_catalog.yaml` is the release's default answer and
+`MODULE_CATALOG_URL` (or `catalog_url` in that file) is the live one, fetched
+and validated by `POST /api/admin/modules/catalog/refresh` before it replaces
+the cached copy. The whole catalog is listed to **any** administrator,
+including modules the institution has not bought — showing them is how an
+administrator learns those modules exist — and every row reports three
+separate facts, `installed` / `enabled` / `availability`, because they fail
+independently and have three different fixes: a deployment, a click, and a
+purchase order. Reading the list is `require_any_module_admin()`
+(`catalog_router`); every write — enable, disable, install, uninstall, catalog
+refresh — is `require_system_admin()`. An unowned module is still not mounted,
+so listing it grants nothing. The pack format, the catalog entry shape and how
+`MODULE_CATALOG_URL` is configured are written down for module authors in
+[`docs/MODULE_PACKS.md`](docs/MODULE_PACKS.md).
+
+**Nav is server data.** `GET /api/modules` returns the active modules *this
+caller holds a role in*, with the `NavEntry` list off each descriptor;
+`AppShell.tsx` renders that. The frontend used to keep its own map of modules
+and routes, which knew nothing about entitlement and so offered links to
+routes that 404'd.
+
 ## eCFR MCP: refresh-only
 
 The system uses an [eCFR MCP server](https://github.com/1102tools/federal-contracting-mcps/tree/main/servers/ecfr-mcp)
@@ -930,6 +1079,26 @@ would be the wrong shape. `_used` says when vendor access was exercised and
 (The identity spec §6 lists four event types — the spec is what is wrong
 here, not the code.)
 
+Which products this install runs is namespaced under `module.`:
+`module.enabled`, `module.disabled`, `module.uninstalled`,
+`module.installed`, `module.install_failed`, `module.migration_failed`
+(the first three and the last from `src/modules/activation.py`, the install
+pair from `src/api/admin/modules.py`) and `module.catalog_refreshed`. They are
+written by the activation layer rather than by `entitlement.set_enabled`,
+which says nothing on purpose: an event written where the boolean flips would
+claim a module went live before the schema behind it existed. All of them are
+**install-scoped** despite naming a module in their payload — which products
+an institution has switched on is a fact about the install, and the act is a
+system administrator's. The mock IdP's directory logs `mockidp.user_added` /
+`mockidp.user_removed`, and ML packs `mlpack.install_started`,
+`mlpack.installed`, `mlpack.install_failed`, `mlpack.removed`.
+
+**Every event type must be classified in
+[`src/audit/scope.py`](src/audit/scope.py)** — per event type, not per
+prefix — or `tests/audit/test_scope.py` fails; a stale entry for an event type
+nothing emits fails it too. Adding an event and adding its scope are one
+change.
+
 The audit trail also
 logs its own egress: `audit.exported`, recorded by
 [`src/api/admin/audit.py`](src/api/admin/audit.py) on every export
@@ -1003,7 +1172,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (1931 tests)
+make test                        # full Python suite (2292 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
@@ -1029,6 +1198,30 @@ OIDC via GHA — see workflow comments for the verify one-liner). The
 runner runs `jlumbroso/free-disk-space` ahead of the build to make room
 for the ML deps (scikit-learn, spacy, Pillow, etc.).
 
+**Modules in the image.** A bundled module needs no installer: its code is
+under `/app/src/modules`, copied with the rest of `src/`, so an image update
+*is* the install and `registry.discover()` finds it on the next start. Only
+the entitlement row decides whether it then mounts. Verified 2026-09-05
+against a locally built `--target runtime` image on linux/arm64 — both bundled
+modules discovered with `/var/lib/irb-explorer/data/modules` not existing at
+all, nothing mounted until entitled, Consent's chain applied under
+`alembic_version_consent` while core's `alembic_version` did not move, and
+disabling unmounted the routes without dropping `consent_documents`. The
+cheap version of that check:
+
+```bash
+docker run --rm <image> python -c \
+  "from modules.registry import present; print(sorted(m.value for m in present()))"
+```
+
+Installed packs land in `$STORAGE_DIR/modules` — inside
+`/var/lib/irb-explorer/data`, which the image now declares as a `VOLUME` and
+`docker-compose.yml` already mounts. There is deliberately **no** nested
+`VOLUME` on `.../data/modules`, though the module plan called for one: a
+nested anonymous volume is mounted over the operator's own mount of the
+parent, so packs would land somewhere nobody mounted and vanish on the next
+container recreation. The Dockerfile says so at the line.
+
 ## Files Claude Code should not touch without confirmation
 
 - `corpus/cfr_45_46/*.md` — committed regulatory text. Refresh via
@@ -1042,6 +1235,11 @@ for the ML deps (scikit-learn, spacy, Pillow, etc.).
 - `corpus/ml_packs.yaml` — optional ML-pack catalog (id/version/url/sha256).
   Engineering owns the mechanism; the id/version list + pinned checksums are
   release-managed (fill `sha256` before publishing a pack URL).
+- `corpus/module_catalog.yaml` — which products exist and where each pack
+  lives (id/name/description/version/url/sha256, plus `catalog_url`). Same
+  class as `ml_packs.yaml`: engineering owns the mechanism, the entry list and
+  the pinned checksums are vendor-owned and release-managed. Fill `sha256`
+  before publishing a `url` — an unpinned URL install is refused, by design.
 - `corpus/cfr_45_46/_meta.yaml` — corpus pin date. Updated by
   `scripts/refresh_corpus.py` only.
 - `corpus/document_requirements.yaml` — SME-owned matrix of which
