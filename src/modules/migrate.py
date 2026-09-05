@@ -63,7 +63,7 @@ def _config_for(descriptor: ModuleDescriptor) -> Config:
     `path_separator = newline` is not cosmetic. Without it alembic falls back
     to legacy parsing that splits `version_locations` on spaces and commas,
     and a desktop pack installs under
-    `~/Library/Application Support/IRB Explorer/modules/...` — three
+    `~/Library/Application Support/VIA/modules/...` — three
     directories that do not exist, and a deprecation warning instead of an
     error. A newline cannot occur in a path alembic could otherwise resolve.
     """

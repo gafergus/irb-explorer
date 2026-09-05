@@ -8,8 +8,8 @@ This is the process the packaged ``.app`` launches. It runs in **local
 single-user mode** (``AUTH_MODE=local`` → username/password sign-in, first
 user created is always admin — see src/auth/local.py), serves the frontend
 from FastAPI, and keeps all state under
-``~/Library/Application Support/IRB Explorer/`` — outside any read-only
-bundle. That directory keeps its pre-rename name on purpose; see ``DATA_DIR_NAME``.
+``~/Library/Application Support/VIA/`` — outside any read-only
+bundle. See ``DATA_DIR_NAME``.
 
 Run with ``--reset-admin`` to clear the local admin account and all sessions
 (e.g. a forgotten password) so the first-run setup screen reappears.
@@ -31,12 +31,12 @@ APP_NAME = "VIA — Virtual IRB Assistant"
 #: What the data directory is called on disk, which is NOT the product name and
 #: must not follow it. The product was renamed to VIA in 2026-09; every install
 #: that predates the rename keeps its database, Fernet key, Anthropic key, ML
-#: packs and module packs under ``~/Library/Application Support/IRB Explorer/``.
+#: packs and module packs under ``~/Library/Application Support/VIA/``.
 #: Renaming this constant would point a familiar-looking app at an empty
 #: directory and silently strand all of it, so the old name stays as a storage
 #: identifier. `mlpacks/paths.py` and `modules/registry.py` spell the same
 #: literal for the same reason.
-DATA_DIR_NAME = "IRB Explorer"
+DATA_DIR_NAME = "VIA"
 
 # Injected into the WKWebView to provide Back/Forward the native window lacks.
 # Height of the injected navigation strip, in CSS pixels. The app's own

@@ -17,10 +17,9 @@ def pack_root() -> Path:
     elif os.environ.get("IRB_DATA_DIR"):
         base = Path(os.environ["IRB_DATA_DIR"]) / "ml-packs"
     elif sys.platform == "darwin":
-        # "IRB Explorer" is the pre-rename data-dir name, kept deliberately so
         # VIA still finds packs installed before the rename. See
         # desktop/main.py::DATA_DIR_NAME.
-        base = Path.home() / "Library" / "Application Support" / "IRB Explorer" / "ml-packs"
+        base = Path.home() / "Library" / "Application Support" / "VIA" / "ml-packs"
     else:
         base = Path(os.environ.get("STORAGE_DIR", "./data")) / "ml-packs"
     base.mkdir(parents=True, exist_ok=True)

@@ -60,7 +60,7 @@ def installed_root() -> Path:
     if sys.platform == "darwin":
         # Pre-rename data-dir name, kept so VIA still finds packs installed
         # before the rename. See desktop/main.py::DATA_DIR_NAME.
-        return Path.home() / "Library" / "Application Support" / "IRB Explorer" / "modules"
+        return Path.home() / "Library" / "Application Support" / "VIA" / "modules"
     return Path(os.environ.get("STORAGE_DIR", "./data")) / "modules"
 
 
