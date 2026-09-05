@@ -1225,6 +1225,65 @@ git commit -m "Give the module system something that actually installs"
 
 ### Task 8: The admin surface
 
+> **DONE (2026-09-05, commit `5ded8e2`). What this task said and what the tree
+> needed, corrected — the tree wins:**
+>
+> 1. **The gate.** The plan says `require_super_admin` and
+>    `require_install_admin`. Neither is right any more: `require_install_admin`
+>    is gone (it meant "admin of ANY module" and carried three privilege
+>    escalations), and the vendor axis is not a higher rung. Enabling a module
+>    is **`require_system_admin()`** — an institution must not need the vendor
+>    on the phone to switch on a product it bought.
+> 2. Consequently `test_a_super_admin_can_enable_a_module` inverts: a vendor
+>    super-admin gets **403**, and an admin of *every* module gets 403 too.
+> 3. `test_using_super_admin_is_audited` does not apply. The event that matters
+>    is `module.enabled`, from the activation layer.
+> 4. **The GET is system-admin too**, not "so an institution admin can see what
+>    they have". The list names every module in the release, so it answers "what
+>    did this institution buy" — the fact `require_module_member`'s 404 exists to
+>    keep from an admin of a different module.
+> 5. `db.session.session_scope` does not exist; `with SessionLocal() as s:`.
+> 6. **"call `set_enabled(Module.IRB_REVIEW, ...)` in the setup handler" is
+>    wrong twice.** `set_enabled` writes no audit event by design, so the
+>    commercial control would flip with nothing in the trail; and setup is one of
+>    **three** paths that mint the first admin (`auth/local.py::
+>    create_local_admin`, `auth/bootstrap.py::maybe_grant_bootstrap_admin` —
+>    itself reached through two doors — and `api/auth.py::_claim_first_admin`).
+>    All are wired, through `activation.ensure_first_run_entitlement`.
+> 7. **The task's file list is incomplete and the omission is the dangerous
+>    part.** `src/app.py` (the conditional mount loop) is not listed, and
+>    entitlement without mounting is a switch nothing reads while first-run
+>    entitlement without mounting is harmless — so shipping either alone is
+>    wrong. They landed together. `src/api/modules.py` (the nav endpoint Task 9
+>    consumes) was also unlisted.
+> 8. **`POST /api/admin/modules/install` (multipart) is deferred**, not built.
+>    It needs a `PackSpec` — id, URL, pinned SHA-256 from a release-managed
+>    catalog — and no module pack format, catalog or checksum exists yet. An
+>    upload endpoint without one is an unverified-archive install path into the
+>    process's own code.
+> 9. **`DELETE /api/admin/modules/{id}` refuses (409) for a bundled module.**
+>    `uninstall` removes an installed pack's directory; a bundled module's code
+>    ships in the release and is still there afterwards, so performing it would
+>    report a removal that did not happen. Both modules are bundled today, so
+>    today it always refuses.
+> 10. The entitlement migration is **0032**, not 0029 (0029 is the system-admin
+>     tier, 0030 audit scope, 0031 attribution snapshots).
+> 11. `module.installed` is in this plan's event list and nothing emits it;
+>     `audit/scope.py`'s structural test fails on a stale entry, so it was not
+>     added. `module.{enabled,disabled,migration_failed,uninstalled}` were
+>     already classified.
+> 12. **`tests/conftest.py` had to seed the baseline entitlement.** A freshly
+>     migrated database is an install nobody has run, so with conditional
+>     mounting every existing route test asks it for a product it never switched
+>     on. `tests/modules/` clears the seed again, or its own assertions would be
+>     vacuous.
+> 13. `tests/auth/test_router_scoping.py::_ROUTER_SCOPES` and
+>     `tests/auth/test_route_count.py` (67 → 71, with design.md §16.4 and
+>     CLAUDE.md) both had to be updated — neither is mentioned here.
+> 14. A comment in `_claim_first_admin` claiming `module_entitlements` "does not
+>     exist yet" was stale and is corrected.
+
+
 **Files:**
 - Create: `src/api/admin/modules.py`
 - Modify: `src/api/admin/__init__.py`, `src/api/auth.py` (enable IRB Review at first-run setup)
@@ -1234,7 +1293,7 @@ git commit -m "Give the module system something that actually installs"
 - Consumes: `activate`, `deactivate`, `uninstall` (Task 5); `require_super_admin` (identity plan Task 5).
 - Produces: `GET /api/admin/modules`, `POST /api/admin/modules/{id}/enable`, `POST /api/admin/modules/{id}/disable`, `POST /api/admin/modules/install` (multipart), `DELETE /api/admin/modules/{id}`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 # tests/modules/test_modules_api.py
@@ -1305,23 +1364,23 @@ def test_first_run_setup_enables_irb_review(mock_idp_client):
     assert is_enabled(Module.IRB_REVIEW) is True
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `PYTHONPATH=src .venv/bin/pytest tests/modules/test_modules_api.py -q`
 Expected: FAIL — 404 on `/api/admin/modules`
 
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 `src/api/admin/modules.py` — a router gated by `require_super_admin()`, except `GET /api/admin/modules` which is `require_install_admin()` so an institution admin can *see* what they have without being able to change it. Install accepts an uploaded archive and routes it through `mlpacks.store`'s now-safe install path (Task 1). Enable calls `activate` and maps `ValueError` to 422.
 
 In `src/api/auth.py`'s setup handler, call `set_enabled(Module.IRB_REVIEW, enabled=True, actor_id=<new admin id>)` after creating the first admin.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `PYTHONPATH=src .venv/bin/pytest tests/modules/ tests/auth/ -q`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/api/admin/modules.py src/api/admin/__init__.py src/api/auth.py tests/modules/test_modules_api.py
@@ -1332,6 +1391,32 @@ git commit -m "Let the vendor switch on what the institution bought"
 
 ### Task 9: Frontend — server-driven nav and a Modules tab
 
+> **DONE (2026-09-05, commit `43c437d`). Corrections:**
+>
+> 1. **`LandingPage` was not the only nav source, and not the important one.**
+>    `AppShell.useNav` is what builds the in-app nav; both now read
+>    `useModules()`. `MODULE_ROUTES` and `navItemsForModules` are **deleted**
+>    rather than left beside the new path — a client-side list of modules that
+>    still exists is a client-side list of modules that gets used.
+>    `MODULE_LABELS` stays: the Users panel grants roles per module, and a role
+>    may be held in a module that is switched off.
+> 2. **"The tab renders only when the session is elevated" → system admin.**
+>    `systemAdmin: true` in `AdminPage.GROUPS`, matching the server's gate;
+>    `AdminPage.test.tsx::SYSTEM_ONLY_TABS` had to gain the entry or its
+>    every-tab-is-classified test fails.
+> 3. The **install-from-file control is dropped** with the install endpoint
+>    (Task 8 correction 8).
+> 4. **The tab offers no Remove for a bundled module** and says why in the row,
+>    rather than a button whose only outcome is the server's 409.
+> 5. Added, beyond the plan: the tab reports that a change takes effect at the
+>    next restart (`app.py` mounts once at construction), and the
+>    "not installed" case is asserted in both directions — the plan's two tests
+>    would both pass against a screen that derived `installed` from `enabled`.
+> 6. `AppShell.test.tsx`'s `useNav` block asserted the retired route map and was
+>    rewritten against the endpoint; its render cases needed the endpoint
+>    stubbed.
+
+
 **Files:**
 - Create: `frontend/src/api/modules.ts`, `frontend/src/pages/admin/ModulesTab.tsx`
 - Modify: `frontend/src/pages/AdminPage.tsx`, `frontend/src/pages/LandingPage.tsx`
@@ -1341,7 +1426,7 @@ git commit -m "Let the vendor switch on what the institution bought"
 - Consumes: `GET /api/modules`, `GET /api/admin/modules`.
 - Produces: `useModules()`, `useAdminModules()`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```tsx
 // frontend/src/pages/admin/__tests__/ModulesTab.test.tsx
@@ -1386,21 +1471,21 @@ describe("ModulesTab", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd frontend && npx vitest run src/pages/admin/__tests__/ModulesTab.test.tsx`
 Expected: FAIL — cannot resolve `../ModulesTab`
 
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 `ModulesTab` renders one row per module with separate **Installed** and **Enabled** cells, an Enable/Disable action disabled when `installed === false`, and an install-from-file control. The tab renders only when the session is elevated. `LandingPage` builds nav from `useModules()` rather than a hardcoded list.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `cd frontend && npx vitest run && npm run typecheck`
 Expected: PASS, no type errors
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add frontend/src
