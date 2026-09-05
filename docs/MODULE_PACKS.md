@@ -159,7 +159,7 @@ only key read from it).
 | `POST /api/admin/modules/{id}/install` | system admin | downloads the catalog's `url`; **requires** `sha256` |
 | `POST /api/admin/modules/{id}/install-file` | system admin | multipart upload; unpinned allowed, pinned still verified |
 | `POST /api/admin/modules/{id}/enable` · `/disable` · `DELETE /{id}` | system admin | entitlement and removal |
-| `GET /api/admin/modules` | any module admin | the catalog, with `installed` / `enabled` / `availability` |
+| `GET /api/admin/modules` | any module admin | the catalog, with `installed` / `code_present` / `enabled` / `availability` / `installable` |
 
 Everything goes through `modules/pack.py::install_module_pack`, which verifies
 in this order, all before anything already on disk is touched:
@@ -182,10 +182,13 @@ What you get back when something is wrong: **422** for a bad archive, a
 failed layout check, a missing pin, a refused downgrade, or an enable of a
 module with no code; **502** for a download that could not be fetched; **404**
 for a module id this release does not know, or an id with no catalog entry.
-A migration that raises is recorded as `module.migration_failed` and re-raised
-— only `ValueError` is mapped to 422, so an alembic failure surfaces as a 500
-with the module still switched off. Your version scripts should fail loudly in
-development, not first at a customer.
+A migration that raises is recorded as `module.migration_failed` and comes
+back as a **422 carrying alembic's own message**, including the revision that
+refused — the pack stays on disk, nothing is entitled, and the install keeps
+serving, so a fixed pack resumes from the revision that did apply. It is not a
+500: install → migrate → entitle means this failure broke nothing, and "the
+server broke" is the one answer that would send an operator to support instead
+of back to their version scripts. Fail loudly in development all the same.
 
 ### Version numbers
 
