@@ -216,10 +216,24 @@ def _provision_from_identity(identity: ExternalIdentity, session: Session) -> Us
     # see its docstring for why that was not always true, and for the
     # silent-when-unchanged and last-admin-refusal behaviour it relies on.
     apply_group_map(row.id, identity.groups, session)
-    maybe_grant_bootstrap_admin(row, session)
+    promoted = maybe_grant_bootstrap_admin(row, session)
 
     session.commit()
     session.refresh(row)
+    if promoted:
+        # The bootstrap promotion is a first run (or a recovery from having
+        # lost one), and it used to grant roles and stop — leaving an
+        # administrator on an install with no module switched on. Only on the
+        # promotion: calling this on every sign-in would let the next person
+        # through the door undo a deliberate disable. After the commit, so the
+        # actor the entitlement's audit row names is on disk.
+        #
+        # `auth.dependency._get_or_create_user` is the OTHER door into the same
+        # promotion (a bearer token, never walking this callback) and is wired
+        # identically. Fixing one is not fixing it.
+        from modules.activation import ensure_first_run_entitlement
+
+        ensure_first_run_entitlement(row.id)
     return row
 
 
@@ -381,9 +395,11 @@ def _claim_first_admin(body: SetupRequest, provider_name: str) -> None:
         session.add(user)
         session.flush()
         # `user_module_roles` is what the request-layer gates actually read.
-        # Only irb_review is granted: whether a module is installed is
-        # `module_entitlements`' question and that table does not exist yet,
-        # so the module half of first run is admin of the one module.
+        # Only irb_review is granted: which modules an install RUNS is
+        # `module_entitlements`' question, answered below by
+        # `ensure_first_run_entitlement`, and a role may be held in a module
+        # that is switched off. So the module half of first run is admin of
+        # the one module, and the entitlement half is switching it on.
         grant_module_role(
             user.id,
             Module.IRB_REVIEW,
@@ -415,6 +431,17 @@ def _claim_first_admin(body: SetupRequest, provider_name: str) -> None:
                 groups=_admin_groups(),
             )
         session.commit()
+        admin_id = user.id
+
+    # Outside the transaction above, on purpose: `activate` opens its own
+    # session and writes an audit row with a real FK to `users.id`, so the
+    # administrator has to be committed before the entitlement can name them.
+    # Absence of a row means OFF and `app.py` mounts only what is on, so
+    # without this a fresh federated install has an administrator and nothing
+    # to administer.
+    from modules.activation import ensure_first_run_entitlement
+
+    ensure_first_run_entitlement(admin_id)
 
 
 @router.post("/setup", status_code=status.HTTP_201_CREATED)

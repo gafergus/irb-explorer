@@ -226,6 +226,10 @@ _ROUTER_SCOPES = {
     "api/admin/signal.py:router": "require_system_admin",
     "api/admin/mlpacks.py:router": "require_system_admin",
     "api/admin/environment.py:router": "require_system_admin",
+    # Which modules this install runs. Install-wide by construction: it
+    # names every module in the release, and it has to stay reachable when
+    # every module is off, so no module can own it.
+    "api/admin/modules.py:router": "require_system_admin",
     "api/admin/vendor.py:router": "require_system_admin",
     "api/admin/system_admins.py:router": "require_system_admin",
     "web/brand_routes.py:admin_router": "require_system_admin",

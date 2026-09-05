@@ -27,9 +27,17 @@ import shutil
 
 from audit.log import record_event
 from auth.roles import Module
-from modules.entitlement import current_version, set_enabled
+from modules.entitlement import current_version, entitlement_recorded, set_enabled
 from modules.migrate import upgrade_module
 from modules.registry import discover, installed_root
+
+#: The one module a brand-new install is switched on with.
+#:
+#: Not "every module in the enum": Consent is the module nobody has bought
+#: until somebody does, and seeding it would make the entitlement table
+#: describe a sale that never happened. IRB Review is the product the install
+#: exists to run — see :func:`ensure_first_run_entitlement`.
+BASELINE_MODULE = Module.IRB_REVIEW
 
 
 def activate(module: Module, *, actor_id: str, version: str | None = None) -> None:
@@ -122,3 +130,48 @@ def _is_older(candidate: str, installed: str) -> bool:
         return tuple(int(p) for p in v.split(".") if p.isdigit())
 
     return parts(candidate) < parts(installed)
+
+
+def ensure_first_run_entitlement(actor_id: str) -> bool:
+    """Switch IRB Review on for an install that has never decided about it.
+
+    **Why this exists at all.** Migration 0032 created `module_entitlements`
+    and seeds nothing, so absence means OFF — which is right for Consent (a
+    customer who did not buy it has the code and no row) and would be a dead
+    application for IRB Review. `app.py` mounts what `registry.active()`
+    returns, so without this a fresh install has an administrator and no
+    product. The mount loop and this function are one change for that reason.
+
+    **Called from the three paths that mint the first administrator**, none of
+    which touched entitlement before: `auth.local.create_local_admin`,
+    `api.auth._claim_first_admin`, and `auth.bootstrap.
+    maybe_grant_bootstrap_admin` — the last through both of its own doors, the
+    OIDC callback (`api.auth._provision_from_identity`) and the bearer token
+    (`auth.dependency._get_or_create_user`). A fix applied to one door is not
+    a fix; `tests/modules/test_first_run_entitlement.py` asserts all four.
+
+    **Through :func:`activate`, never `entitlement.set_enabled`.**
+    `set_enabled` writes no audit event by design (see `entitlement.py`), so
+    calling it here would flip the commercial control with nothing in the trail
+    saying an install switched a product on, or who was responsible.
+
+    **Guarded on "has anybody ever decided", not on "is it off".** The
+    bootstrap promotion can fire on an install that has run for years, and
+    `is_enabled` cannot tell a fresh install from one whose administrator
+    deliberately disabled the module. See `entitlement.entitlement_recorded`.
+
+    **Called AFTER the caller's transaction commits, on purpose.** `activate`
+    opens its own session, and the audit row it writes carries a real FK to
+    `users.id` — an actor who has not committed yet is an actor that FK cannot
+    see. Committing the administrator first also gets the ordering right if
+    this fails: a person who can administer the install, and a module that is
+    off, is recoverable from the Modules screen (the install-wide admin router
+    belongs to no module and stays mounted with everything disabled). The
+    reverse would not be.
+
+    Returns whether it switched anything on.
+    """
+    if entitlement_recorded(BASELINE_MODULE):
+        return False
+    activate(BASELINE_MODULE, actor_id=actor_id)
+    return True

@@ -197,6 +197,7 @@ def isolated_database(
         _truncate_all(pg_url)
     else:
         _apply_migrations()
+    _seed_baseline_entitlement()
 
     yield db_path
 
@@ -233,6 +234,37 @@ def isolated_database(
         os.environ.pop("AUTH_ENABLED", None)
     else:
         os.environ["AUTH_ENABLED"] = prev_auth
+
+
+def _seed_baseline_entitlement() -> None:
+    """Hand every test an install somebody has already set up.
+
+    Migration 0032 seeds nothing and absence means OFF, so a freshly migrated
+    database is an install NOBODY HAS RUN YET — no first admin, and therefore
+    no entitlement. Since `app.py` mounts only what `registry.active()`
+    returns, a suite left in that state would have every route test asking a
+    fresh install for a product it has not switched on: `/api/studies` 404s,
+    and so does IRB Review's whole admin surface. That is the correct answer to
+    the question those tests are not asking.
+
+    Real installs leave first run behind them — all three paths that mint the
+    first administrator now call
+    `modules.activation.ensure_first_run_entitlement` — so this fixture models
+    an install AFTER first run, which is the state every test but one package's
+    is about.
+
+    `set_enabled` rather than `activate`, deliberately: `activate` writes a
+    `module.enabled` audit row, and a suite that seeds one into every database
+    would put a row nobody wrote in front of every audit test that counts them.
+
+    `tests/modules/` clears this again (its own autouse fixture) — first run,
+    entitlement and mounting are exactly that package's subject, and a seeded
+    row would make its assertions vacuous.
+    """
+    from auth.roles import Module
+    from modules.entitlement import set_enabled
+
+    set_enabled(Module.IRB_REVIEW, enabled=True, actor_id=None)
 
 
 def _apply_migrations() -> None:

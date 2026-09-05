@@ -235,6 +235,15 @@ def create_local_admin(username: str, password: str, session: Session) -> User:
     )
     session.commit()
     session.refresh(user)
+    # First run leaves an entitlement behind, not just roles. Absence of a
+    # `module_entitlements` row means OFF and `app.py` mounts what is on, so a
+    # desktop install whose only account was created here would open to an
+    # administrator and no product. AFTER the commit above, deliberately: see
+    # `modules.activation.ensure_first_run_entitlement` for why the actor has
+    # to be on disk before the entitlement's audit row names them.
+    from modules.activation import ensure_first_run_entitlement
+
+    ensure_first_run_entitlement(user.id)
     return user
 
 

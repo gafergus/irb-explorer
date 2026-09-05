@@ -4,30 +4,26 @@ A module system with exactly one always-present module exercises none of its own
 machinery: nothing migrates under its own chain, nothing mounts, nothing is
 refused. These tests are that coverage; the shell is the vehicle.
 
-**What is deliberately NOT here.** The plan drove every case through
-`client_factory` against `/api/consent/status` and `/api/modules`. Both need
-`src/app.py` to mount routers from `registry.active()` and to serve a nav
-endpoint — and that is Task 8's work, which must land in one piece with the
-first-run change that enables IRB Review. Three separate paths mint the first
-admin and none touches entitlement today, so a fresh install has IRB Review
-disabled and is saved only by `app.py` mounting unconditionally; converting
-`app.py` here and stopping would break every fresh install.
+**These were assertions against a throwaway app until Task 8.** They mounted
+`active()`'s routers on a `FastAPI()` built in this file, because `src/app.py`
+had no mount loop to exercise — Task 7 could not build one without also
+landing the first-run entitlement, or every fresh install would have booted
+with IRB Review disabled. Both landed together, so these now go through
+`client_factory`, which builds the REAL app: what they assert is the app's own
+mounting decision rather than a fixture's imitation of it.
 
-So the mount decision is asserted where it is actually made — `registry.active()`
-— and the router's own behaviour is asserted by mounting the descriptor's
-routers on a throwaway app, which is precisely what Task 8 will make `app.py`
-do. Nothing here presumes how that loop is written.
+The distinction that made the conversion worth doing: a disabled module answers
+**404 because nothing is mounted**, not 403 from a check that refused. Against a
+hand-built app that was a property of the test; against `create_app()` it is a
+property of the product.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from auth.roles import Module, ModuleRole
 from modules.activation import activate, deactivate
@@ -35,34 +31,6 @@ from modules.registry import active, discover
 
 IRB_ANALYST = {Module.IRB_REVIEW: ModuleRole.ANALYST}
 CONSENT_ANALYST = {Module.CONSENT: ModuleRole.ANALYST}
-
-
-@pytest.fixture
-def mounted_client() -> Callable[..., TestClient]:
-    """A client over an app mounting exactly what `active()` returns.
-
-    The loop is three lines and it is Task 8's to own in `src/app.py`; running
-    it here proves the descriptor and its gate without pre-empting that change.
-    """
-
-    def _make(*, module_roles=None, is_system_admin: bool = False) -> TestClient:
-        from auth.dependency import AuthUser, get_current_user
-
-        app = FastAPI()
-        for descriptor in active().values():
-            for router in descriptor.routers:
-                app.include_router(router)
-        user = AuthUser(
-            id="test-user",
-            subject_id="test:test-user",
-            email="test-user@example.test",
-            module_roles=module_roles or {},
-            is_system_admin=is_system_admin,
-        )
-        app.dependency_overrides[get_current_user] = lambda: user
-        return TestClient(app)
-
-    return _make
 
 
 # --- the module itself ------------------------------------------------------
@@ -154,59 +122,83 @@ def test_a_failed_activation_leaves_consent_out_of_active(
 # --- what the router does once it is mounted --------------------------------
 
 
-def test_a_disabled_module_mounts_nothing_at_all(mounted_client) -> None:
+def test_a_disabled_module_mounts_nothing_at_all(client_factory) -> None:
     """404 because there is no route, not because a check refused — which is
     what makes the 404 honest rather than a message an attacker can distinguish
-    from a real one."""
-    client = mounted_client(module_roles=CONSENT_ANALYST)
+    from a real one.
+
+    The caller here is a Consent ANALYST: someone the gate would admit if the
+    router were mounted, so a 403 from `require_module_member` cannot be what
+    produces this. Mutation: mount `discover()` instead of `active()` in
+    `app.py` and this becomes a 200.
+    """
+    client = client_factory(module_roles=CONSENT_ANALYST)
     assert client.get("/api/consent/status").status_code == 404
 
 
-def test_an_enabled_module_serves_its_member(mounted_client, seeded_admin) -> None:
+def test_an_enabled_module_serves_its_member(client_factory, seeded_admin) -> None:
     activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
-    client = mounted_client(module_roles=CONSENT_ANALYST)
+    client = client_factory(module_roles=CONSENT_ANALYST)
     response = client.get("/api/consent/status")
     assert response.status_code == 200
     assert response.json() == {"module": "consent", "state": "shell"}
 
 
-def test_an_irb_analyst_is_404d_on_consent(mounted_client, seeded_admin) -> None:
+def test_an_irb_analyst_is_404d_on_consent(client_factory, seeded_admin) -> None:
     """The per-module role model, exercised by two real modules. 404 and not
     403: an institution that did not buy Consent must not learn it exists from
-    an error code, and 403 would say it does."""
+    an error code, and 403 would say it does.
+
+    Note this 404 comes from the OTHER mechanism — the module IS mounted here,
+    and `require_module_member` refuses with 404 rather than 403. The two
+    answers agree on purpose: whichever reason applies, a caller cannot tell an
+    absent module from one they may not enter.
+    """
     activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
-    client = mounted_client(module_roles=IRB_ANALYST)
+    client = client_factory(module_roles=IRB_ANALYST)
     assert client.get("/api/consent/status").status_code == 404
 
 
 def test_a_system_admin_reaches_consent_without_holding_a_role(
-    mounted_client, seeded_admin
+    client_factory, seeded_admin
 ) -> None:
     """The waterfall. The 404 rule hides what an institution bought from people
     who should not learn it; the person who administers the install is not one
     of them."""
     activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
-    client = mounted_client(module_roles={}, is_system_admin=True)
+    client = client_factory(module_roles={}, is_system_admin=True)
     assert client.get("/api/consent/status").status_code == 200
 
 
-def test_disabling_unmounts_the_route_again(mounted_client, seeded_admin) -> None:
+def test_disabling_unmounts_the_route_again(client_factory, seeded_admin) -> None:
+    """A new client is a new `create_app()`, which is exactly the restart the
+    admin API tells the caller a change needs."""
     activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
-    assert mounted_client(module_roles=CONSENT_ANALYST).get(
+    assert client_factory(module_roles=CONSENT_ANALYST).get(
         "/api/consent/status"
     ).status_code == 200
 
     deactivate(Module.CONSENT, actor_id=seeded_admin)
-    assert mounted_client(module_roles=CONSENT_ANALYST).get(
+    assert client_factory(module_roles=CONSENT_ANALYST).get(
         "/api/consent/status"
     ).status_code == 404
 
 
-def test_nav_comes_from_the_modules_the_install_actually_runs(seeded_admin) -> None:
-    """Nav lives on the descriptor, not in the frontend, so a disabled module
-    cannot leave a link to a route that 404s. Task 9 turns this into an
-    endpoint; the fact it will read is here."""
-    assert [n.path for d in active().values() for n in d.nav] == []
+def test_nav_comes_from_the_modules_the_install_actually_runs(
+    client_factory, seeded_admin
+) -> None:
+    """Nav lives on the descriptor and reaches the frontend as data, so a
+    disabled module cannot leave a link to a route that 404s.
+
+    Asserted at `GET /api/modules` — the endpoint the frontend actually reads
+    — rather than at `active()`, which would prove the descriptor and not the
+    wiring. Mutation: have `api/modules.py` list `discover()` instead of
+    `active()`, and Consent appears in nav on an install that never bought it.
+    """
+    client = client_factory(module_roles=CONSENT_ANALYST)
+    assert client.get("/api/modules").json() == []
 
     activate(Module.CONSENT, actor_id=seeded_admin, version="0.1.0")
-    assert [n.path for d in active().values() for n in d.nav] == ["/consent"]
+    listed = client_factory(module_roles=CONSENT_ANALYST).get("/api/modules").json()
+    assert [m["id"] for m in listed] == ["consent"]
+    assert listed[0]["nav"] == [{"label": "Consent", "path": "/consent"}]

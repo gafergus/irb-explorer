@@ -35,6 +35,25 @@ def is_enabled(module: Module) -> bool:
     return bool(row and row.enabled)
 
 
+def entitlement_recorded(module: Module) -> bool:
+    """Whether anybody has ever decided about ``module``, either way.
+
+    Not the same question as :func:`is_enabled`, and the difference is the
+    whole of first run. "Never decided" (no row) and "decided against" (a row
+    saying False) both read as OFF everywhere else in the product, and only the
+    first is an install that has not been set up yet.
+
+    The caller that needs the distinction is
+    `activation.ensure_first_run_entitlement`. Its trigger — the bootstrap
+    promotion — can fire on an install that ran for years (a restored database,
+    a hand-run DELETE), so a guard of "is it off" would let the next person to
+    sign in undo an administrator's deliberate disable. A disable leaves the
+    row behind, which is what makes this answerable at all.
+    """
+    with SessionLocal() as session:
+        return session.get(ModuleEntitlement, module.value) is not None
+
+
 def enabled_modules() -> set[Module]:
     """Every module switched on right now.
 
