@@ -36,6 +36,30 @@ WHERE_TO_LOOK = (
 # disease under study is not considered, it could appear that the study fails
 # this criterion (i.e. 'why aren't women included in this study re: prostate
 # cancer?')."
+#
+# ASKED AND ANSWERED 2026-09-06. Measured behaviour: on a study enrolling
+# adults 18-80 with no stated reason for excluding minors -- no age term in the
+# exclusion criteria, "pediatric" absent -- this check passes 10 times out of
+# 10 at high confidence, and 8 of those 10 cite the age range affirmatively as
+# evidence FOR equity. The parser was ruled out: the same document at 29,848
+# and 50,625 characters gives the same verdict.
+#
+# The SME was asked directly: should this check ask whether each eligibility
+# boundary carries a stated justification, including one that appears only as
+# an enrollment range and never as a written exclusion? **They answered NO.**
+#
+# So this is intended behaviour, not a gap. An unexplained enrollment range is
+# not something this check reports. Note what that implies: VIA flagged this
+# same study before a 2026-09 rebuild, and by the SME's standard that earlier
+# finding was a false positive -- the regression was toward the wanted answer,
+# not away from it. Do not "restore" it.
+#
+# The institution's own HRPP 8.5.2 states the opposite test almost verbatim
+# ("has not provided an appropriate scientific and ethical justification for
+# excluding classes of persons who might benefit"). It is retrieved into this
+# prompt and correctly ignored: the knowledge base shapes voice, never the
+# criterion. An institution that wants that test applied needs it raised as a
+# criterion question, not carried in by retrieval.
 DO_NOT_FLAG = (
     "- Read the exclusion against the disease or condition under study "
     "before flagging it. An exclusion that follows from the science is not "
