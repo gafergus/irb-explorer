@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,21 @@ class ParsedDocument(BaseModel):
         return [s.heading for s in self.sections]
 
 
+#: One document through docling's layout model at a time.
+#:
+#: Each upload queues its own FastAPI BackgroundTask, and Starlette runs a
+#: sync background task in a threadpool -- so adding two documents to a study
+#: gives two concurrent `parse_pdf` calls. Docling's layout model
+#: (`rt_detr_v2`) goes through TorchDynamo on first use, and two threads
+#: entering that compile do not both come out: reproduced 2026-09-06 with the
+#: real Tulane pair, where the consent form finished in 36.8s and the
+#: application thread was still alive at 300s having parsed in 45s on its own.
+#:
+#: Serialising costs nothing worth having. Parsing is CPU-bound on one shared
+#: model, so the two calls were never going to run faster together -- they were
+#: only going to deadlock together.
+_DOCLING_LOCK = threading.Lock()
+
 def parse_pdf(path: Path) -> ParsedDocument:
     """Parse a PDF (or DOCX) using Docling's DocumentConverter.
 
@@ -48,8 +64,12 @@ def parse_pdf(path: Path) -> ParsedDocument:
     from docling.document_converter import DocumentConverter
     from docling_core.types.doc import SectionHeaderItem, TableItem, TextItem
 
-    converter = DocumentConverter()
-    result = converter.convert(str(path))
+    # See _DOCLING_LOCK: concurrent callers deadlock in the layout model's
+    # torch compile. The lock covers the conversion only -- everything after
+    # it is plain Python over the returned document and is safe in parallel.
+    with _DOCLING_LOCK:
+        converter = DocumentConverter()
+        result = converter.convert(str(path))
     doc = result.document
 
     sections: list[Section] = []
