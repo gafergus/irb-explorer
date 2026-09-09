@@ -98,7 +98,17 @@ FORBIDDEN_MIGRATION_FILES = ("env.py", "alembic.ini")
 #: disk BEFORE anything gets to verify it, and the machine it fills is the one
 #: running the institution's reviews. `catalog.MAX_CATALOG_BYTES` is the same
 #: guard one layer up, for the same reason.
-MAX_PACK_BYTES = 256 * 1024 * 1024
+#: **Sized against what actually has to fit, and it must stay that way.** The
+#: first value here was 256 MiB, chosen without measuring, and it rejected both
+#: docling packs with a 422 -- 281 MB on Apple Silicon, 341 MB on Intel -- so
+#: the parser add-on could not be installed on any machine. The real packs
+#: today top out at whisper-small-en (x86_64) at 497 MB, with spacy-en-lg at
+#: 382 MB behind it. 1 GiB leaves room for a pack to roughly double without
+#: another outage, while still refusing a stream that means to fill the disk.
+#:
+#: Before lowering this, measure the packs: `scripts/build_ml_pack.py --list`
+#: names them, and the artefacts are what they weigh.
+MAX_PACK_BYTES = 1024 * 1024 * 1024
 
 
 def pack_dir(module_id: str) -> Path:

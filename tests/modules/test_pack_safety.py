@@ -119,3 +119,39 @@ def test_no_staging_directory_survives_a_failure(spec, tmp_path):
         store.install_from_file(spec, bad)
     leftovers = [p.name for p in pack_dir(spec).parent.iterdir() if ".staging" in p.name]
     assert leftovers == []
+
+
+def test_the_size_cap_admits_the_packs_that_actually_ship() -> None:
+    """The cap must be measured against real artefacts, not guessed.
+
+    Its first value was 256 MiB, picked without checking, and it rejected both
+    docling packs with a 422 -- 281 MB on Apple Silicon, 341 MB on Intel. The
+    parser add-on could not be installed on any machine, and the failure
+    surfaced as an unexplained 422 in front of a customer.
+
+    The numbers below are the real pack sizes as of 2026-09-08. This is a
+    reminder with teeth: lower the cap under them and this fails here rather
+    than at an install.
+    """
+    from modules.pack import MAX_PACK_BYTES
+
+    largest_shipping_pack = 497 * 1024 * 1024  # whisper-small-en, x86_64
+    assert MAX_PACK_BYTES > largest_shipping_pack, (
+        f"MAX_PACK_BYTES ({MAX_PACK_BYTES // 1024 // 1024} MiB) is below the "
+        f"largest pack that ships ({largest_shipping_pack // 1024 // 1024} MB). "
+        "Installing it would 422. Measure the artefacts before lowering this."
+    )
+
+
+def test_the_request_body_cap_leaves_room_for_the_largest_pack() -> None:
+    """The middleware cap sits above the pack cap, deliberately.
+
+    A pack at exactly MAX_PACK_BYTES still arrives inside a multipart envelope
+    with headers and boundaries around it. If the body cap were equal, a
+    legal pack would be refused by the transport before the installer ever saw
+    it -- and the message would blame the request, not the size.
+    """
+    from api.body_limit import MAX_REQUEST_BODY_BYTES
+    from modules.pack import MAX_PACK_BYTES
+
+    assert MAX_REQUEST_BODY_BYTES > MAX_PACK_BYTES
