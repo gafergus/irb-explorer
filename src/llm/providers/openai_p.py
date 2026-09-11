@@ -56,6 +56,10 @@ class OpenAIProvider:
             model=model,  # Azure: deployment name; OpenAI direct: model id
             messages=full_messages,
             max_tokens=max_tokens,
+            # Greedy decoding, always -- see the note in `anthropic_p.py`. The
+            # gateway cache is what guarantees determinism; this keeps a cache
+            # miss from wandering.
+            temperature=0,
         )
 
         choice = resp.choices[0]

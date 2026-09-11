@@ -111,6 +111,20 @@ class LLMCallStatus(StrEnum):
     API_ERROR = "api_error"
 
 
+class CacheStatus(StrEnum):
+    """How an LLM call was answered (migration 0033).
+
+    `HIT` means no provider request was made and no tokens were spent, so a
+    reader totalling cost must not count it. `BYPASS` means an answer already
+    existed for this exact input and a person deliberately asked for a fresh
+    one -- the only thing that can move a recorded answer, and it is audited.
+    """
+
+    MISS = "miss"
+    HIT = "hit"
+    BYPASS = "bypass"
+
+
 class UserRole(StrEnum):
     """Legacy column, retained only so migration 0028 can read it.
 
@@ -354,6 +368,17 @@ class LLMCall(Base):
     example_set_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     example_set_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     house_style_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    # --- determinism (migration 0033) ---
+    # Whether a model was actually asked. A `hit` spent nothing and reached no
+    # provider; a `bypass` overrode a recorded answer on purpose.
+    cache_status: Mapped[str] = mapped_column(
+        String(8), nullable=False, default=CacheStatus.MISS, server_default="miss"
+    )
+    #: The call reused, or on a bypass the one overridden. Deliberately not a
+    #: ForeignKey -- retention purges these rows, and an FK is a standing claim
+    #: that the referenced row still exists.
+    cache_source_call_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
 class AuditEvent(Base):

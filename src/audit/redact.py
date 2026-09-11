@@ -141,6 +141,21 @@ PII_KEYS = frozenset(
 REVIEWED_SAFE_KEYS = frozenset(
     {
         "action",
+        # The four determinism keys (src/llm/client.py, `llm.call` and
+        # `llm.cache_bypassed`). None of them names a person: `cache_status`
+        # is one of three literals, `answer_changed` is a boolean,
+        # `superseded_call_id` is an `llm_calls` row id, and
+        # `superseded_output_hash` is a SHA-256 of a transcript. The
+        # transcript BEHIND that hash may contain anything the model was
+        # shown, but the hash does not, and an export carrying it is how an
+        # auditor asks whether a recorded answer was overridden -- which is
+        # exactly the question a redacted export should still be able to
+        # answer. Who did the overriding rides `user_id_fk`/`user_name`,
+        # which redaction already handles.
+        "answer_changed",
+        "cache_status",
+        "superseded_call_id",
+        "superseded_output_hash",
         "activated_by",
         "adequacy",
         "all_pass",

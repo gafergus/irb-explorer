@@ -308,6 +308,60 @@ If you add an upload endpoint, it inherits this. If you need a tighter limit
 for one route, cap it in the route as well; never raise the transport cap to
 suit a single endpoint.
 
+## The same text returns the same answer
+
+A submission reviewed twice says the same thing. This is a product guarantee,
+not a tendency, and it is built in `llm/client.py` rather than bought from the
+provider.
+
+**Temperature 0 is necessary and nowhere near sufficient.** Both adapters now
+send `temperature=0` — the API default is 1.0, the most variable setting
+there is, and nobody had ever chosen it. But greedy decoding only removes the
+randomness *we* control. Hosted inference is not bit-identical run to run
+(floating-point reduction order varies with batch shape) and the Messages API
+exposes no seed. Anyone claiming determinism from temperature alone is wrong.
+
+**The guarantee is the gateway's cache.** `call()` already hashed the entire
+rendered prompt — system plus every message, which is the submission text, the
+pinned regulation text, the KB chunks, the house-style block and any analyst
+steer. So `(input_hash, provider, model)` keys a recorded answer, and the key
+needs **no invalidation logic**: change the document, the prompt version, the
+corpus, the KB or the model and the hash differs by construction. Nothing can
+go stale, because nothing is keyed on anything narrower than what was sent.
+
+Three things the cache must never do, each pinned by a test in
+`tests/llm/test_determinism.py`:
+
+- **Serve a failed call.** A provider outage is not a result; replaying one
+  would freeze a transient failure into a permanent answer for that text.
+- **Serve a purged blob.** Retention deletes the transcript and keeps the row.
+  The hash still matches and the answer is gone, so the call re-runs — it does
+  not fail, and it does not return nothing.
+- **Hide that it was a replay.** A `hit` writes its own `llm_calls` row with
+  `cache_status`, `cache_source_call_id`, and token columns left **NULL** —
+  not zero. "Nothing was spent" and "we did not record it" are different
+  claims and an auditor totalling cost has to be able to tell them apart.
+
+**A re-run is a deliberate act, so it bypasses.** Running a stage that already
+has a result means a person asked again: all three stage runners detect it
+(`_already_classified`, `_gate_already_ran`, `_check_already_ran`) and pass
+`bypass_cache=True`. A re-run button that returns the recorded answer is not a
+re-run, it is a refresh that lies about what it did. The guards that refuse
+re-runs which must not happen *at all* — a completed review, a dispositioned
+finding — are separate and still apply.
+
+A bypass writes `llm.cache_bypassed` carrying both output hashes and
+`answer_changed`, **whether or not the answer moved**. "We re-asked and got
+the same thing" is the more reassuring result and an event written only on
+disagreement would make agreement invisible. The fresh answer then becomes the
+recorded one, so determinism resumes from it — otherwise the next ordinary
+call would silently undo the override.
+
+A steered re-run needs none of this: the steer is in the prompt, so the hash
+differs already. Same for the `strict=True` retry each runner makes on a
+malformed response — a different rendering is a different key, which is why
+the retry can succeed at all.
+
 ## The parser damages text, and undoing it is part of parsing
 
 `parsing/router.py::parse_document` is the one entry point, and it now ends by

@@ -76,6 +76,26 @@ class TriageRunnerError(Exception):
     """Raised when the triage runner cannot (or must not) proceed."""
 
 
+
+#: Running a stage that already has a result is a re-run, and a re-run is a
+#: deliberate act by a person. So it asks the model again instead of replaying
+#: the recorded answer, and `llm.cache_bypassed` records both answers and
+#: whether they differed. Without this, "re-run" would quietly mean "show me
+#: the same thing again", which is not what the button says.
+#:
+#: A re-run carrying an analyst steer would re-ask regardless -- the steer is
+#: in the prompt, so the hash differs by construction. This covers the plain
+#: re-run, where nothing changed but somebody asked anyway.
+def _already_classified(submission_id: str) -> bool:
+    with SessionLocal() as session:
+        return (
+            session.query(TriageClassification.id)
+            .filter(TriageClassification.submission_id == submission_id)
+            .first()
+            is not None
+        )
+
+
 def run_triage(
     submission_id: str,
     *,
@@ -116,6 +136,7 @@ def run_triage(
         corpus_version = current_corpus_version()
         llm_settings = cast(LLMSettings, get_group(SettingsGroup.LLM))
 
+        is_rerun = _already_classified(submission_id)
         payload: TriageResultPayload | None = None
         result = None
         for strict in (False, True):
@@ -136,6 +157,7 @@ def run_triage(
                     submission_id=submission_id,
                     sections_referenced=sections,
                     max_tokens=1024,
+                    bypass_cache=is_rerun,
                     provider_factory=provider_factory,
                 )
                 llm_call_id_for_error = result.llm_call_id

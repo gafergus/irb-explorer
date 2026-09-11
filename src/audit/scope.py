@@ -193,6 +193,10 @@ EVENT_SCOPES: dict[str, str] = {
     # (install-config vs install-identity), or a per-row rule for this event
     # in the shape of MODULE_FROM_PAYLOAD, not a widening of `install`.
     "llm.call": INSTALL_SCOPE,
+    # Same scope as `llm.call`, and for the same reason recorded above: the
+    # gateway serves every module, so who overrode a recorded answer is an
+    # install-wide fact.
+    "llm.cache_bypassed": INSTALL_SCOPE,
     "mlpack.install_failed": INSTALL_SCOPE,
     "mlpack.install_started": INSTALL_SCOPE,
     "mlpack.installed": INSTALL_SCOPE,

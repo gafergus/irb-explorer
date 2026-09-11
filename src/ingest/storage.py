@@ -44,6 +44,7 @@ class StorageBackend(Protocol):
     def get_text(self, locator: str) -> str: ...
     def exists(self, locator: str) -> bool: ...
     def exists_at(self, prefix: str, key: str) -> bool: ...
+    def locator_at(self, prefix: str, key: str) -> str: ...
     def delete(self, locator: str) -> None: ...
 
     @contextlib.contextmanager
@@ -90,6 +91,9 @@ class LocalFsBackend:
 
     def exists_at(self, prefix: str, key: str) -> bool:
         return self._path(prefix, key).exists()
+
+    def locator_at(self, prefix: str, key: str) -> str:
+        return str(self._path(prefix, key))
 
     def delete(self, locator: str) -> None:
         Path(locator).unlink(missing_ok=True)
@@ -171,7 +175,10 @@ class S3Backend:
             raise
 
     def exists_at(self, prefix: str, key: str) -> bool:
-        return self.exists(f"s3://{self._bucket}/{self._full_key(prefix, key)}")
+        return self.exists(self.locator_at(prefix, key))
+
+    def locator_at(self, prefix: str, key: str) -> str:
+        return f"s3://{self._bucket}/{self._full_key(prefix, key)}"
 
     def delete(self, locator: str) -> None:
         bucket, key = self._parse(locator)
@@ -306,6 +313,18 @@ def write_llm_blob(text: str) -> str:
     if not backend.exists_at("llm", f"{digest}.txt"):
         backend.put_text("llm", f"{digest}.txt", text)
     return digest
+
+
+def read_llm_blob(digest: str) -> str:
+    """Read an LLM transcript by the digest `llm_calls` stores.
+
+    The inverse of `write_llm_blob`. A locator is backend-specific -- an
+    absolute path locally, an ``s3://`` URL otherwise -- so it is asked for
+    rather than reconstructed. Guessing it produced a cache that silently
+    never hit.
+    """
+    backend = get_storage_backend()
+    return backend.get_text(backend.locator_at("llm", f"{digest}.txt"))
 
 
 def read_text(locator: str) -> str:

@@ -55,6 +55,18 @@ class AnthropicProvider:
             "model": model,
             "max_tokens": max_tokens,
             "messages": messages,
+            # Greedy decoding, always. This product's whole claim is that the
+            # same submission reviewed twice says the same thing, and the API
+            # default is 1.0 -- the most variable setting there is, chosen by
+            # nobody. Not a per-call parameter, because there is no call in
+            # this product that wants sampling.
+            #
+            # It is necessary and NOT sufficient: hosted inference is not
+            # bit-identical run to run (float reduction order varies with
+            # batch shape) and the Messages API exposes no seed. The gateway's
+            # cache is what makes determinism a property; this makes a cache
+            # miss land close to the answer already recorded.
+            "temperature": 0,
         }
         if system:
             kwargs["system"] = system

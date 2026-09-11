@@ -123,6 +123,31 @@ _TERMINAL_FINDING_STATUSES: frozenset[str] = frozenset(
 _VALID_OUTCOMES: frozenset[str] = frozenset(o.value for o in ReviewOutcome)
 
 
+
+#: Running a check that already has a row is a re-run, and a re-run is a
+#: deliberate act by a person. So it asks the model again instead of replaying
+#: the recorded answer, and `llm.cache_bypassed` records both answers and
+#: whether they differed. Without this, "re-run" would quietly mean "show me
+#: the same thing again", which is not what the button says.
+#:
+#: A re-run carrying an analyst steer would re-ask regardless -- the steer is
+#: in the prompt, so the hash differs by construction. This covers the plain
+#: re-run, where nothing changed but somebody asked anyway. The completed-
+#: review and dispositioned-finding guards in `_preflight` still refuse the
+#: re-runs that must not happen at all.
+def _check_already_ran(submission_id: str, check_id: str) -> bool:
+    with SessionLocal() as session:
+        return (
+            session.query(ReviewCheck.id)
+            .filter(
+                ReviewCheck.submission_id == submission_id,
+                ReviewCheck.check_id == check_id,
+            )
+            .first()
+            is not None
+        )
+
+
 def run_review(
     submission_id: str,
     *,
@@ -350,6 +375,7 @@ def _run_one_check(
     payload: ReviewCheckPayload | None = None
     llm_call_id: str | None = None
     model: str | None = None
+    is_rerun = _check_already_ran(submission_id, check_id)
     try:
         for strict in (False, True):
             rendered = module.render_user_prompt(  # type: ignore[attr-defined]
@@ -377,6 +403,7 @@ def _run_one_check(
                     example_set_hash=example_hash,
                 ),
                 max_tokens=_CHECK_MAX_TOKENS,
+                bypass_cache=is_rerun,
                 provider_factory=provider_factory,
             )
             llm_call_id = result.llm_call_id

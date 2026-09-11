@@ -30,6 +30,7 @@ from typing import cast
 
 from sqlalchemy.orm import Session
 
+import run_progress as progress
 import submission_text as submission_text_module
 from audit.log import record_event
 from corpus.check_mapping import load_check_mapping
@@ -52,7 +53,6 @@ from llm.prompts import (
     jurisdictional_is_research,
 )
 from llm.providers import Provider, ProviderName
-import run_progress as progress
 from settings.models import LLMSettings
 from settings.store import SettingsGroup, get_group
 from submission_text import SubmissionTextError
@@ -86,6 +86,29 @@ _UNPARSEABLE_REASONING = "model output unparseable after strict retry"
 
 class GateRunnerError(Exception):
     """Raised when the gate runner cannot (or must not) proceed."""
+
+
+
+#: Running a stage that already has a result is a re-run, and a re-run is a
+#: deliberate act by a person. So it asks the model again instead of replaying
+#: the recorded answer, and `llm.cache_bypassed` records both answers and
+#: whether they differed. Without this, "re-run" would quietly mean "show me
+#: the same thing again", which is not what the button says.
+#:
+#: A re-run carrying an analyst steer would re-ask regardless -- the steer is
+#: in the prompt, so the hash differs by construction. This covers the plain
+#: re-run, where nothing changed but somebody asked anyway.
+def _gate_already_ran(submission_id: str, gate: str) -> bool:
+    with SessionLocal() as session:
+        return (
+            session.query(JurisdictionalCheck.id)
+            .filter(
+                JurisdictionalCheck.submission_id == submission_id,
+                JurisdictionalCheck.gate == gate,
+            )
+            .first()
+            is not None
+        )
 
 
 def assemble_submission_text(session: Session, submission_id: str) -> str:
@@ -260,6 +283,7 @@ def _run_single_gate(
     regulation_text = "\n\n".join(load_section(c).body for c in citations)
     corpus_version = current_corpus_version()
 
+    is_rerun = _gate_already_ran(submission_id, gate)
     payload: GateResultPayload | None = None
     result = None
     for strict in (False, True):
@@ -279,6 +303,7 @@ def _run_single_gate(
             submission_id=submission_id,
             sections_referenced=list(citations),
             max_tokens=1024,
+            bypass_cache=is_rerun,
             provider_factory=provider_factory,
         )
         payload = try_parse_payload(result.text, GateResultPayload)

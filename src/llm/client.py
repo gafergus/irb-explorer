@@ -20,15 +20,16 @@ path under test.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from audit.log import record_event
-from db.models import LLMCall, LLMCallStatus
+from db.models import CacheStatus, LLMCall, LLMCallStatus
 from db.session import SessionLocal
-from ingest.storage import write_llm_blob
+from ingest.storage import read_llm_blob, write_llm_blob
 
 from .providers import (
     AnthropicProvider,
@@ -36,6 +37,8 @@ from .providers import (
     Provider,
     ProviderName,
 )
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(slots=True, frozen=True)
@@ -99,6 +102,56 @@ def _default_provider_factory(name: ProviderName) -> Provider:
             return OpenAIProvider(variant="azure")
 
 
+def _recorded_answer(
+    session: Any, *, input_hash: str, provider: str, model: str
+) -> LLMCall | None:
+    """The most recent successful call with this exact prompt, or None.
+
+    `input_hash` is the SHA-256 of the *entire* rendered prompt -- system plus
+    every message, which is the submission text, the pinned regulation text,
+    the knowledge-base chunks, the house-style block and any analyst steer. So
+    the key needs no invalidation logic: change the document, the prompt
+    version, the corpus, the KB or the model and the hash differs by
+    construction, and the call re-runs. Nothing here can go stale.
+
+    Rows whose blob has been purged by retention are skipped -- the hash is
+    still recorded but the answer is gone, and a review must not be served
+    from a file that no longer exists.
+    """
+    return (
+        session.query(LLMCall)
+        .filter(
+            LLMCall.input_hash == input_hash,
+            LLMCall.provider == provider,
+            LLMCall.model == model,
+            LLMCall.status == LLMCallStatus.OK,
+            LLMCall.output_hash.isnot(None),
+            LLMCall.retention_purged_at.is_(None),
+        )
+        .order_by(LLMCall.timestamp.desc(), LLMCall.id.desc())
+        .first()
+    )
+
+
+def _read_recorded_output(row: LLMCall) -> str | None:
+    """The stored text of a recorded answer, or None if it cannot be read.
+
+    Never raises. A missing or unreadable blob means the cache cannot answer,
+    which is a reason to ask the model -- not a reason to fail a review.
+    """
+    try:
+        return read_llm_blob(row.output_hash or "")
+    except Exception:  # noqa: BLE001 -- any failure means "no recorded answer"
+        log.warning(
+            "llm_calls row %s claims output %s but the blob could not be read; "
+            "re-running the call",
+            row.id,
+            row.output_hash,
+        )
+        return None
+
+
+
 def call(
     *,
     provider: ProviderName,
@@ -111,6 +164,7 @@ def call(
     sections_referenced: list[str] | None = None,
     context: CallContext | None = None,
     max_tokens: int = 1024,
+    bypass_cache: bool = False,
     provider_factory: Callable[[ProviderName], Provider] | None = None,
 ) -> LLMResult:
     """Single entry point for LLM message calls.
@@ -136,20 +190,48 @@ def call(
     output_tokens: int | None = None
     status = LLMCallStatus.OK
 
-    try:
-        result = adapter.send(
-            system=system,
-            messages=messages,
-            model=model,
-            max_tokens=max_tokens,
+    # Has this exact prompt been answered before? Read the recorded answer
+    # whether or not it will be served: on a bypass it is what the fresh
+    # answer gets compared against.
+    cache_status = CacheStatus.MISS
+    source_call_id: str | None = None
+    previous_output_hash: str | None = None
+    recorded_text: str | None = None
+    with SessionLocal() as session:
+        recorded = _recorded_answer(
+            session, input_hash=input_hash, provider=provider, model=model
         )
-        response_text = result.text
-        output_hash = write_llm_blob(response_text)
-        input_tokens = result.input_tokens
-        output_tokens = result.output_tokens
-    except Exception as exc:
-        api_error = exc
-        status = LLMCallStatus.API_ERROR
+        if recorded is not None:
+            candidate_text = _read_recorded_output(recorded)
+            if candidate_text is not None:
+                source_call_id = recorded.id
+                previous_output_hash = recorded.output_hash
+                recorded_text = candidate_text
+                cache_status = (
+                    CacheStatus.BYPASS if bypass_cache else CacheStatus.HIT
+                )
+
+    if cache_status is CacheStatus.HIT:
+        # No provider request, no tokens, no cost. Token columns stay NULL
+        # rather than zero: a reader totalling spend must be able to tell
+        # "nothing was spent" from "we did not record it".
+        response_text = recorded_text or ""
+        output_hash = previous_output_hash
+    else:
+        try:
+            result = adapter.send(
+                system=system,
+                messages=messages,
+                model=model,
+                max_tokens=max_tokens,
+            )
+            response_text = result.text
+            output_hash = write_llm_blob(response_text)
+            input_tokens = result.input_tokens
+            output_tokens = result.output_tokens
+        except Exception as exc:
+            api_error = exc
+            status = LLMCallStatus.API_ERROR
 
     latency_ms = int((time.perf_counter() - started) * 1000)
 
@@ -174,6 +256,8 @@ def call(
             example_set_version=ctx.example_set_version,
             example_set_hash=ctx.example_set_hash,
             house_style_version=ctx.house_style_version,
+            cache_status=cache_status,
+            cache_source_call_id=source_call_id,
         )
         session.add(row)
         session.flush()
@@ -190,9 +274,34 @@ def call(
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
                 "llm_call_id": row.id,
+                "cache_status": cache_status,
             },
             session=session,
         )
+        if cache_status is CacheStatus.BYPASS:
+            # A person deliberately overrode a recorded answer. That is the
+            # only thing in this product that can change what a given text
+            # reviews to, so it is news whether or not the answer moved --
+            # "we re-asked and got the same thing" is the more reassuring
+            # result and it must be equally visible.
+            record_event(
+                event_type="llm.cache_bypassed",
+                submission_id=submission_id,
+                payload={
+                    "prompt_id": prompt_id,
+                    "prompt_version": prompt_version,
+                    "provider": provider,
+                    "model": model,
+                    "input_hash": input_hash,
+                    "superseded_call_id": source_call_id,
+                    "superseded_output_hash": previous_output_hash,
+                    "llm_call_id": row.id,
+                    "output_hash": output_hash,
+                    "answer_changed": output_hash != previous_output_hash,
+                    "status": status,
+                },
+                session=session,
+            )
         session.commit()
         llm_call_id = row.id
 
