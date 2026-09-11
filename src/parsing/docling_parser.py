@@ -1,4 +1,6 @@
+import inspect
 import threading
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +54,43 @@ class ParsedDocument(BaseModel):
 #: model, so the two calls were never going to run faster together -- they were
 #: only going to deadlock together.
 _DOCLING_LOCK = threading.Lock()
+
+
+#: docling escapes its markdown output by default, and a consent form is the
+#: worst case for it: `____` -- how every signature line and fill-in blank is
+#: written -- comes out as `\_\_\_\_`, 453 times in a single real ICF. `>1mm`
+#: comes out as `&gt;1mm`. Both are docling rendering *markdown*, and nothing
+#: downstream wants markdown: the text goes to a model, to a de-identifier, and
+#: into evidence excerpts an analyst expects to highlight in the source PDF.
+#:
+#: Asked for by name rather than assumed, because two docling versions ship --
+#: 2.120.2 in the Apple Silicon pack, 2.73.1 in the Intel build, which has no
+#: newer wheel -- and an unknown keyword is a TypeError that would take parsing
+#: down entirely. `parsing.normalize` undoes both artefacts anyway, so on a
+#: docling that lacks these flags the text still comes out right; this just
+#: stops the damage being done in the first place.
+_PREFERRED_MARKDOWN_KWARGS: dict[str, bool] = {
+    "escape_html": False,
+    "escape_underscores": False,
+}
+
+
+@cache
+def _supported_markdown_kwargs(export: object) -> tuple[str, ...]:
+    try:
+        accepted = inspect.signature(export).parameters  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return ()
+    return tuple(k for k in _PREFERRED_MARKDOWN_KWARGS if k in accepted)
+
+
+def _markdown_kwargs(doc: Any) -> dict[str, bool]:
+    export = doc.export_to_markdown
+    # Cache on the underlying function, not the bound method: a bound method is
+    # a fresh object per document and would never hit the cache.
+    supported = _supported_markdown_kwargs(getattr(export, "__func__", export))
+    return {k: _PREFERRED_MARKDOWN_KWARGS[k] for k in supported}
+
 
 def parse_pdf(path: Path) -> ParsedDocument:
     """Parse a PDF (or DOCX) using Docling's DocumentConverter.
@@ -117,7 +156,7 @@ def parse_pdf(path: Path) -> ParsedDocument:
     return ParsedDocument(
         sections=sections,
         tables=tables,
-        full_text_markdown=doc.export_to_markdown(),
+        full_text_markdown=doc.export_to_markdown(**_markdown_kwargs(doc)),
         metadata={"docling_status": str(result.status)},
     )
 

@@ -15,6 +15,7 @@ from typing import cast
 
 from parsing.docling_parser import ParsedDocument, parse_pdf
 from parsing.native_parser import parse_native
+from parsing.normalize import normalize_document
 from settings.models import ParsingSettings
 from settings.store import SettingsGroup, get_group
 
@@ -76,4 +77,8 @@ def parse_document(path: Path) -> ParsedDocument:
     log.info("parsing %s with the %s backend", path.name, backend)
     parsed = parse_pdf(path) if backend == "docling" else parse_native(path)
     parsed.metadata["backend"] = backend
+    # Both backends damage text, in overlapping but not identical ways, so the
+    # repair belongs here rather than in either one: a document must read the
+    # same whichever machine parsed it. See `parsing.normalize`.
+    parsed = normalize_document(parsed)
     return parsed
