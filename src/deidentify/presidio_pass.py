@@ -63,6 +63,69 @@ DEFAULT_ENTITIES: tuple[str, ...] = (
 )
 
 
+#: spaCy refuses any text past ``nlp.max_length`` -- 1,000,000 characters by
+#: default -- because its parser and NER models want roughly 1GB of working
+#: memory per 100,000 characters. A real 1,118,934-character protocol hit this
+#: on 2026-09-10 and the document was excluded from the review entirely.
+SPACY_MAX_CHARS = 1_000_000
+
+#: What we actually feed the analyzer at a time. Well under the hard limit, and
+#: chosen for memory rather than for the limit: 100,000 characters is about a
+#: gigabyte of peak working set, which a laptop and the frozen .app can both
+#: afford. Raising `nlp.max_length` instead would clear the exception and buy a
+#: memory error on a bigger document -- the size has to stop being unbounded
+#: somewhere, and here is where it can be done without losing a word.
+DEID_CHUNK_CHARS = 100_000
+
+#: How far back from an ideal cut a real boundary is worth looking for. Beyond
+#: this, chunks get lopsided for no benefit.
+_BOUNDARY_SEARCH_FRACTION = 4
+
+#: Widest boundary first. A named entity does not span a blank line, and very
+#: rarely spans a newline, so cutting at one cannot slice a name or an MRN in
+#: half -- which is the only way chunking could cause PHI to be missed.
+_CHUNK_BOUNDARIES: tuple[str, ...] = ("\n\n", "\n", " ")
+
+
+def _split_for_analysis(text: str, limit: int) -> list[tuple[int, str]]:
+    """Split `text` into ``(offset, chunk)`` pairs no longer than `limit`.
+
+    The chunks concatenate back into exactly the original string, and each
+    offset is that chunk's position in it -- so a span found in a chunk can be
+    reported in the coordinates of the document the analyst will read.
+
+    A run longer than `limit` with no boundary in it (a base64 blob, a table
+    with no spaces) is cut where it falls. That is the one case where an
+    entity could be split, and it is logged.
+    """
+    if len(text) <= limit:
+        return [(0, text)]
+
+    chunks: list[tuple[int, str]] = []
+    start = 0
+    while start < len(text):
+        if len(text) - start <= limit:
+            chunks.append((start, text[start:]))
+            break
+        ideal = start + limit
+        window = max(start + 1, ideal - limit // _BOUNDARY_SEARCH_FRACTION)
+        end = ideal
+        for separator in _CHUNK_BOUNDARIES:
+            found = text.rfind(separator, window, ideal)
+            if found != -1:
+                end = found + len(separator)
+                break
+        else:
+            logger.warning(
+                "de-identification chunk boundary at %s falls inside an unbroken "
+                "run; an entity spanning it could be missed",
+                ideal,
+            )
+        chunks.append((start, text[start:end]))
+        start = end
+    return chunks
+
+
 def _custom_recognizers() -> list[PatternRecognizer]:
     """Build the custom recognizers tuned for clinical-trial documents."""
     mrn = PatternRecognizer(
@@ -157,25 +220,38 @@ def deidentify_text(
         return DeidResult(redacted_text="", spans=[])
 
     engine = get_analyzer()
-    results: list[RecognizerResult] = engine.analyze(
-        text=text,
-        language=language,
-        entities=list(entities or DEFAULT_ENTITIES),
-    )
+    wanted = list(entities or DEFAULT_ENTITIES)
 
-    spans = sorted(
-        (
+    # Chunked so document length cannot decide whether a document is read at
+    # all. A document under the limit is one chunk at offset zero, i.e. exactly
+    # the single call this used to make.
+    chunks = _split_for_analysis(text, DEID_CHUNK_CHARS)
+    if len(chunks) > 1:
+        logger.info(
+            "de-identifying %s characters in %s chunks", len(text), len(chunks)
+        )
+
+    spans: list[Span] = []
+    for offset, chunk in chunks:
+        results: list[RecognizerResult] = engine.analyze(
+            text=chunk,
+            language=language,
+            entities=wanted,
+        )
+        # Offsets are reported against the whole document, not the chunk: the
+        # spans are what later maps an evidence excerpt back to its position in
+        # the source, and a chunk is an implementation detail no reader sees.
+        spans.extend(
             Span(
-                start=r.start,
-                end=r.end,
+                start=offset + r.start,
+                end=offset + r.end,
                 entity_type=r.entity_type,
                 score=float(r.score),
-                text=text[r.start : r.end],
+                text=chunk[r.start : r.end],
             )
             for r in results
-        ),
-        key=lambda s: s.start,
-    )
+        )
+    spans.sort(key=lambda s: s.start)
 
     redacted = _apply_redactions(text, spans)
     return DeidResult(redacted_text=redacted, spans=spans)
