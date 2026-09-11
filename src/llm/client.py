@@ -204,7 +204,18 @@ def call(
         if recorded is not None:
             candidate_text = _read_recorded_output(recorded)
             if candidate_text is not None:
-                source_call_id = recorded.id
+                # Point at the call that actually ASKED the model, not at
+                # whichever replay happened to be most recent. A `hit` never
+                # paid for its answer, so its own source is the origin; a
+                # `miss` or a `bypass` made a real request and is one. Without
+                # this the column is hop-by-hop -- run 3 pointing at run 2's
+                # replay -- and answering "which call produced this answer?"
+                # means walking a chain of arbitrary length.
+                source_call_id = (
+                    recorded.cache_source_call_id
+                    if recorded.cache_status == CacheStatus.HIT
+                    else recorded.id
+                )
                 previous_output_hash = recorded.output_hash
                 recorded_text = candidate_text
                 cache_status = (

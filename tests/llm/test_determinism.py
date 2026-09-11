@@ -253,3 +253,43 @@ def test_the_strict_retry_is_not_served_the_first_attempts_answer(provider) -> N
     retry = _call(provider, text="render strict=True")
     assert first.text != retry.text
     assert provider.calls == 2
+
+
+def test_every_replay_names_the_call_that_actually_asked(provider) -> None:
+    """`cache_source_call_id` must point at the call that paid for the answer.
+
+    Measured on the seven-study run: without this it is hop-by-hop -- the
+    third run's rows pointed at the second run's replays rather than at the
+    one call that reached a provider. Nothing was lost, but the column then
+    answers "which row did this copy" instead of "where did this answer come
+    from", and recovering the latter means walking a chain of arbitrary
+    length.
+    """
+    from sqlalchemy import select
+
+    first = _call(provider)
+    _call(provider)
+    _call(provider)
+
+    with SessionLocal() as session:
+        rows = session.scalars(select(LLMCall).order_by(LLMCall.timestamp)).all()
+        origin, *replays = rows
+        assert origin.cache_status == CacheStatus.MISS
+        assert [r.cache_source_call_id for r in replays] == [first.llm_call_id] * 2
+
+
+def test_a_replay_of_a_bypass_names_the_bypass(provider) -> None:
+    """A bypass DID ask the model, so it is an origin in its own right --
+    the replays after it must name it, not the answer it superseded."""
+    from sqlalchemy import select
+
+    _call(provider)
+    override = _call(provider, bypass_cache=True)
+    _call(provider)
+
+    with SessionLocal() as session:
+        latest = session.scalars(
+            select(LLMCall).order_by(LLMCall.timestamp.desc())
+        ).first()
+        assert latest.cache_status == CacheStatus.HIT
+        assert latest.cache_source_call_id == override.llm_call_id
