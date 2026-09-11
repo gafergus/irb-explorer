@@ -14,17 +14,18 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from data_dir import CURRENT_DATA_DIR_NAME, resolve_data_dir
+
 #: The on-disk data directory name — a storage identifier, not the product
-#: name. VIA kept it at the 2026-09 rename so existing installs keep their
-#: key material and database. See ``desktop/main.py::DATA_DIR_NAME``.
-DATA_DIR_NAME = "VIA"
+#: name. This comment used to claim VIA kept the pre-rename name so existing
+#: installs would keep their key material and database. The intent was right
+#: and the constant said otherwise; `data_dir.resolve_data_dir` is what now
+#: makes it true, by finding whichever name a given machine actually has.
+DATA_DIR_NAME = CURRENT_DATA_DIR_NAME
 
 
 def data_dir() -> Path:
-    override = os.environ.get("IRB_DATA_DIR")
-    base = Path(override) if override else (
-        Path.home() / "Library" / "Application Support" / DATA_DIR_NAME
-    )
+    base = resolve_data_dir()
     base.mkdir(parents=True, exist_ok=True)
     # Owner-only — this dir holds the API key + Fernet key + SQLite DB.
     try:

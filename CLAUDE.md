@@ -308,6 +308,42 @@ If you add an upload endpoint, it inherits this. If you need a tighter limit
 for one route, cap it in the route as well; never raise the transport cap to
 suit a single endpoint.
 
+## Where the data lives is resolved, not asserted
+
+`data_dir.resolve_data_dir()` decides the per-user data directory for all four
+callers — `desktop/main.py`, `desktop/config_store.py`, `mlpacks/paths.py` and
+`modules/registry.py`. Do not rebuild that path anywhere else.
+
+The 2026-09 rename changed the directory from `IRB Explorer` to `VIA` while
+**every comment around the constant said the name had been kept**, precisely
+so existing installs would keep their key material and database. The intent
+was recorded and the code did the other thing, silently. An upgraded install
+came up looking like a new one — no studies, no settings, no Anthropic key,
+and no ML packs, which also drops the parser to the native backend without
+saying so. It is the likely reason the knowledge base was empty for the whole
+2026-09-10 comparison run: the embedding pack was under the old name and
+`retrieve()` returned nothing.
+
+Reverting the constant would have been wrong in the other direction — fresh
+installs of the renamed build have real data under `VIA`. So the order is:
+`IRB_DATA_DIR` wins outright; else the current name if it holds a real
+install; else a legacy name if one does; else the current name, because a
+machine with nothing on it is a new install.
+
+**"A real install" is the identity files, never the directory.** The machine
+this was found on had `VIA/ml-packs/demopack` and nothing else, while the
+database, both keys and five packs sat under the old name. `settings.key` and
+`irb_explorer.db` are the markers; `ml-packs` and `modules` deliberately are
+not, because a bare pack directory is left by a probe rather than a person and
+counting it masked the real install.
+
+**Nothing is created and nothing is merged.** Resolving is a read —
+`modules.registry.installed_root` depends on that, since a discovery that made
+the directory would leave one behind on every machine that installs nothing.
+And if both names hold real installs the current one is used and the legacy
+one is left untouched: which of two databases is the real one is not a
+question this can answer, and the wrong answer destroys somebody's work.
+
 ## The same text returns the same answer
 
 A submission reviewed twice says the same thing. This is a product guarantee,

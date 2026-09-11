@@ -25,6 +25,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from data_dir import CURRENT_DATA_DIR_NAME, resolve_data_dir
+
 #: What the user reads: window title, and the name in every message we print.
 APP_NAME = "VIA — Virtual IRB Assistant"
 
@@ -36,7 +38,9 @@ APP_NAME = "VIA — Virtual IRB Assistant"
 #: directory and silently strand all of it, so the old name stays as a storage
 #: identifier. `mlpacks/paths.py` and `modules/registry.py` spell the same
 #: literal for the same reason.
-DATA_DIR_NAME = "VIA"
+#: Kept as a name other modules import. The directory actually used is
+#: resolved at runtime -- see `data_dir.resolve_data_dir`.
+DATA_DIR_NAME = CURRENT_DATA_DIR_NAME
 
 # Injected into the WKWebView to provide Back/Forward the native window lacks.
 # Height of the injected navigation strip, in CSS pixels. The app's own
@@ -128,11 +132,13 @@ def configure_webview(webview) -> None:  # noqa: ANN001 — the pywebview module
 
 
 def app_support_dir() -> Path:
-    """Per-user, writable data directory (never inside the signed bundle)."""
-    override = os.environ.get("IRB_DATA_DIR")
-    base = Path(override) if override else (
-        Path.home() / "Library" / "Application Support" / DATA_DIR_NAME
-    )
+    """Per-user, writable data directory (never inside the signed bundle).
+
+    Resolved by `data_dir.resolve_data_dir`, which is what finds an install
+    made before the 2026-09 rename. See that module for why the name cannot
+    simply be asserted.
+    """
+    base = resolve_data_dir()
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -204,9 +210,9 @@ def run_migrations() -> None:
     ``alembic.ini`` + the ``alembic/`` tree resolve through
     ``resource_root()`` — the repo root in dev, ``sys._MEIPASS`` when frozen.
     """
-    from alembic import command
     from alembic.config import Config
 
+    from alembic import command
     from resources import resource_root
 
     root = resource_root()

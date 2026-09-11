@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
+from data_dir import resolve_data_dir
 from mlpacks.models import PackSpec
 
 
@@ -14,14 +14,13 @@ def pack_root() -> Path:
     override = os.environ.get("MLPACKS_DIR")
     if override:
         base = Path(override)
-    elif os.environ.get("IRB_DATA_DIR"):
-        base = Path(os.environ["IRB_DATA_DIR"]) / "ml-packs"
-    elif sys.platform == "darwin":
-        # VIA still finds packs installed before the rename. See
-        # desktop/main.py::DATA_DIR_NAME.
-        base = Path.home() / "Library" / "Application Support" / "VIA" / "ml-packs"
     else:
-        base = Path(os.environ.get("STORAGE_DIR", "./data")) / "ml-packs"
+        # Whichever directory this machine's install actually uses -- which is
+        # how packs installed before the 2026-09 rename are still found. The
+        # comment here used to claim that outcome while the path hard-coded
+        # the post-rename name, so on a pre-rename machine `retrieve()`
+        # silently returned nothing at all. See `data_dir`.
+        base = resolve_data_dir() / "ml-packs"
     base.mkdir(parents=True, exist_ok=True)
     return base
 

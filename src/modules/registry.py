@@ -30,6 +30,7 @@ from pathlib import Path
 
 from archives import LEFTOVER_SUFFIXES
 from auth.roles import Module
+from data_dir import resolve_data_dir
 from modules import ModuleDescriptor
 from modules.entitlement import enabled_modules
 
@@ -54,14 +55,10 @@ def installed_root() -> Path:
     override = os.environ.get("MODULES_DIR")
     if override:
         return Path(override)
-    data_dir = os.environ.get("IRB_DATA_DIR")
-    if data_dir:
-        return Path(data_dir) / "modules"
-    if sys.platform == "darwin":
-        # Pre-rename data-dir name, kept so VIA still finds packs installed
-        # before the rename. See desktop/main.py::DATA_DIR_NAME.
-        return Path.home() / "Library" / "Application Support" / "VIA" / "modules"
-    return Path(os.environ.get("STORAGE_DIR", "./data")) / "modules"
+    # Whichever directory this machine's install actually uses, so a module
+    # pack installed before the 2026-09 rename is still discovered. Creates
+    # nothing, which is why `resolve_data_dir` creates nothing either.
+    return resolve_data_dir() / "modules"
 
 
 #: Where an uninstall records itself. A hidden directory beside the packs, so
