@@ -40,7 +40,6 @@ from api.schemas import (
 )
 from auth.dependency import AuthUser, get_current_user
 from db.models import (
-    Document,
     StageApplicability,
     StageName,
     Submission,
@@ -49,6 +48,7 @@ from db.models import (
     TriageClassification,
 )
 from db.session import get_session
+from submission_text import readable_document_kinds
 from triage.decisions import (
     TriageAlreadyConfirmedError,
     TriageDecisionError,
@@ -91,14 +91,9 @@ def build_triage_state(session: Session, submission_id: str) -> TriageState:
     if row is not None:
         classification = TriageClassificationOut.model_validate(row)
         review_type = row.analyst_review_type or row.proposed_review_type
-        attached_kinds = [
-            kind
-            for (kind,) in session.query(Document.kind)
-            .filter_by(submission_id=submission_id)
-            # Same rule as the required-docs check: removed means missing.
-            .filter(Document.removed_at.is_(None))
-            .all()
-        ]
+        # Same rule as the required-docs check, and now the same function:
+        # removed means missing, and so does not-de-identified.
+        attached_kinds = readable_document_kinds(session, submission_id)
         gaps = evaluate_requirements(review_type, attached_kinds)
         requirements = RequirementsGapsOut.model_validate(gaps.model_dump())
 

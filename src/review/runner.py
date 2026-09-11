@@ -38,11 +38,11 @@ from typing import Any, cast
 
 from sqlalchemy.orm import Session
 
+import run_progress as progress
 from audit.log import record_event
 from corpus.check_mapping import load_check_mapping
 from corpus.loader import current_corpus_version, load_section
 from db.models import (
-    Document,
     Finding,
     FindingStatus,
     ReviewCheck,
@@ -54,16 +54,15 @@ from db.models import (
     SubmissionStage,
 )
 from db.session import SessionLocal
+from kb.retrieve import render_kb_block, retrieve_for_check
+from learning.sets import active_example_block
 from llm import client as llm_client
 from llm.client import CallContext
 from llm.parsing import try_parse_payload
 from llm.prompts.check_shared import CHECK_PROMPTS
 from llm.prompts.house_style import render_style_block, style_version
-from kb.retrieve import render_kb_block, retrieve_for_check
-from learning.sets import active_example_block
 from llm.providers import Provider, ProviderName
 from review.constants import REQUIRED_DOCS_CHECK_ID, REVIEW_CHECK_SUGGESTION_PREFIX
-import run_progress as progress
 from review.routing import (
     ROUTING,
     ReviewRunnerError,
@@ -73,7 +72,7 @@ from review.routing import (
 from review.schemas import ReviewCheckPayload
 from settings.models import LLMSettings, StyleSettings
 from settings.store import SettingsGroup, get_group
-from submission_text import assemble_submission_text
+from submission_text import assemble_submission_text, readable_document_kinds
 from telemetry.catalog import load_catalog
 from telemetry.emit import emit_suggestion_surfaced
 from telemetry.models import SuggestionSurfaced
@@ -287,16 +286,10 @@ def _preflight(
             f"submission {submission_id} has a dispositioned finding "
             f"({terminal.status}); re-running review is not allowed"
         )
-    attached_kinds = [
-        kind
-        for (kind,) in session.query(Document.kind)
-        .filter(Document.submission_id == submission_id)
-        # A removed document counts as missing, because it is: it is out of
-        # the submission text this review reads. Counting it as present would
-        # let the review claim coverage from something the model never saw.
-        .filter(Document.removed_at.is_(None))
-        .all()
-    ]
+    # Removed, or not de-identified, both count as missing -- see
+    # `submission_text.readable_document_kinds`, which is the one place that
+    # decides it so this path cannot drift from the text the model is given.
+    attached_kinds = readable_document_kinds(session, submission_id)
     return submission.triage_classification, attached_kinds
 
 

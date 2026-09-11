@@ -308,6 +308,58 @@ If you add an upload endpoint, it inherits this. If you need a tighter limit
 for one route, cap it in the route as well; never raise the transport cap to
 suit a single endpoint.
 
+## The parser damages text, and undoing it is part of parsing
+
+`parsing/router.py::parse_document` is the one entry point, and it now ends by
+calling `parsing/normalize.py::normalize_document`. Both backends damage text,
+in overlapping but not identical ways, so the repair sits above them: a
+document must read the same whichever machine parsed it.
+
+Measured on thirteen real ClinicalTrials.gov postings (2026-09-10), in order
+of frequency:
+
+- **1,760 markdown escapes.** `\_\_\_\_` where the consent form has `____`.
+  A consent form is *made of* fill-in blanks and signature lines, so this
+  lands hardest exactly where it matters most.
+- **86 HTML entities.** `&gt;1mm` where the protocol says `>1mm`.
+- **24 words split by a space.** `participa tion`, `st udy`, `m easured` —
+  justified text widens the inter-word gaps until the extractor's threshold
+  fires *inside* a word.
+
+The first two are fixed at the source: `docling_parser.py` asks for
+`escape_html=False, escape_underscores=False`, probing the signature first
+because two docling versions ship (2.120.2 in the Apple Silicon pack, 2.73.1
+on Intel, which has no newer wheel) and an unknown keyword would take parsing
+down on one architecture. `normalize.py` undoes them anyway, so the older
+docling still produces clean text.
+
+**The rejoin needs two signals and neither is sufficient alone.** Spacing
+says a single space is anomalous on a line whose separators are mostly two
+spaces or more. The document's own vocabulary says the joined form appears
+elsewhere and at least one fragment does not. Spacing alone wrecks
+`the  possible release  of` — a line-wrap join arrives as a single space in
+exactly the same way a split word does. Vocabulary alone fires on ordinary
+prose. Together: 24 joins, 574 candidates refused, no wrong join found by
+inspection. `_NEVER_JOIN` holds the handful of pairs where both readings are
+ordinary English (`may be` must never become `maybe`), because the repair has
+to fail toward leaving text as it is.
+
+A fragment's own broken occurrences are discounted from its standalone count.
+An extractor that splits a word once splits it every time, so `st udy` four
+times makes `st` look like a word of the document and the repair blocks
+itself — on precisely the documents that need it most.
+
+**This is not cosmetic.** A model reads `participa tion` as "participation"
+and quotes it back spelled correctly, so a perfectly honest evidence excerpt
+stops being a substring of the document it came from. On the 2026-09-10 run a
+naive substring check called 40 of 55 excerpts missing when the models had
+quoted correctly and the extractor was the thing that was wrong. Downstream
+that is an analyst clicking a finding and the highlight not landing.
+
+What was repaired is recorded in `metadata["normalized"]`, so a quote that
+will not highlight can be traced to the parser having rewritten the text
+underneath it.
+
 ## Documents are removed, never deleted
 
 An analyst can take a document off a study; it goes to Admin → Documents,
@@ -320,6 +372,35 @@ move together — `submission_text.py`, the required-docs check in
 `review/runner.py`, and the requirements gaps in `api/triage.py`. A removed
 document counts as **missing**, because it is: counting it as present would
 let a review claim coverage from something the model never saw.
+
+**Removal is not the only way to be attached and unreadable**, and the other
+way had been missed. `assemble_submission_text` reads `deid_status == done`
+documents only — correctly, since anything else either has no redacted blob
+(`failed`, `running`) or has one we do not trust yet (`needs_human_review`).
+The required-docs check went on counting those as present, so the one check
+that could have told an analyst the protocol was absent reported it there.
+Found 2026-09-10, when a 1,118,934-character protocol exceeded spaCy's limit
+and dropped out of the review text.
+
+That cause is fixed at its own layer: `deidentify/presidio_pass.py` chunks at
+`DEID_CHUNK_CHARS` (100,000 — chosen for memory, well under spaCy's 1,000,000
+hard limit) and reports every span in the coordinates of the whole document,
+so **document length no longer decides whether a document is read at all**.
+Chunks cut at a blank line, then a newline, then a space, because an entity
+does not span those — that is what stops chunking from slicing a name in half.
+Raising `nlp.max_length` instead would have cleared the exception and bought a
+memory error on a bigger file. Under the limit it is one chunk at offset zero,
+i.e. exactly the single call it always made. The *behaviour on failure* stays
+what it was and is correct: a document that cannot be de-identified is
+excluded from everything the product reads, never passed through un-redacted.
+
+So the three read paths are now **one function** —
+`submission_text.readable_document_kinds` — rather than three copies of a
+filter that have to be remembered together. Both conditions live in it, and a
+fourth reader inherits them by calling it. `tests/review/
+test_unreadable_documents.py` pins the de-identification half;
+`tests/api/test_document_removal.py::test_the_three_read_paths_agree` still
+pins removal.
 
 Removal is not retention. The sweeper still purges a removed document's blobs
 on schedule (`test_removal_does_not_exempt_a_document_from_retention` pins

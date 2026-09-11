@@ -27,6 +27,44 @@ log = logging.getLogger(__name__)
 MAX_SUBMISSION_TEXT_CHARS = 400_000
 
 
+#: The only `deid_status` whose text `assemble_submission_text` will read. Any
+#: other value means the document's text is not in front of the model --
+#: `failed` and `running` because there is no redacted blob, and
+#: `needs_human_review` because the redaction is not trusted yet.
+READABLE_DEID_STATUS = DeidStatus.DONE.value
+
+
+def readable_document_kinds(session: Session, submission_id: str) -> list[str]:
+    """The document kinds a review can actually claim coverage from.
+
+    The third read path, beside `assemble_submission_text` (what the model is
+    given) and the requirements gaps (what the analyst is told is missing).
+    All three have to answer the same question the same way: a review that
+    reports a protocol as present while the model never saw a word of it is
+    claiming coverage it does not have.
+
+    Two ways a document can be attached and unreadable, and they must be
+    treated alike:
+
+    * **Removed.** An analyst took it off the study. Already covered.
+    * **Not de-identified.** De-identification failed, is still running, or is
+      held for human review. Found 2026-09-10, when a 1,118,934-character
+      protocol exceeded spaCy's limit: the document was excluded from the
+      review text and still counted as attached, so the one check that could
+      have told the analyst reported it present.
+
+    Counting either as present is the same bug, so there is one filter.
+    """
+    return [
+        kind
+        for (kind,) in session.query(Document.kind)
+        .filter(Document.submission_id == submission_id)
+        .filter(Document.removed_at.is_(None))
+        .filter(Document.deid_status == READABLE_DEID_STATUS)
+        .all()
+    ]
+
+
 class SubmissionTextError(Exception):
     """Raised when a submission's de-identified text cannot be assembled."""
 
