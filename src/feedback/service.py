@@ -116,7 +116,7 @@ MAX_STEER_ROUNDS_CEILING = 5
 #: this feature in which an institution enables it and permits zero uses.
 UNLIMITED_STEER_ROUNDS = 0
 
-_STEER_MAX_TOKENS = 1500
+_STEER_MAX_TOKENS = 6000
 
 #: Statuses that mean the analyst already made an immutable HITL decision on
 #: this finding. Re-running it would silently unwind the contract

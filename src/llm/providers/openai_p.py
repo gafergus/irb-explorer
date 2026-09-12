@@ -10,13 +10,20 @@ Two normalizations vs Anthropic:
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from openai import AzureOpenAI, OpenAI
 
 from config import get_settings
 
+from .anthropic_p import (
+    _TEMPERATURE_REFUSED,
+    _is_temperature_refusal,
+)
 from .base import ProviderResult
+
+log = logging.getLogger(__name__)
 
 
 class OpenAIProvider:
@@ -52,15 +59,32 @@ class OpenAIProvider:
             [{"role": "system", "content": system}, *messages] if system else list(messages)
         )
 
-        resp = self._client.chat.completions.create(
-            model=model,  # Azure: deployment name; OpenAI direct: model id
-            messages=full_messages,
-            max_tokens=max_tokens,
-            # Greedy decoding, always -- see the note in `anthropic_p.py`. The
-            # gateway cache is what guarantees determinism; this keeps a cache
-            # miss from wandering.
-            temperature=0,
-        )
+        # Greedy decoding wherever it can be asked for -- see the note in
+        # `anthropic_p.py`. The same trap exists here: OpenAI's reasoning
+        # models reject `temperature` outright, so sending it unconditionally
+        # would make them uncallable. Learned per model, never hardcoded.
+        kwargs: dict[str, Any] = {
+            "model": model,  # Azure: deployment name; OpenAI direct: model id
+            "messages": full_messages,
+            "max_tokens": max_tokens,
+        }
+        if model not in _TEMPERATURE_REFUSED:
+            kwargs["temperature"] = 0
+
+        try:
+            resp = self._client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            if not (kwargs.get("temperature") is not None
+                    and _is_temperature_refusal(exc)):
+                raise
+            log.info(
+                "%s refuses `temperature`; retrying without it and remembering. "
+                "Determinism for this model rests on the gateway cache alone.",
+                model,
+            )
+            _TEMPERATURE_REFUSED.add(model)
+            kwargs.pop("temperature", None)
+            resp = self._client.chat.completions.create(**kwargs)
 
         choice = resp.choices[0]
         text = getattr(choice.message, "content", None) or ""
@@ -69,4 +93,6 @@ class OpenAIProvider:
             text=text,
             input_tokens=getattr(usage, "prompt_tokens", None) if usage else None,
             output_tokens=getattr(usage, "completion_tokens", None) if usage else None,
+            # OpenAI's name for the same fact Anthropic calls "max_tokens".
+            truncated=getattr(choice, "finish_reason", None) == "length",
         )

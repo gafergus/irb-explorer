@@ -308,6 +308,48 @@ If you add an upload endpoint, it inherits this. If you need a tighter limit
 for one route, cap it in the route as well; never raise the transport cap to
 suit a single endpoint.
 
+## Two ways a model call fails, and they need different fixes
+
+**A cut-off answer is not a badly-written one.** Both arrive as unparseable
+text, so until 2026-09-12 nothing told them apart: truncated output took every
+caller's malformed-output path and was answered by re-rendering a *stricter*
+prompt, which adds no room. Across a three-model comparison, 8 of 9 strict
+retries were truncation, and one check failed twice, wrote no row, and left the
+review incomplete with the determination gate shut.
+
+`ProviderResult.truncated` is the distinction (`stop_reason == "max_tokens"` on
+Anthropic, `finish_reason == "length"` on OpenAI). The gateway retries a
+truncated answer once with `_TRUNCATION_ESCALATION`× the budget, capped at
+`_ESCALATION_CEILING`, **before the row is written** — which matters, because
+`max_tokens` is not part of `input_hash`, so a recorded truncated answer would
+share a key with the complete one and be replayed forever.
+
+Escalation is a safety net, not a substitute for a sane budget: it costs a
+whole extra call. `tests/llm/test_truncation.py` asserts every output budget in
+the product in one place, because raising the review check alone would have
+left triage and the gates on 1024 — the same failure, waiting.
+
+**`temperature` is asked for, never assumed.** c422c35 sent `temperature=0`
+unconditionally to make decoding greedy. It is **deprecated on the current
+model generation** — `claude-opus-5`, `claude-sonnet-5` and `claude-opus-4-8`
+all answer 400, and the last of those is this repo's shipped default for both
+`review_model` and `triage_model`. So a default install could not run a single
+review check, and the notarized DMGs shipped that way.
+
+Nothing caught it: every test stubs the provider, so **no test exercises a real
+adapter against a real API**, and every measurement run happened to pin
+`claude-sonnet-4-5-20250929`, which still accepts it.
+
+The repair is self-healing rather than a list of model names, because a list is
+exactly what rotted — which models accept this parameter is the provider's to
+change, and it changed without us. The adapter sends it, and on a 400 that
+names `temperature` retries without it and remembers, per model, for the
+process. One wasted round trip per model, never per call.
+
+**Consequence worth stating:** on a model that refuses the parameter,
+determinism rests on the gateway cache **alone**. A bypassed re-run on such a
+model is sampling at the provider's default.
+
 ## An empty knowledge base says why it is empty
 
 `kb/retrieve.py::retrieve` returns a `Retrieval` — chunks plus a

@@ -20,6 +20,8 @@ import logging
 from collections.abc import Callable
 from typing import Any, cast
 
+from sqlalchemy.orm import Session
+
 from corpus.check_mapping import load_check_mapping
 from corpus.loader import current_corpus_version, load_section
 from db.models import GateResult, JurisdictionalCheck
@@ -32,7 +34,6 @@ from llm.parsing import try_parse_payload
 from llm.providers import Provider, ProviderName
 from settings.models import LLMSettings
 from settings.store import SettingsGroup, get_group
-from sqlalchemy.orm import Session
 from submission_text import assemble_submission_text
 
 log = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ log = logging.getLogger(__name__)
 #: Above the runner's 1024 for a first pass: a steered answer has to restate
 #: its reasoning against the analyst's correction, and truncation there reads
 #: as the model conceding when it was actually cut off.
-_STEER_MAX_TOKENS = 2000
+_STEER_MAX_TOKENS = 6000
 
 #: A gate whose analyst decision is `yes` or `no` is settled. `needs_review`
 #: is explicitly NOT terminal — that is the state an analyst parks a gate in

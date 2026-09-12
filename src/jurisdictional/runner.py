@@ -98,6 +98,15 @@ class GateRunnerError(Exception):
 #: A re-run carrying an analyst steer would re-ask regardless -- the steer is
 #: in the prompt, so the hash differs by construction. This covers the plain
 #: re-run, where nothing changed but somebody asked anyway.
+#: Max output tokens for one gate call. Raised from 1024 on 2026-09-12:
+#: a gate answer quotes its evidence verbatim, and the current generation of
+#: models spends output budget before emitting any text at all. Below this,
+#: truncation was being misdiagnosed as malformed output and answered with a
+#: stricter prompt, which adds no room. The gateway now escalates a cut-off
+#: answer on its own -- this is the budget that stops it needing to.
+_GATE_MAX_TOKENS = 4000
+
+
 def _gate_already_ran(submission_id: str, gate: str) -> bool:
     with SessionLocal() as session:
         return (
@@ -302,7 +311,7 @@ def _run_single_gate(
             messages=[{"role": "user", "content": rendered}],
             submission_id=submission_id,
             sections_referenced=list(citations),
-            max_tokens=1024,
+            max_tokens=_GATE_MAX_TOKENS,
             bypass_cache=is_rerun,
             provider_factory=provider_factory,
         )

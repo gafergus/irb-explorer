@@ -23,6 +23,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
+import sqlalchemy as sa
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -378,6 +379,12 @@ class LLMCall(Base):
     # provider; a `bypass` overrode a recorded answer on purpose.
     cache_status: Mapped[str] = mapped_column(
         String(8), nullable=False, default=CacheStatus.MISS, server_default="miss"
+    )
+    #: The model was cut off and asked again with a larger budget
+    #: (migration 0035). Visible so a badly tuned budget shows as something
+    #: other than a slightly larger bill.
+    max_tokens_escalated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
     )
     #: The call reused, or on a bypass the one overridden. Deliberately not a
     #: ForeignKey -- retention purges these rows, and an FK is a standing claim

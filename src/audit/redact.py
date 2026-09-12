@@ -162,6 +162,10 @@ REVIEWED_SAFE_KEYS = frozenset(
         # be able to show, because otherwise a review that silently ran without
         # institutional context looks identical to one that had nothing to add.
         "kb_retrieval_outcome",
+        # `max_tokens_escalated` (src/llm/client.py, `llm.call`) is a boolean
+        # saying the model was cut off and asked again with more room. It
+        # describes the call, not its content, and names nobody.
+        "max_tokens_escalated",
         "superseded_call_id",
         "superseded_output_hash",
         "activated_by",

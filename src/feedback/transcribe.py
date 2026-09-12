@@ -68,10 +68,10 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from audit.log import record_event
-from submission_text import assemble_submission_text
 from mlpacks.catalog import get_spec, platform_matches
 from mlpacks.models import PackSpec
 from mlpacks.paths import complete_marker, pack_dir
+from submission_text import assemble_submission_text
 
 log = logging.getLogger(__name__)
 

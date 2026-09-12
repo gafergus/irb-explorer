@@ -103,8 +103,21 @@ __all__ = [
 #: can ask "is the review running?" without a second vocabulary.
 PROGRESS_STAGE = "review"
 
-# Max output tokens for a single review-check LLM call.
-_CHECK_MAX_TOKENS = 1500
+#: Max output tokens for a single review-check LLM call.
+#:
+#: Raised from 1500 on 2026-09-12. At 1500, truncation -- not malformed output
+#: -- accounted for 8 of 9 strict retries across a three-model comparison, and
+#: on one check (`informed_consent`, a study with two consent forms) the answer
+#: did not fit twice, so no row was written and the review stayed incomplete
+#: with the determination gate shut. A finding carries a verbatim evidence
+#: excerpt and reasoning; on a long consent form that is simply more than 1500
+#: tokens, and the reasoning models of the current generation spend output
+#: budget before emitting any text at all.
+#:
+#: The cost of raising it is bounded and small: output tokens are billed only
+#: when produced, and a check that answers in 400 tokens still costs 400. The
+#: cost of leaving it was a silently incomplete review.
+_CHECK_MAX_TOKENS = 8000
 
 # Per-check suggestion-id prefix — single definition lives in review.constants.
 _SUGGESTION_PREFIX = REVIEW_CHECK_SUGGESTION_PREFIX

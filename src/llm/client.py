@@ -107,6 +107,16 @@ def _default_provider_factory(name: ProviderName) -> Provider:
             return OpenAIProvider(variant="azure")
 
 
+#: How much more room a cut-off answer is given on the retry. Generous on
+#: purpose: the point is to finish the answer, not to creep up on it one
+#: increment at a time while paying for each attempt.
+_TRUNCATION_ESCALATION = 4
+
+#: The most any single call may be escalated to. A model that truncates at
+#: every budget is a different problem, and retrying it forever is not a fix.
+_ESCALATION_CEILING = 32_000
+
+
 def _recorded_answer(
     session: Any, *, input_hash: str, provider: str, model: str
 ) -> LLMCall | None:
@@ -199,6 +209,7 @@ def call(
     # whether or not it will be served: on a bypass it is what the fresh
     # answer gets compared against.
     cache_status = CacheStatus.MISS
+    escalated = False
     source_call_id: str | None = None
     previous_output_hash: str | None = None
     recorded_text: str | None = None
@@ -241,6 +252,28 @@ def call(
                 model=model,
                 max_tokens=max_tokens,
             )
+            # A cut-off answer is not a badly-written one, and the two used to
+            # be indistinguishable: truncated text is not valid JSON, so every
+            # caller's malformed-output path handled it by re-rendering a
+            # STRICTER prompt -- which adds no room. More budget is the remedy
+            # that matches the diagnosis.
+            if result.truncated:
+                roomier = min(max_tokens * _TRUNCATION_ESCALATION, _ESCALATION_CEILING)
+                if roomier > max_tokens:
+                    log.warning(
+                        "%s was cut off at %s output tokens; asking again with "
+                        "%s. Consider raising the budget at the call site.",
+                        prompt_id,
+                        max_tokens,
+                        roomier,
+                    )
+                    result = adapter.send(
+                        system=system,
+                        messages=messages,
+                        model=model,
+                        max_tokens=roomier,
+                    )
+                    escalated = True
             response_text = result.text
             output_hash = write_llm_blob(response_text)
             input_tokens = result.input_tokens
@@ -275,6 +308,7 @@ def call(
             house_style_version=ctx.house_style_version,
             cache_status=cache_status,
             cache_source_call_id=source_call_id,
+            max_tokens_escalated=escalated,
         )
         session.add(row)
         session.flush()
@@ -293,6 +327,7 @@ def call(
                 "llm_call_id": row.id,
                 "cache_status": cache_status,
                 "kb_retrieval_outcome": ctx.kb_retrieval_outcome,
+                "max_tokens_escalated": escalated,
             },
             session=session,
         )
