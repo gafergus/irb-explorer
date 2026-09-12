@@ -349,15 +349,19 @@ def _run_one_check(
     # Institutional context. Queried by the check's own criterion, never by the
     # submission, so retrieval is deterministic per (check_id, review_type, KB
     # state, model) — the same check on two submissions sees the same context.
-    # Returns [] when the KB is off, unindexed, or nothing clears min_score, in
-    # which case NO block is injected rather than a degraded one.
+    # Returns no chunks when the KB is off, unusable, or nothing clears
+    # min_score, in which case NO block is injected rather than a degraded one.
+    # The `outcome` is what separates those cases on the `llm_calls` row --
+    # without it, a knowledge base that could not run looks exactly like one
+    # with nothing relevant to say.
     with SessionLocal() as kb_session:
-        kb_chunks = retrieve_for_check(
+        kb_result = retrieve_for_check(
             kb_session,
             criterion=getattr(module, "CRITERION", ""),
             where_to_look=getattr(module, "WHERE_TO_LOOK", ""),
             review_type=review_type,
         )
+    kb_chunks = kb_result.chunks
     kb_context = render_kb_block(kb_chunks)
     kb_references = [c.as_reference() for c in kb_chunks] or None
 
@@ -399,6 +403,7 @@ def _run_one_check(
                 context=CallContext(
                     house_style_version=house_style_version,
                     kb_chunks_referenced=kb_references,
+                    kb_retrieval_outcome=kb_result.outcome,
                     example_set_version=example_version,
                     example_set_hash=example_hash,
                 ),

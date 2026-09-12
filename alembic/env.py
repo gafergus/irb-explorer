@@ -1,15 +1,26 @@
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import create_engine, pool
 
+from alembic import context
 from config import get_settings
 from db.models import Base
 
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # `disable_existing_loggers` defaults to True, which sets `disabled = True`
+    # on every logger that already exists -- silencing them for the life of the
+    # process, not just during the migration.
+    #
+    # That is never what anyone wants here, and it is worst exactly where it
+    # matters most: `desktop/main.py` runs `command.upgrade(cfg, "head")`
+    # in-process at every launch, after the app's modules are imported. So on
+    # the shipped desktop build, log-based diagnostics were dead from startup
+    # onward -- on a local single-user install with no ops team watching. Found
+    # 2026-09-12, when a new warning for an unusable knowledge base could not be
+    # observed even in a test.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

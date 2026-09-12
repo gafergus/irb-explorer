@@ -363,7 +363,7 @@ def search(
     Runs against the ``review`` stage settings, which is what an admin is
     actually asking about.
     """
-    hits = retrieve(session, query=q, stage="review")
+    hits = retrieve(session, query=q, stage="review").chunks
     return KBSearchOut(
         query=q,
         hits=[

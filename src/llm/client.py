@@ -60,6 +60,11 @@ class CallContext:
     """
 
     kb_chunks_referenced: list[dict[str, Any]] | None = None
+    #: Why the knowledge base returned what it did -- a
+    #: `kb.retrieve.RetrievalOutcome`. Recorded beside the chunks because an
+    #: empty list is ambiguous on its own: "found nothing relevant" and "could
+    #: not run at all" are different facts and only one needs fixing.
+    kb_retrieval_outcome: str | None = None
     steer_hash: str | None = None
     steer_round: int | None = None
     example_set_version: str | None = None
@@ -262,6 +267,7 @@ def call(
             status=status,
             error_message=str(api_error)[:1000] if api_error else None,
             kb_chunks_referenced=ctx.kb_chunks_referenced,
+            kb_retrieval_outcome=ctx.kb_retrieval_outcome,
             steer_hash=ctx.steer_hash,
             steer_round=ctx.steer_round,
             example_set_version=ctx.example_set_version,
@@ -286,6 +292,7 @@ def call(
                 "output_tokens": output_tokens,
                 "llm_call_id": row.id,
                 "cache_status": cache_status,
+                "kb_retrieval_outcome": ctx.kb_retrieval_outcome,
             },
             session=session,
         )

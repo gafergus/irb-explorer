@@ -24,7 +24,8 @@ not politeness.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import cast
 
 from sqlalchemy.orm import Session
@@ -131,35 +132,95 @@ def retrieval_enabled_for(stage: str) -> bool:
     return stage in set(settings.stages_enabled) & RETRIEVABLE_STAGES
 
 
+class RetrievalOutcome(StrEnum):
+    """Why retrieval returned what it did.
+
+    Four ways to get no chunks, and they are not the same fact. `NO_MATCHES`
+    is a working knowledge base with nothing relevant to say -- an ordinary
+    result. `UNAVAILABLE` is a misconfiguration: the knowledge base could not
+    run, and somebody has to go and fix it. Until these were distinguished
+    both looked identical downstream -- no block in the prompt, no log line,
+    `kb_chunks_referenced` NULL -- and the difference had to be guessed.
+    """
+
+    HITS = "hits"
+    DISABLED = "disabled"
+    UNAVAILABLE = "unavailable"
+    NO_MATCHES = "no_matches"
+
+
+@dataclass(frozen=True, slots=True)
+class Retrieval:
+    """What retrieval produced, and why.
+
+    `chunks` stays the whole of what reaches the prompt; the rest is for the
+    record. `render_kb_block` still takes a plain list, so nothing about the
+    model's input changes here.
+    """
+
+    chunks: list[RetrievedChunk] = field(default_factory=list)
+    outcome: RetrievalOutcome = RetrievalOutcome.NO_MATCHES
+    detail: str = ""
+
+
 def retrieve(
     session: Session,
     *,
     query: str,
     stage: str,
-) -> list[RetrievedChunk]:
+) -> Retrieval:
     """Retrieve institutional context for a query, or nothing at all.
 
-    Returns ``[]`` — never a partial or degraded result — when retrieval is
-    disabled for the stage, when no embedding pack is installed, or when
-    nothing clears ``min_score``. The caller then injects no block, which is
-    the right behaviour: "some institutional context" is a worse input than
-    none, because the model cannot tell which it received.
+    Returns no chunks — never a partial or degraded result — when retrieval is
+    disabled for the stage, when no embedding pack is usable, or when nothing
+    clears ``min_score``. The caller then injects no block, which is the right
+    behaviour: "some institutional context" is a worse input than none,
+    because the model cannot tell which it received.
+
+    What is new is that the *reason* comes back with it. Returning a bare
+    ``[]`` made a broken knowledge base indistinguishable from a working one
+    with nothing to say, and that silence corrupted two measurements before
+    anybody noticed the knowledge base had never run at all.
     """
     if not retrieval_enabled_for(stage):
-        return []
-    if not embedding_capability().available:
-        return []
+        return Retrieval(outcome=RetrievalOutcome.DISABLED, detail=f"stage={stage}")
+
+    capability = embedding_capability()
+    if not capability.available:
+        # Loud on purpose. This is not a result, it is an installation that
+        # needs attention, and the only other evidence of it is an absence.
+        log.warning(
+            "knowledge base cannot run: %s (retrieval for stage %r returned "
+            "nothing; this is a configuration problem, not an empty result)",
+            capability.reason,
+            stage,
+        )
+        return Retrieval(
+            outcome=RetrievalOutcome.UNAVAILABLE, detail=capability.reason
+        )
 
     settings = cast(KBSettings, get_group(SettingsGroup.KB))
     if settings.top_k <= 0:
-        return []
+        return Retrieval(outcome=RetrievalOutcome.DISABLED, detail="top_k=0")
 
     try:
         vectors = embed_texts([query])
-    except EmbeddingUnavailable:
-        return []
+    except EmbeddingUnavailable as exc:
+        # `embedding_capability()` checks the filesystem, not importability,
+        # so a pack that is present but not on `sys.path` reaches here having
+        # answered "Ready." -- see `src/app.py`, where this took out the KB in
+        # the Docker image. Same fact to an operator: it could not run.
+        log.warning(
+            "knowledge base cannot run: %s (retrieval for stage %r returned "
+            "nothing; this is a configuration problem, not an empty result)",
+            exc,
+            stage,
+        )
+        return Retrieval(outcome=RetrievalOutcome.UNAVAILABLE, detail=str(exc))
     if not vectors:
-        return []
+        return Retrieval(
+            outcome=RetrievalOutcome.UNAVAILABLE, detail="embedder returned no vector"
+        )
 
     index = get_index(session)
     hits = index.search(
@@ -173,7 +234,12 @@ def retrieve(
             break
         budget -= len(chunk.text)
         out.append(_to_retrieved(chunk, score))
-    return out
+    if not out:
+        return Retrieval(
+            outcome=RetrievalOutcome.NO_MATCHES,
+            detail=f"min_score={settings.min_score}",
+        )
+    return Retrieval(chunks=out, outcome=RetrievalOutcome.HITS)
 
 
 def retrieve_for_check(
@@ -182,7 +248,7 @@ def retrieve_for_check(
     criterion: str,
     where_to_look: str,
     review_type: str | None,
-) -> list[RetrievedChunk]:
+) -> Retrieval:
     """Retrieval for one Stage 4 review check."""
     return retrieve(
         session,
@@ -229,5 +295,7 @@ __all__ = [
     "render_kb_block",
     "retrieval_enabled_for",
     "retrieve",
+    "Retrieval",
+    "RetrievalOutcome",
     "retrieve_for_check",
 ]

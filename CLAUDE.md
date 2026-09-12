@@ -308,6 +308,50 @@ If you add an upload endpoint, it inherits this. If you need a tighter limit
 for one route, cap it in the route as well; never raise the transport cap to
 suit a single endpoint.
 
+## An empty knowledge base says why it is empty
+
+`kb/retrieve.py::retrieve` returns a `Retrieval` — chunks plus a
+`RetrievalOutcome` — not a bare list. Four ways to get no chunks, and they are
+not the same fact:
+
+- `disabled` — retrieval is off for this stage, or `top_k` is 0.
+- `unavailable` — **the knowledge base could not run.** A misconfiguration
+  somebody has to go and fix.
+- `no_matches` — it ran and nothing cleared `min_score`. An ordinary result.
+- `hits` — chunks came back.
+
+Returning no chunks is still right in the first three cases: partial
+institutional context is worse than none, because the model cannot tell which
+it received. What changed is that the reason travels with the result, onto
+`llm_calls.kb_retrieval_outcome` (migration 0034) and the `llm.call` payload.
+NULL there means the call predates the column and is **not** the same as
+`disabled`.
+
+**Two different faults both produced a silent empty KB**, and neither
+announced itself:
+
+1. The ML pack resolved under the pre-rename data directory, so
+   `embedding_capability()` reported it not installed. Fixed in 49061ec — see
+   "Where the data lives is resolved, not asserted".
+2. The pack present on disk but absent from `sys.path`. `embedding_capability()`
+   checks the **filesystem, not importability**, so it answers "Ready." and
+   `embed_texts` then raises `EmbeddingUnavailable`. `src/app.py` documents
+   this taking out the KB in the Docker image. Any process that does not call
+   `activate_installed_packs()` hits it — which will include the **Arq workers
+   at R8**, in a separate process, where nobody is watching.
+
+Both now log a warning and record `unavailable`.
+
+**And the warning had to be made receivable first.** `alembic/env.py` called
+`fileConfig(...)` with the default `disable_existing_loggers=True`, which sets
+`disabled = True` on every logger that already exists — for the life of the
+process. `desktop/main.py` runs `command.upgrade(cfg, "head")` in-process at
+every launch, after the app's modules are imported, so the shipped desktop
+build lost log-based diagnostics from startup onward, on a local single-user
+install with nobody watching a log aggregator. `tests/alembic/
+test_logging_survives_migration.py` holds that line. A diagnostic nobody can
+receive is not a diagnostic.
+
 ## Where the data lives is resolved, not asserted
 
 `data_dir.resolve_data_dir()` decides the per-user data directory for all four

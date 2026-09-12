@@ -154,6 +154,14 @@ REVIEWED_SAFE_KEYS = frozenset(
         # which redaction already handles.
         "answer_changed",
         "cache_status",
+        # `kb_retrieval_outcome` (src/llm/client.py, `llm.call`) is one of four
+        # literals saying WHY this call got the institutional context it got --
+        # disabled, unavailable, no_matches, hits. It names no document and no
+        # person. It survives redaction deliberately: "the knowledge base could
+        # not run" is exactly the kind of thing a redacted export still has to
+        # be able to show, because otherwise a review that silently ran without
+        # institutional context looks identical to one that had nothing to add.
+        "kb_retrieval_outcome",
         "superseded_call_id",
         "superseded_output_hash",
         "activated_by",

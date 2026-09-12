@@ -368,6 +368,10 @@ class LLMCall(Base):
     example_set_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     example_set_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     house_style_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Why this call got the institutional context it got (migration 0034) --
+    #: a `kb.retrieve.RetrievalOutcome`. NULL means the call predates the
+    #: column, which is not the same as `disabled` and must not be read as it.
+    kb_retrieval_outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     # --- determinism (migration 0033) ---
     # Whether a model was actually asked. A `hit` spent nothing and reached no
