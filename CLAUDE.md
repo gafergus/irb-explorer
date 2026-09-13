@@ -1050,6 +1050,21 @@ only thing [`src/app.py`](src/app.py) asks. **No row means OFF**: nothing is
 seeded, so a customer who did not buy Consent has its code on disk and no
 entitlement, which is off.
 
+**An install that predates the module system keeps its module.** Migration
+0036 backfills an `irb_review` entitlement where the database already holds
+users or studies. Every path that switches a module on
+(`ensure_first_run_entitlement`, four call sites) fires when a user is
+*created* or bootstrap-promoted, so an install that already had an
+administrator passed none of them: found 2026-09-13 on a real machine whose
+database sat at 0027, upgraded cleanly, and came up with `registry.active() ==
+[]` — the admin surface mounted, the product did not, and `/api/studies` fell
+through to the SPA static mount, which serves GET and refuses everything else.
+The reported symptom was a **405 on creating a study**. The backfill fills an
+absence only: a database with no users and no studies is a new install and is
+left to first run, a module somebody deliberately switched off stays off, and
+Consent stays off because shipping code has never been what decides whether a
+module runs.
+
 **A disabled module 404s, and that is the point.** Nothing is mounted, so
 there is no route to refuse; a 403 would tell the caller the feature exists.
 That holds for a system administrator too — the absence is structural, not a
