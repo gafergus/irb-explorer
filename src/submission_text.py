@@ -90,6 +90,13 @@ def assemble_submission_text(session: Session, submission_id: str) -> str:
         .order_by(Document.created_at, Document.id)
         .all()
     )
+    # How many documents of each kind, so a header can say "1 of 2" only where
+    # there is a second one to distinguish it from.
+    kind_totals: dict[str, int] = {}
+    for doc in documents:
+        kind_totals[doc.kind] = kind_totals.get(doc.kind, 0) + 1
+    kind_seen: dict[str, int] = {}
+
     parts: list[str] = []
     skipped_pathless = 0
     for doc in documents:
@@ -108,9 +115,26 @@ def assemble_submission_text(session: Session, submission_id: str) -> str:
             raise SubmissionTextError(
                 f"de-identified blob unreadable for document {doc.id}: {exc}"
             ) from exc
-        parts.append(
-            f"=== {doc.kind}: {doc.filename} ===\n\n{blob['redacted_text']}"
-        )
+        # The KIND, never the filename.
+        #
+        # A filename is not de-identified anywhere -- it is whatever the
+        # uploader typed -- so `Smith_Jane_MRN4471822.pdf` went to the provider
+        # having walked past the entire redaction pipeline. `audit.redact`
+        # already classifies `filename` as PII; this path disagreed with it.
+        #
+        # It also broke the product's determinism guarantee. The gateway keys a
+        # recorded answer on a hash of the whole rendered prompt, so a filename
+        # in the prompt meant re-uploading the same study under a different
+        # name missed the cache and re-asked the model -- same decisions, new
+        # prose. Reported from a real install 2026-09-13.
+        #
+        # Kind is what the model actually needs: a fixed vocabulary that says
+        # what it is reading, with no identity in it.
+        kind_seen[doc.kind] = kind_seen.get(doc.kind, 0) + 1
+        label = doc.kind
+        if kind_totals[doc.kind] > 1:
+            label = f"{doc.kind} ({kind_seen[doc.kind]} of {kind_totals[doc.kind]})"
+        parts.append(f"=== {label} ===\n\n{blob['redacted_text']}")
     if not parts:
         if skipped_pathless:
             # All deid_status=done docs were pathless — give a specific message.

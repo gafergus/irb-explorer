@@ -103,10 +103,13 @@ def test_happy_path_writes_checks_audit_signal_and_stage():
         == "OHRP_GUIDANCE_engagement"
     )
 
-    # Document-kind headers in the assembled prompt text.
+    # Document-KIND headers in the assembled prompt text -- never the
+    # filename, which is not de-identified and would make the prompt (and so
+    # the recorded answer) depend on what somebody called the file.
     first_user_prompt = stub.calls[0]["messages"][0]["content"]
-    assert "=== protocol: protocol.pdf ===" in first_user_prompt
-    assert "=== consent: consent.pdf ===" in first_user_prompt
+    assert "=== protocol ===" in first_user_prompt
+    assert "=== consent ===" in first_user_prompt
+    assert ".pdf" not in first_user_prompt
 
     with SessionLocal() as s:
         gate_ran = s.scalars(

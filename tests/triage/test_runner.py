@@ -150,7 +150,8 @@ def test_happy_path_writes_row_audit_signal_and_stage():
 
     # Document-kind headers + corpus-injected regulation in the prompt text.
     prompt = stub.calls[0]["messages"][0]["content"]
-    assert "=== protocol: protocol.pdf ===" in prompt
+    assert "=== protocol ===" in prompt
+    assert ".pdf" not in prompt  # a filename is PII and is never sent
     assert "45_CFR_46.104" in prompt
     assert "45_CFR_46.110" in prompt
 
