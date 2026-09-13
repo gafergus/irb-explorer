@@ -52,6 +52,7 @@ import json
 from fastapi import HTTPException, status
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mlpacks.limits import MAX_ML_PACK_BYTES
 from modules.pack import MAX_PACK_BYTES
 
 #: Room for the multipart envelope around a maximum-size pack: boundaries, part
@@ -62,12 +63,17 @@ _ENVELOPE_ALLOWANCE = 1 << 20
 
 #: The largest request body this application will read, for any route.
 #:
-#: Derived from the module-pack cap because that upload is the largest thing the
-#: product legitimately accepts by a wide margin; every other body is a form or
-#: a protocol document. A single number rather than a per-path table: a table is
-#: a place a new upload route gets forgotten, and "forgotten" here means
-#: unbounded.
-MAX_REQUEST_BODY_BYTES = MAX_PACK_BYTES + _ENVELOPE_ALLOWANCE
+#: Derived from the largest upload the product legitimately accepts, which is
+#: whichever of the two pack kinds is bigger. That used to say "the module-pack
+#: cap, by a wide margin" and was wrong by a wide margin: a module pack is
+#: source code, an ML pack carries torch and a layout model, and on 2026-09-13
+#: the shipped docling packs were 1,076 MB and 1,264 MB uncompressed against a
+#: 1,074.8 MB ceiling. Every one of them was refused with a bare 413 by a layer
+#: that knows nothing about packs.
+#:
+#: A single number rather than a per-path table: a table is a place a new upload
+#: route gets forgotten, and "forgotten" here means unbounded.
+MAX_REQUEST_BODY_BYTES = max(MAX_PACK_BYTES, MAX_ML_PACK_BYTES) + _ENVELOPE_ALLOWANCE
 
 
 def _detail(limit: int) -> str:
