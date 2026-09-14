@@ -166,6 +166,12 @@ REVIEWED_SAFE_KEYS = frozenset(
         # saying the model was cut off and asked again with more room. It
         # describes the call, not its content, and names nobody.
         "max_tokens_escalated",
+        # `extraction_status` (src/branding/pipeline.py, `brand.extract_*`) is
+        # one of three literals -- ok / fallback_scraped / fallback_default --
+        # saying whether the brand kit is a real extraction or a fallback.
+        # Names no person, no document. The URL that WAS extracted rides
+        # `url`, which is already handled.
+        "extraction_status",
         "superseded_call_id",
         "superseded_output_hash",
         "activated_by",
