@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { postBrandExtract, getBrandExtractStatus, postBrandConfirm, type ExtractStatus, type BrandKit } from "@/api/client";
+import { postBrandExtract, getBrandExtractStatus, postBrandConfirm, type ExtractStatus, type ExtractionRecord, type BrandKit } from "@/api/client";
 import { applyKitToRoot, loadFonts } from "@/lib/applyKit";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { contrastRatio, HEX_RE } from "@/lib/contrast";
@@ -181,7 +182,34 @@ const TOKEN_BG_FOR: Record<string, "surface" | "surface_alt" | "primary" | "seco
   text_on_surface_alt: "surface_alt",
 };
 
-function ConfirmTokensPanel({
+/**
+ * The one thing the wizard must never do is show a fallback as a result.
+ *
+ * SME round two (WP-6): "fails with no error". The vision call failed, the
+ * pipeline fell back to scraped colours and then to black, and this screen
+ * showed the black kit as if the site had been read. The pipeline now records
+ * what happened on the version; this renders it, above the tokens, as an
+ * alert. It renders nothing for `ok` and nothing for a version recorded before
+ * the status existed — silence is only correct when nothing went wrong, and
+ * an old row cannot say either way.
+ *
+ * Confirm stays enabled on purpose: an administrator may genuinely want the
+ * scraped colours. What they may not do is confirm them without knowing.
+ */
+export function ExtractionNotice({ extraction }: { extraction: ExtractionRecord | undefined }) {
+  if (!extraction || extraction.status === "ok") return null;
+  const fromWhat =
+    extraction.status === "fallback_default"
+      ? "Nothing usable from the site survived, so the kit below is a plain default (black, Inter)"
+      : "The kit below was built from fallbacks (the site's own theme colour and a sampled palette)";
+  return (
+    <Alert tone="fail" title={`Extraction failed at the ${extraction.stage} step: ${extraction.error}`} className="mb-4">
+      {fromWhat} — confirm only if it looks right.
+    </Alert>
+  );
+}
+
+export function ConfirmTokensPanel({
   extracted, applied, onApplied, onContinue,
 }: {
   extracted: ExtractStatus;
@@ -247,6 +275,7 @@ function ConfirmTokensPanel({
   return (
     <Card className="p-4">
       <h2 className="font-medium mb-3">Confirm or substitute each token</h2>
+      <ExtractionNotice extraction={extracted.raw_kit.extraction} />
       <p className="text-sm text-muted-foreground mb-3">
         Failing tokens must be replaced before continuing.
       </p>

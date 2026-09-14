@@ -755,6 +755,28 @@ server re-runs the WCAG-AA contrast check on confirm and refuses any
 kit with failing tokens. Rollback via `POST /api/admin/brand/rollback/{id}`
 is one DB update + an `audit_events` row.
 
+**A fallback is recorded as a fallback** (SME round two, WP-6, 2026-09-14:
+branding "fails with no error"). When the vision call fails,
+`branding/pipeline.py` falls back to scraped candidates and then to a black
+default — and used to show the result as if the site had been read.
+`raw_kit["extraction"]` now records `status` (`ok` | `fallback_scraped` |
+`fallback_default`), the failing `stage`, `error` and `error_type` on the
+version itself (no migration; `raw_kit` is JSON), and `ExtractionNotice` in
+the wizard shows it above the tokens. `ok` is written explicitly so a row
+from before the record existed is a different fact from a good one. Confirm
+stays enabled — an admin may want the scraped colours — but never without
+knowing. A **render** failure writes no version: with no page there is
+nothing to fall back to, and the route's 503 carries a message that, when
+the headless browser is the cause, names the install step
+(`extractor._browser_msg`, which now believes Playwright's own "Executable
+doesn't exist" over the directory scan).
+
+Both pre-existing "vision succeeds" tests had been passing *through* that
+silent fallback: their stubs used a `client_factory=` kwarg the gateway no
+longer takes, and the stubbed colour equalled the fixture's `theme-color`, so
+the fallback was indistinguishable from the result. They now stub the real
+`provider_factory` seam and assert the stub was reached.
+
 ## Auth: a role is held in a module, and the gate is on the router
 
 Every API route except `/api/healthz` requires a session; unauthenticated

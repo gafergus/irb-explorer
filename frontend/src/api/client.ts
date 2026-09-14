@@ -57,10 +57,36 @@ export async function fetchBrandActive(): Promise<BrandResponse | null> {
   return r.json();
 }
 
+/**
+ * What the extraction pipeline recorded about itself, on the version.
+ *
+ * `ok` is written explicitly on success, so a version from before the record
+ * existed (no `extraction` key at all) is distinguishable from a good one.
+ * Anything else means the kit below it was built from fallbacks — the vision
+ * call failed and the pipeline used the scraped theme colour and palette
+ * (`fallback_scraped`), or those did not validate either and it used a plain
+ * black/Inter default (`fallback_default`). The wizard must say so; a
+ * fallback presented as a result is the bug this record exists to fix.
+ */
+export type ExtractionRecord =
+  | { status: "ok" }
+  | {
+      status: "fallback_scraped" | "fallback_default";
+      stage: string;
+      error: string;
+      error_type: string;
+    };
+
 export type ExtractStatus = {
   version_id: number;
   status: "ready" | "confirmed";
-  raw_kit: any;
+  raw_kit: {
+    primary_candidates?: string[];
+    secondary_candidates?: string[];
+    accent_candidates?: string[];
+    extraction?: ExtractionRecord;
+    [key: string]: unknown;
+  };
   applied_kit: BrandKit;
   contrast_report: { all_pass: boolean; tokens: Array<{
     token: string; fg: string; bg: string; ratio: number; threshold: number;
