@@ -22,6 +22,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/CopyButton";
+import { plainText } from "@/lib/clipboardText";
 import {
   useClarificationLetter,
   useConfirmClarificationLetter,
@@ -133,6 +135,14 @@ export function ClarificationLetterCard({ submissionId }: Props) {
             >
               {showText ? "Hide letter" : "Read letter"}
             </Button>
+          )}
+
+          {letter && (
+            <CopyButton
+              title="Copy letter"
+              label="Copy letter"
+              text={() => plainText(letter.rendered_markdown)}
+            />
           )}
         </div>
 

@@ -55,6 +55,8 @@ import { ContextDisclosure } from "@/components/ContextDisclosure";
 import { useCallContext } from "@/hooks/useKB";
 import { CitedBlock, EvidenceQuote } from "@/components/CitedBlock";
 import { ConfidenceBadge, ReasonCodeSelect } from "@/components/review-shared";
+import { CopyButton } from "@/components/CopyButton";
+import { findingClipboardText } from "@/lib/clipboardText";
 
 type ReviewState = components["schemas"]["ReviewState"];
 type ReviewCheckOut = components["schemas"]["ReviewCheckOut"];
@@ -602,6 +604,13 @@ function FindingBlock({ finding, submissionId, studyId }: FindingBlockProps) {
         <SeverityBadge severity={finding.severity} />
         <FindingStatusBadge status={finding.status} />
         <LintBadge flags={lintFlags} />
+        {/* Text + evidence + citation, as an analyst would paste it into an
+            email. Composed at click time so it follows an edit. */}
+        <CopyButton
+          className="ml-auto"
+          title="Copy finding"
+          text={() => findingClipboardText(finding)}
+        />
       </div>
 
       <div>

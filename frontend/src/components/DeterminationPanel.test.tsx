@@ -14,8 +14,9 @@
  *  So the analyst confirmed findings, opened Stage 5, and got an empty form,
  *  which is exactly what was reported.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({ useDetermination: vi.fn() }));
@@ -139,6 +140,74 @@ describe("DeterminationPanel — findings reaching Stage 5", () => {
       expect(
         screen.queryByDisplayValue(/missing the risks associated/i),
       ).not.toBeInTheDocument(),
+    );
+  });
+});
+
+/** SME round two, item 5: "copy paste should be added as a feature."
+ *
+ *  Each of the three outputs an analyst moves out of Stage 5 — the outcome
+ *  line, a stipulation, the letter — gets a button, and what lands on the
+ *  clipboard is plain prose in the form a letter or an email would carry. */
+describe("DeterminationPanel — copy buttons", () => {
+  let writeText: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    mocks.useDetermination.mockReset();
+    writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+  });
+  afterEach(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  });
+
+  it("copies the recorded outcome with its rationale", async () => {
+    renderPanel(
+      state({
+        outcome: "contingent",
+        decided_by: "analyst",
+        decided_at: "2026-09-14T00:00:00Z",
+        rationale: "Consent omits the blood-draw risks.",
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Copy outcome" }));
+    expect(writeText).toHaveBeenCalledWith(
+      "Determination: Contingent (modifications required)\n" +
+        "Rationale: Consent omits the blood-draw risks.",
+    );
+  });
+
+  it("copies one stipulation, numbered and with its citation spelled out", async () => {
+    renderPanel(state());
+    const button = await screen.findByRole("button", { name: "Copy stipulation 2" });
+    await userEvent.click(button);
+    expect(writeText).toHaveBeenCalledWith(
+      "2. Please clarify which team members will obtain consent. (45 CFR 46.111(a)(1))",
+    );
+  });
+
+  it("copies the letter as plain text, not markdown", async () => {
+    renderPanel(
+      state({
+        outcome: "contingent",
+        decided_by: "analyst",
+        decided_at: "2026-09-14T00:00:00Z",
+        letter: {
+          id: "L1",
+          template_id: "contingent",
+          rendered_markdown:
+            "# IRB Determination — Contingent Approval\n\n**Date:** 2026-09-14\n\nDear Dr. Example,",
+          confirmed_at: null,
+          created_at: "2026-09-14T00:00:00Z",
+        },
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Copy letter" }));
+    expect(writeText).toHaveBeenCalledWith(
+      "IRB Determination — Contingent Approval\n\nDate: 2026-09-14\n\nDear Dr. Example,",
     );
   });
 });
