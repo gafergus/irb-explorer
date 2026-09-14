@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import type { components } from "@/api/types.gen";
+import { CopyButton } from "@/components/CopyButton";
 import { LintBadge, LintFlagList, LintMarkedText } from "@/components/LintFlags";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +23,11 @@ import {
   useSetStipulations,
   useSubmitRevision,
 } from "@/hooks/useDetermination";
+import {
+  outcomeClipboardText,
+  plainText,
+  stipulationClipboardText,
+} from "@/lib/clipboardText";
 import { cn } from "@/lib/utils";
 
 type Outcome = "approved" | "contingent" | "deferred" | "disapproved";
@@ -199,7 +205,7 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
             )}
 
             {decided ? (
-              <div className="text-sm">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-muted-foreground">Outcome: </span>
                 <span
                   className={cn(
@@ -209,6 +215,15 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                 >
                   {OUTCOME_LABEL[state.outcome as Outcome] ?? state.outcome}
                 </span>
+                <CopyButton
+                  title="Copy outcome"
+                  text={() =>
+                    outcomeClipboardText(
+                      OUTCOME_LABEL[state.outcome as Outcome] ?? String(state.outcome),
+                      state.rationale,
+                    )
+                  }
+                />
               </div>
             ) : (
               <div className="space-y-4">
@@ -268,6 +283,13 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                             )
                           }
                           className="h-9 w-40 rounded-md border border-border bg-background px-2 font-mono text-xs"
+                        />
+                        <CopyButton
+                          title={`Copy stipulation ${s.seq}`}
+                          disabled={!s.text.trim()}
+                          text={() =>
+                            stipulationClipboardText(s.seq, s.text, s.citation_section_id)
+                          }
                         />
                         <Button type="button" size="sm" variant="ghost" onClick={() => removeStip(i)}>
                           ✕
@@ -330,6 +352,13 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                     >
                       {letter.confirmed_at ? "Issued" : "Draft"}
                     </span>
+                  )}
+                  {letter && (
+                    <CopyButton
+                      title="Copy letter"
+                      label="Copy letter"
+                      text={() => plainText(letter.rendered_markdown)}
+                    />
                   )}
                   {letter && !letter.confirmed_at && (
                     <Button
@@ -402,6 +431,12 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
                           {s.seq}.{" "}
                           <LintMarkedText text={s.text} flags={s.lint_flags ?? []} />
                         </span>
+                        <CopyButton
+                          title={`Copy stipulation ${s.seq}`}
+                          text={() =>
+                            stipulationClipboardText(s.seq, s.text, s.citation_section_id)
+                          }
+                        />
                         {(["adequate", "inadequate"] as const).map((a) => (
                           <button
                             key={a}
