@@ -189,8 +189,9 @@ def install_hint() -> str:
             "it is a one-time download of about 90 MB."
         )
     return (
-        "Branding extraction needs a headless browser. Install it with "
-        "`playwright install chromium`."
+        "Branding extraction needs a headless browser, which is not "
+        "installed. Install it with `playwright install chromium` (run in "
+        "the project's virtualenv), then try again."
     )
 
 

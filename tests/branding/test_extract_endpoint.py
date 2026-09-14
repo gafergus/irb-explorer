@@ -5,36 +5,25 @@ from fastapi.testclient import TestClient
 from app import create_app
 from branding.extractor import RenderResult
 from branding.models import BrandKitCandidates
+from llm_stub import _SeqProvider, make_factory
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
+#: Deliberately NOT the fixture's own `theme-color` (#0066b2). When the two
+#: matched, a stub the gateway never reached (it passed a `client_factory=`
+#: kwarg `call_vision` no longer takes) was indistinguishable from the scraped
+#: fallback, and this test passed on the fallback for as long as the gateway
+#: had been refusing the kwarg.
+_VISION_PRIMARY = "#123456"
 
-class _StubAnthropic:
-    def __init__(self):
-        self.messages = self
-
-    def create(self, **kw):
-        payload = BrandKitCandidates(
-            primary_candidates=["#0066b2"],
-            secondary_candidates=["#1a1a1a"],
-            accent_candidates=["#888888"],
-            heading_font_candidates=[{"family": "Source Sans 3", "source": "google", "weight": 600}],
-            body_font_candidates=[{"family": "Source Sans 3", "source": "google", "weight": 400}],
-            light_dark_intent="light", radius_px=4, rationale="",
-        )
-
-        class _Block:
-            text = payload.model_dump_json()
-
-        class _Usage:
-            input_tokens = 100
-            output_tokens = 40
-
-        class _Response:
-            content = [_Block()]
-            usage = _Usage()
-
-        return _Response()
+_VISION_ANSWER = BrandKitCandidates(
+    primary_candidates=[_VISION_PRIMARY],
+    secondary_candidates=["#1a1a1a"],
+    accent_candidates=["#888888"],
+    heading_font_candidates=[{"family": "Source Sans 3", "source": "google", "weight": 600}],
+    body_font_candidates=[{"family": "Source Sans 3", "source": "google", "weight": 400}],
+    light_dark_intent="light", radius_px=4, rationale="",
+).model_dump_json()
 
 
 def test_extract_endpoint_requires_admin_flag(monkeypatch):
@@ -60,8 +49,13 @@ def test_extract_endpoint_runs_pipeline(monkeypatch):
     # Patch render_page inside the pipeline module (used as default arg).
     monkeypatch.setattr(_pipeline_mod, "render_page", lambda url, **kw: RenderResult(html=html, screenshot_png=png, final_url=url))
 
+    stub = _SeqProvider(default=_VISION_ANSWER)
     real = llm_client.call_vision
-    monkeypatch.setattr(llm_client, "call_vision", lambda **kw: real(client_factory=lambda: _StubAnthropic(), **kw))
+    monkeypatch.setattr(
+        llm_client,
+        "call_vision",
+        lambda **kw: real(provider_factory=make_factory(stub), **kw),
+    )
 
     # Also patch the default in extract_and_score so brand_routes picks it up.
     import web.brand_routes as _routes
@@ -85,4 +79,7 @@ def test_extract_endpoint_runs_pipeline(monkeypatch):
     assert status.status_code == 200
     body = status.json()
     assert body["status"] == "ready"
-    assert body["applied_kit"]["primary"] == "#0066b2"
+    assert len(stub.calls) == 1, "the vision stub was never reached"
+    assert body["raw_kit"]["primary_candidates"] == [_VISION_PRIMARY]
+    # What the wizard reads to decide whether to show the fallback notice.
+    assert body["raw_kit"]["extraction"] == {"status": "ok"}

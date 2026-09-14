@@ -12,7 +12,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-def _browser_msg() -> str:
+#: What Playwright says when the pinned browser build was never downloaded.
+#: Matched on the exception text because it is the one signal that comes
+#: from the process that actually tried to launch, not from a directory scan.
+_NO_EXECUTABLE_MARKER = "Executable doesn't exist"
+
+
+def _browser_msg(exc: BaseException | None = None) -> str:
     """What to tell the analyst, based on what is actually wrong.
 
     The old message was one fixed string for three different failures, and it
@@ -25,16 +31,37 @@ def _browser_msg() -> str:
 
     Now the missing-browser case says so and can be actioned from the wizard;
     anything else is reported as what it is.
+
+    Absence is decided two ways, and either is enough. `browser_is_installed`
+    is a directory check, which is what lets the wizard *offer* the download
+    without launching anything — but a directory check can say yes while
+    Playwright, which knows the exact executable path it wants, says no
+    (SME round two, WP-6: Chromium is an install-time download and the
+    reported symptom was a failure with no message). When the launch error
+    itself says the executable is missing, that wins over the scan.
     """
     from branding.browser_install import browser_is_installed, install_hint
 
-    if not browser_is_installed():
+    if _says_executable_missing(exc) or not browser_is_installed():
         return install_hint()
     return (
         "The headless browser is installed but could not be started. This is "
         "usually a packaging problem rather than anything you can fix from "
         "here — please report it with the application logs."
     )
+
+
+def _says_executable_missing(exc: BaseException | None) -> bool:
+    """True when the launch error, or anything it was raised from, names a
+    missing executable. Walks the cause chain because Playwright's message
+    arrives wrapped at least once by the time it reaches a caller."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if _NO_EXECUTABLE_MARKER in str(exc):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 class BrandingBrowserUnavailable(RuntimeError):
@@ -61,7 +88,7 @@ def render_page(
         from playwright.sync_api import TimeoutError as PlaywrightTimeout
         from playwright.sync_api import sync_playwright
     except Exception as exc:  # noqa: BLE001 - import may fail in a slim build
-        raise BrandingBrowserUnavailable(_browser_msg()) from exc
+        raise BrandingBrowserUnavailable(_browser_msg(exc)) from exc
 
     # Start the driver explicitly so a driver-launch crash (the frozen-app OOM)
     # becomes a clean BrandingBrowserUnavailable rather than an opaque error.
@@ -69,13 +96,13 @@ def render_page(
         pw_mgr = sync_playwright()
         pw = pw_mgr.__enter__()
     except Exception as exc:  # noqa: BLE001 - driver process failed to start
-        raise BrandingBrowserUnavailable(_browser_msg()) from exc
+        raise BrandingBrowserUnavailable(_browser_msg(exc)) from exc
 
     try:
         try:
             browser = pw.chromium.launch()
         except Exception as exc:  # noqa: BLE001 - no browser binary / launch failed
-            raise BrandingBrowserUnavailable(_browser_msg()) from exc
+            raise BrandingBrowserUnavailable(_browser_msg(exc)) from exc
         try:
             context = browser.new_context(viewport={"width": 1280, "height": 800})
             page = context.new_page()
