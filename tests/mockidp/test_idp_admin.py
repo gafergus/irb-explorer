@@ -228,10 +228,14 @@ def test_the_directory_api_has_no_frontend_consumer():
     if not root.is_dir():  # pragma: no cover - frontend absent in some images
         pytest.skip("frontend/src is not present")
 
+    # `api/types.gen.ts` is `openapi-typescript`'s rendering of the WHOLE
+    # OpenAPI document, mock-idp routes included; regenerating it (2026-09-14,
+    # for the queue) is what first made this test see the string. A generated
+    # type is not a consumer — nothing calls a path by having a type for it.
     callers = [
         str(path.relative_to(root))
         for path in root.rglob("*.ts*")
-        if "mock-idp" in path.read_text()
+        if path.name != "types.gen.ts" and "mock-idp" in path.read_text()
     ]
     assert callers == [], (
         "src/api/admin/mockidp.py says it is an operator/curl API with no "

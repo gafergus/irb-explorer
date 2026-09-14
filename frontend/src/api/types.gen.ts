@@ -42,6 +42,137 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Login
+         * @description Start the federated round trip with whichever provider is configured.
+         *
+         *     A provider with no redirect leg answers with 501 and a sentence naming
+         *     what is unconfigured. It used to be an uncaught `NotImplementedError`,
+         *     which is a 500 on the login page of a fresh install — the worst possible
+         *     place to say nothing at all.
+         */
+        get: operations["login_api_auth_login_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Callback
+         * @description Finish it: claims in, a signed-in session out.
+         *
+         *     Every failure the provider can see — a state that does not match, a code
+         *     already spent, no code at all — surfaces as 401 from ``complete_login``.
+         *
+         *     **This route is unauthenticated and provider-agnostic**, so what it does
+         *     is entirely the active provider's answer to one question: who is this
+         *     request from? Each of the three answers differently. `mock` is covered by
+         *     `tests/mockidp/test_oidc_roundtrip.py`; the other two, which had no
+         *     coverage at all until 2026-09-04, by
+         *     `tests/auth/test_callback_providers.py`:
+         *
+         *     - ``mock`` — spends a one-time authorization code. The real round trip.
+         *     - ``oidc`` — validates the ``Authorization: Bearer`` token and exchanges
+         *       it for a browser session. Legitimate: the token proves the identity as
+         *       completely as a code does, and this is how a browser client of a
+         *       bearer-only integration gets a cookie. An absent or invalid token is
+         *       401, never a session.
+         *     - ``local`` — **501**, because there is no round trip to finish. It used
+         *       to accept the caller's existing ``irb_session`` cookie and mint a fresh
+         *       one from it, which turned an unauthenticated endpoint into unlimited
+         *       session renewal without re-authentication (and re-ran
+         *       ``maybe_grant_bootstrap_admin`` on every call). See
+         *       `auth/providers/local_provider.py` for the full note. ``local`` is the
+         *       fallback for an install that has configured nothing, so that was the
+         *       default deployment's behaviour, not an exotic one.
+         *
+         *       **Renewal itself was wanted; this route was never the way to do it.**
+         *       It is back as ``POST /api/auth/session/renew`` — authenticated, on the
+         *       session row, sliding rather than minting. This leg stays 501: it is the
+         *       OIDC redirect handler, and ``local`` has no OIDC dance to finish.
+         *
+         *     A provider that raises ``NotImplementedError`` here gets the same 501 and
+         *     the same operator-facing sentence ``/login`` gives, via
+         *     ``_no_federated_flow``.
+         */
+        get: operations["callback_api_auth_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Provider Info
+         * @description Name the door. A demo that cannot say which provider it is running is
+         *     a demo that can silently exercise a different path from what ships.
+         */
+        get: operations["provider_info_api_auth_provider_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Setup
+         * @description Create the first admin twice over, then get out of the way for good.
+         *
+         *     Twice over on purpose: an `idp_users` row in the mock directory AND a
+         *     `users` row in the app, sharing one subject id. The app row is what
+         *     carries `irb_review:admin`; the directory row is what lets that person
+         *     sign in. So even the first admin walks the real OIDC dance from their very
+         *     first login, and the demo rehearses the flow that ships instead of a
+         *     shortcut around it.
+         *
+         *     **404, not 403, once any user exists** — and 404 forever after. A standing
+         *     admin-creation endpoint on a deployed system is a way in, and 403 would
+         *     still confirm the endpoint is there to be found.
+         */
+        post: operations["setup_api_auth_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/local/login": {
         parameters: {
             query?: never;
@@ -56,6 +187,53 @@ export interface paths {
          * @description Username/password sign-in for AUTH_MODE=local (the desktop app).
          */
         post: operations["local_login_api_auth_local_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/session/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew Session
+         * @description Extend the session the caller is already signed in with.
+         *
+         *     Three properties, and each is one of the things the old callback-shaped
+         *     renewal did not have:
+         *
+         *     - **It is authenticated.** `get_current_user` runs first, so an anonymous
+         *       caller never reaches the row.
+         *     - **It extends, it does not resurrect.** `local_auth.renew_session`
+         *       re-checks `revoked_at` and `expires_at` under `live_session`, the same
+         *       definition the request-time lookup uses. A revoked or expired session
+         *       answers 401 and stays dead — logout has to mean logout, and a 30-day
+         *       expiry has to actually arrive for someone who stops using the app.
+         *     - **It has a threshold.** `SESSION_RENEW_WITHIN` (7 of the 30 days) means
+         *       the row and the audit event are written at most once every 23 days of
+         *       continuous use, not once per call.
+         *
+         *     The extension and the event that records it commit together, in one
+         *     transaction: `local_auth.renew_session` flushes the new `expires_at` and
+         *     leaves the commit here, after `record_event` has queued its row. It used
+         *     to commit inside `renew_session`, which meant a failed audit write left a
+         *     session extended by 30 days with nothing in the trail saying so — an
+         *     unaudited renewal being precisely the thing this route exists to make
+         *     impossible.
+         *
+         *     Requires the cookie specifically. A bearer-token client holds no
+         *     `user_sessions` row at all — its lifetime is its IdP's to manage, not
+         *     this application's — so there is nothing here for it to renew, and 400
+         *     says that rather than pretending to succeed.
+         */
+        post: operations["renew_session_api_auth_session_renew_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -79,52 +257,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/documents/removed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Removed
-         * @description Every removed document, newest removal first.
-         */
-        get: operations["list_removed_api_admin_documents_removed_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/documents/{document_id}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Restore
-         * @description Put a removed document back on its study.
-         *
-         *     The restored document re-enters the submission text and the required-docs
-         *     check. It does NOT re-run anything: a review that ran without this
-         *     document still ran without it, and silently changing the inputs under a
-         *     completed review would make the record say something that never happened.
-         *     Re-running is the analyst's decision, taken in the open.
-         */
-        post: operations["restore_api_admin_documents__document_id__restore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/settings/auth": {
         parameters: {
             query?: never;
@@ -132,9 +264,29 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Auth Settings */
+        /**
+         * Get Auth Settings
+         * @description Read is install-wide; only *changing* `group_map` is module-gated.
+         *
+         *     Seeing which directory groups mean what grants nobody anything, and an
+         *     admin who cannot see the current map cannot round-trip the form to edit
+         *     the issuer beside it.
+         */
         get: operations["get_auth_settings_api_admin_settings_auth_get"];
-        /** Put Auth Settings */
+        /**
+         * Put Auth Settings
+         * @description Write the auth group, behind two gates that both have to pass.
+         *
+         *     `_authorize_identity_change` asks for the system tier for the fields that
+         *     decide who someone is; `_authorize_group_map_change` asks for admin of
+         *     each module whose roles the map hands out. Neither implies the other —
+         *     see this module's docstring — and both run, in that order, so the broader
+         *     refusal is the one a caller sees first.
+         *
+         *     Nothing is written if either refuses: both checks run before `set_group`,
+         *     so a request mixing something the caller may change with something they
+         *     may not is refused whole rather than half-applied.
+         */
         put: operations["put_auth_settings_api_admin_settings_auth_put"];
         post?: never;
         delete?: never;
@@ -255,40 +407,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/admin/users": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Users */
-        get: operations["list_users_api_admin_users_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/users/{user_id}/role": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Patch Role */
-        patch: operations["patch_role_api_admin_users__user_id__role_patch"];
         trace?: never;
     };
     "/api/admin/retention/sweep": {
@@ -511,6 +629,436 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/modules/{module_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enable Module
+         * @description Run the module's migrations, then switch it on. 422 if either refuses.
+         *
+         *     `activate` raises `ValueError` for a module with no code (the container
+         *     operator who enabled Consent before deploying the image carrying it, and
+         *     the administrator re-enabling a pack they uninstalled) and for a downgrade;
+         *     `ModuleMigrationError` when the module's chain will not apply. All are the
+         *     request being wrong about the world rather than a missing resource, and all
+         *     are 422 carrying the reason verbatim — see `_activate_or_422`.
+         */
+        post: operations["enable_module_api_admin_modules__module_id__enable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/modules/{module_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disable Module
+         * @description Switch the module off. Touches no schema — its tables stay.
+         *
+         *     Disabling is not retention: the data a determination relied on is still
+         *     what explains it, and a module switched back on must find its records where
+         *     it left them.
+         */
+        post: operations["disable_module_api_admin_modules__module_id__disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/modules/{module_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Uninstall Module
+         * @description Switch the module off and take its code away. Its tables stay.
+         *
+         *     This used to answer 409 for a module whose code ships inside the release,
+         *     on the grounds that "uninstalled" would be reporting a removal that did not
+         *     happen. The refusal was the wrong half of a true observation: what the
+         *     administrator asked for is "stop running this", and that is exactly what
+         *     happens now — the module leaves discovery, nothing mounts, its endpoints
+         *     404, and the screen says "not installed". Whether the bytes are still in
+         *     the release is our detail, not theirs. See `activation.uninstall`.
+         */
+        delete: operations["uninstall_module_api_admin_modules__module_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/modules/{module_id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Module From Url
+         * @description Download this module's pack from the catalog and switch it on.
+         *
+         *     Synchronous, unlike the ML-pack equivalent, and for a reason: an ML pack
+         *     runs to hundreds of megabytes and needs a progress bar, while a module pack
+         *     is source code. What matters more here is that the administrator sees the
+         *     outcome of the migration that follows the download, rather than a 202 and a
+         *     card that later says "error".
+         *
+         *     Refused without a pinned checksum — `modules/pack.py` is where that lives,
+         *     and the refusal is an `ArchiveError` and therefore a 422.
+         */
+        post: operations["install_module_from_url_api_admin_modules__module_id__install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/modules/{module_id}/install-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Module From File
+         * @description Install from an archive the administrator already has — the offline path.
+         *
+         *     The one place an unpinned pack is allowed, and only because there is no
+         *     network in it to intercept: somebody carried this file to this machine. If
+         *     the catalog DOES pin a checksum it is still verified, because an archive
+         *     that disagrees with the published one is worth refusing whichever door it
+         *     came through.
+         */
+        post: operations["install_module_from_file_api_admin_modules__module_id__install_file_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/modules/catalog/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Module Catalog
+         * @description Re-read the vendor's catalog, so a new module can be offered without a
+         *     release. Validated before it replaces the cached copy — see
+         *     `modules/catalog.py`. 422 when this install has no catalog URL at all,
+         *     which is the air-gapped case and not an error worth a 500.
+         */
+        post: operations["refresh_module_catalog_api_admin_modules_catalog_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/vendor/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Grant Vendor Access
+         * @description Create the row that IS the privilege. No boolean to drift from it.
+         */
+        post: operations["grant_vendor_access_api_admin_vendor_grant_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/vendor/revoke/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Vendor Access
+         * @description Take it back now, not at the vendor's next login.
+         *
+         *     `active_grant` is queried per request rather than cached into the session,
+         *     so this takes effect on the vendor's very next call — including one made
+         *     from a page they already have open.
+         *
+         *     Idempotent: revoking an already-revoked grant returns the same 200 and
+         *     the same (unchanged) `revoked_at`, and writes no second audit event. The
+         *     row is the only place `revoked_at` is set, so re-checking it here is
+         *     what keeps a retried or double-clicked revoke from minting a duplicate
+         *     `auth.superadmin_revoked` entry describing one revocation as two.
+         */
+        post: operations["revoke_vendor_access_api_admin_vendor_revoke__grant_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/vendor/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Vendor Grants
+         * @description Every grant ever made, live or not.
+         *
+         *     Expired and revoked rows stay in the list on purpose: "who has vendor
+         *     access" and "who has had it" are both questions an institution asks, and
+         *     only the second one survives the grant expiring.
+         */
+        get: operations["list_vendor_grants_api_admin_vendor_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/system-admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List System Admins
+         * @description Everyone holding the install-wide tier, oldest grant first.
+         *
+         *     Ordered by `granted_at` so the founding administrator — the one first-run
+         *     setup created, whose `granted_by` is null — reads first rather than
+         *     wherever the row happens to land.
+         */
+        get: operations["list_system_admins_api_admin_system_admins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/system-admins/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put System Admin
+         * @description Make this person a system administrator.
+         *
+         *     Idempotent, and silent about it: `grant_system_admin` returns the
+         *     existing row unchanged and writes no second audit event, so re-asserting
+         *     a grant does not rewrite who made it or when. 404 for a user id that does
+         *     not exist — the same answer `put_module_role` gives, and for the same
+         *     reason: there is nothing to grant to.
+         */
+        put: operations["put_system_admin_api_admin_system_admins__user_id__put"];
+        post?: never;
+        /**
+         * Delete System Admin
+         * @description Take the install-wide tier away. Module roles are untouched.
+         *
+         *     409, not 403, when this would remove the last system administrator: the
+         *     caller has every right to make this change and would in a moment where
+         *     somebody else held the tier too. What is wrong is the resulting state,
+         *     not the request — the same distinction `put_module_role` draws for
+         *     `LastAdminError`, and the same commit-anyway handling, because
+         *     `revoke_system_admin` has already queued the refusal's own audit event on
+         *     this session and a refused attempt to remove the last administrator is
+         *     exactly what a security reviewer came to read.
+         *
+         *     That refusal applies to `current_user` removing themselves, which is the
+         *     case it is really for: a departing administrator's instinct is to hand
+         *     the keys over by dropping their own row, and doing it in the wrong order
+         *     locks the institution out of its own install.
+         */
+        delete: operations["delete_system_admin_api_admin_system_admins__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mock-idp/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Directory Users */
+        get: operations["list_directory_users_api_admin_mock_idp_users_get"];
+        put?: never;
+        /**
+         * Add Directory User
+         * @description Add a person to the directory. This is the only thing it does --
+         *     see the module docstring for what it deliberately does NOT do.
+         */
+        post: operations["add_directory_user_api_admin_mock_idp_users_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mock-idp/users/{subject_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Directory User */
+        delete: operations["remove_directory_user_api_admin_mock_idp_users__subject_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Users */
+        get: operations["list_users_api_admin_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Role
+         * @description Refuses. `users.role` no longer controls anything.
+         *
+         *     This endpoint used to be how access was granted and taken away. Since
+         *     roles became per-module (`user_module_roles`), writing `users.role` would
+         *     change a column nothing reads: an admin demoting a colleague would watch
+         *     the row flip while that person kept every one of their grants. A revoke
+         *     control that appears to work and does not is worse than none, so this
+         *     refuses in the open until the per-module grant surface exists to replace
+         *     it.
+         *
+         *     501 rather than 404 or 405: the endpoint is not gone and the request is
+         *     not malformed — the server has simply stopped implementing it. That is
+         *     the one status that says "come back later" instead of "you asked wrong".
+         */
+        patch: operations["patch_role_api_admin_users__user_id__role_patch"];
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/modules/{module}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Module Role
+         * @description Grant, or change, this person's role in one module.
+         *
+         *     Goes through `grant_module_role` rather than writing `user_module_roles`
+         *     here: the upsert (one role per person per module), the audit event, the
+         *     `source` provenance, and — as of this fix — the last-admin lockout guard
+         *     all live there, and none of their absences would fail a test that only
+         *     checked the role landed. The guard lives below this route on purpose: a
+         *     federated login calls `grant_module_role` too, with no route in the
+         *     loop at all, and the invariant has to hold there or not at all.
+         *
+         *     409, not 403, on `LastAdminError`: the caller has the right to make this
+         *     change, and would in a moment where somebody else held admin too — what
+         *     is wrong is the resulting state, not the request.
+         */
+        put: operations["put_module_role_api_admin_users__user_id__modules__module__put"];
+        post?: never;
+        /**
+         * Delete Module Role
+         * @description Take the role away, for real.
+         *
+         *     Goes through `revoke_module_role` — the row is deleted rather than
+         *     flagged there, because the row IS the access and a revocation that
+         *     leaves it behind is the failure `patch_role` refused to commit — which
+         *     is also where the last-admin guard and the `auth.module_role_revoked`
+         *     audit event (naming who lost access AND, since this fix, who took it
+         *     away) live. See `put_module_role` for why the guard is not here.
+         */
+        delete: operations["delete_module_role_api_admin_users__user_id__modules__module__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/audit/events": {
         parameters: {
             query?: never;
@@ -555,7 +1103,19 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Facets */
+        /**
+         * Facets
+         * @description The filter dropdowns — read off the SAME query the rows come from.
+         *
+         *     This used to select `distinct(event_type)` and `distinct(user_id)` from
+         *     the whole table, and scoping the rows while leaving these global would
+         *     have been a leak with the payloads removed: a Consent-only admin would be
+         *     handed every event type IRB Review emits and the email address of every
+         *     analyst working there. The facts about who does what, minus the content.
+         *
+         *     Taking `_Filter` also means the dropdowns narrow with the current filter,
+         *     which is what an analyst expects of a facet list anyway.
+         */
         get: operations["facets_api_admin_audit_facets_get"];
         put?: never;
         post?: never;
@@ -619,15 +1179,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/learning/status": {
+    "/api/admin/modules": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Status */
-        get: operations["status__api_admin_learning_status_get"];
+        /**
+         * List Modules
+         * @description Every module that exists, whether or not this institution has it.
+         *
+         *     The union of the `Module` enum and the catalog, deliberately, and each half
+         *     covers a gap in the other. Without the enum, a module with code and no
+         *     catalog entry would vanish from the screen — which is what "off" looks
+         *     like too, and telling those apart is what this screen is for. Without the
+         *     catalog, a module the institution has not bought would never appear, and
+         *     they would have no way to learn it exists.
+         */
+        get: operations["list_modules_api_admin_modules_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -636,25 +1206,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/learning/candidates": {
+    "/api/modules": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Candidates */
-        get: operations["list_candidates_api_admin_learning_candidates_get"];
+        /**
+         * List Modules
+         * @description The active modules this caller holds a role in, with their nav.
+         */
+        get: operations["list_modules_api_modules_get"];
         put?: never;
-        /** Post Candidate */
-        post: operations["post_candidate_api_admin_learning_candidates_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/admin/learning/candidates/{candidate_id}/approve": {
+    "/api/brand/assets/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Asset */
+        get: operations["get_asset_api_brand_assets__sha256__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brand/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Active Brand */
+        get: operations["get_active_brand_api_brand_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Browser Status
+         * @description Whether branding extraction has the headless browser it needs.
+         *
+         *     The wizard calls this before offering the URL field, so an analyst learns
+         *     a 90 MB download is pending BEFORE typing their institution's address and
+         *     pressing a button that fails.
+         */
+        get: operations["get_browser_status_api_admin_brand_browser_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/browser/install": {
         parameters: {
             query?: never;
             header?: never;
@@ -664,19 +1294,22 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve
-         * @description Approve a candidate. Runs the PHI gate and REPLACES the stored text
-         *     with the de-identified version — what the analyst typed is not what gets
-         *     promoted. A 422 means the text could not be cleared; rewrite and retry.
+         * Post Browser Install
+         * @description Download the headless browser. Idempotent; safe to retry.
+         *
+         *     Synchronous on purpose. It is a one-time setup step an analyst is sitting
+         *     in front of, and a background task would need progress plumbing to tell
+         *     them anything useful — whereas a request that returns when it is done
+         *     tells them exactly that.
          */
-        post: operations["approve_api_admin_learning_candidates__candidate_id__approve_post"];
+        post: operations["post_browser_install_api_admin_brand_browser_install_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/admin/learning/candidates/{candidate_id}/reject": {
+    "/api/admin/brand/extract": {
         parameters: {
             query?: never;
             header?: never;
@@ -685,50 +1318,23 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject */
-        post: operations["reject_api_admin_learning_candidates__candidate_id__reject_post"];
+        /** Post Extract */
+        post: operations["post_extract_api_admin_brand_extract_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/admin/learning/sets": {
+    "/api/admin/brand/extract/{version_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Sets */
-        get: operations["list_sets_api_admin_learning_sets_get"];
-        put?: never;
-        /**
-         * Publish
-         * @description Freeze approved candidates into the block injected at prompt time.
-         */
-        post: operations["publish_api_admin_learning_sets_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/learning/sets/{check_id}/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Preview
-         * @description The exact text this check is currently given, and its identifiers.
-         *
-         *     Same purpose as the KB search preview: a reviewer can read what the model
-         *     actually receives rather than trusting that publishing did the right thing.
-         */
-        get: operations["preview_api_admin_learning_sets__check_id__preview_get"];
+        /** Get Extract Status */
+        get: operations["get_extract_status_api_admin_brand_extract__version_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -737,53 +1343,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/kb/documents": {
+    "/api/admin/brand/version/{version_id}/confirm": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Documents */
-        get: operations["list_documents_api_admin_kb_documents_get"];
+        get?: never;
         put?: never;
-        /**
-         * Upload Document
-         * @description Accept an institution document and ingest it in the background.
-         *
-         *     Every kind goes through the same parse + de-identification path. The kind
-         *     is descriptive, not a permission — see kb/ingest.py for why there is no
-         *     "SOPs aren't PHI" shortcut.
-         *
-         *     One kind is refused outright: past determinations. SME ask 6.2, 2026-08-15:
-         *     "The system will have no knowledge of prior determinations."
-         */
-        post: operations["upload_document_api_admin_kb_documents_post"];
+        /** Post Confirm */
+        post: operations["post_confirm_api_admin_brand_version__version_id__confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/admin/kb/documents/{document_id}": {
+    "/api/admin/brand/versions": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Document */
-        get: operations["get_document_api_admin_kb_documents__document_id__get"];
+        /** List Versions */
+        get: operations["list_versions_api_admin_brand_versions_get"];
         put?: never;
         post?: never;
-        /** Delete Document */
-        delete: operations["delete_document_api_admin_kb_documents__document_id__delete"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/admin/kb/documents/{document_id}/supersede": {
+    "/api/admin/brand/rollback/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Rollback */
+        post: operations["post_rollback_api_admin_brand_rollback__version_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brand/deactivate": {
         parameters: {
             query?: never;
             header?: never;
@@ -793,41 +1404,19 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Supersede Document
-         * @description Mark a document replaced by a newer one.
-         *
-         *     Supersede rather than delete: a determination made under the old SOP is
-         *     still correctly explained by it, and ``llm_calls.kb_chunks_referenced``
-         *     pins content hashes so past calls stay provable.
+         * Post Deactivate
+         * @description Clear the active brand pointer so the app falls back to its default
+         *     (un-branded) theme. Versions are kept, so the analyst can re-apply one
+         *     later via rollback. Idempotent when already on the default.
          */
-        post: operations["supersede_document_api_admin_kb_documents__document_id__supersede_post"];
+        post: operations["post_deactivate_api_admin_brand_deactivate_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/admin/kb/reindex": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Reindex
-         * @description Embed every chunk still missing a vector — e.g. after installing the pack.
-         */
-        post: operations["reindex_api_admin_kb_reindex_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/kb/capability": {
+    "/api/onboarding/status": {
         parameters: {
             query?: never;
             header?: never;
@@ -835,10 +1424,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Capability
-         * @description Whether retrieval can return anything, and how much is indexed.
+         * Status
+         * @description The checklist, derived fresh. Never cached, never stored.
          */
-        get: operations["capability_api_admin_kb_capability_get"];
+        get: operations["status_api_onboarding_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -847,21 +1436,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/kb/search": {
+    "/api/docs": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Search
-         * @description Preview retrieval: exactly what a check would be given for this query.
-         *
-         *     Runs against the ``review`` stage settings, which is what an admin is
-         *     actually asking about.
-         */
-        get: operations["search_api_admin_kb_search_get"];
+        /** List Docs */
+        get: operations["list_docs_api_docs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -870,15 +1453,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/llm-calls/{llm_call_id}/context": {
+    "/api/docs/{slug}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Call Context */
-        get: operations["call_context_api_admin_llm_calls__llm_call_id__context_get"];
+        /** Get Doc */
+        get: operations["get_doc_api_docs__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consent/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status
+         * @description What the module is, and how finished it is. Deliberately not a feature.
+         *
+         *     `state` reports `shell` rather than anything about consent documents,
+         *     because no product decision about them has been taken: drafting,
+         *     contactability auditing and non-compliance all wait for documents that have
+         *     not arrived, and anything asserted here would later read as a requirement
+         *     somebody has to honour.
+         */
+        get: operations["status_api_consent_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -896,6 +1505,219 @@ export interface paths {
         };
         /** Get Submission */
         get: operations["get_submission_api_submissions__submission_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Studies
+         * @description The studies list. ``archived=true`` returns the archive instead.
+         *
+         *     The two sets are disjoint, deliberately: an archived study is out of the
+         *     way, and a list that showed both would defeat the point of archiving it.
+         */
+        get: operations["list_studies_api_studies_get"];
+        put?: never;
+        /** Create Study */
+        post: operations["create_study_api_studies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive Study
+         * @description Hide a study from the list. Reversible; changes nothing else.
+         *
+         *     NOT the same as closing it. Closing anchors the retention clock (SME ask
+         *     G4) and eventually purges documents; archiving is housekeeping and touches
+         *     no stage, determination or clock. Idempotent — archiving an archived study
+         *     is a no-op rather than an error, because the button may be clicked twice.
+         */
+        post: operations["archive_study_api_studies__study_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unarchive Study
+         * @description Return an archived study to the list. Idempotent.
+         */
+        post: operations["unarchive_study_api_studies__study_id__unarchive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Study */
+        get: operations["get_study_api_studies__study_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Study */
+        patch: operations["patch_study_api_studies__study_id__patch"];
+        trace?: never;
+    };
+    "/api/studies/{study_id}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach Document To Study */
+        post: operations["attach_document_to_study_api_studies__study_id__documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}/documents/{document_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Document
+         * @description Take a document off the study without destroying it.
+         *
+         *     There was no way to remove a misfiled upload, a superseded consent form,
+         *     or a document attached to the wrong study — it stayed, and stayed in front
+         *     of the model.
+         *
+         *     Deletion is not the answer. A document that was in front of the model when
+         *     a finding was made is part of why that finding says what it says, and an
+         *     audit trail whose evidence can be made to disappear is not an audit trail.
+         *     So the row and the bytes both stay, an admin keeps seeing them, and an
+         *     admin can put the document back.
+         *
+         *     What removal changes is what the product reads: the document leaves the
+         *     submission text, the required-docs check, and the analyst's view. Those
+         *     have to move together — a document that still counted as present while
+         *     the model could no longer read it would let a review claim coverage from
+         *     something nobody can see.
+         *
+         *     Unlike upload, this is not restricted to DRAFT studies: the reason to
+         *     remove a document usually surfaces *during* review, which is exactly when
+         *     the study is no longer draft.
+         */
+        post: operations["remove_document_api_studies__study_id__documents__document_id__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Study
+         * @description Close a study — this starts the OHRP retention clock.
+         *
+         *     Per SME answer G4 (2026-06-08), IRB records are retained for 3 years
+         *     after the study closes (45 CFR 46.115(b)); `closed_at` is the anchor
+         *     the retention sweeper measures its post-closure windows from.
+         *
+         *     DRAFT studies are closable by design — a study may be abandoned before
+         *     any submission; closure starts its retention clock.  Only CLOSED is
+         *     rejected (409); DRAFT and ACTIVE both transition to CLOSED.
+         *
+         *     Reopening a closed study is deliberately out of scope: closure starts
+         *     the retention clock, and reopening would need policy decisions about
+         *     whether the clock restarts, pauses, or voids.
+         */
+        post: operations["close_study_api_studies__study_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit For Review */
+        post: operations["submit_for_review_api_studies__study_id__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studies/{study_id}/documents/{document_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Study Document
+         * @description Return one of a study's documents as a file.
+         */
+        get: operations["download_study_document_api_studies__study_id__documents__document_id__download_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -961,7 +1783,8 @@ export interface paths {
          * @description Record the analyst's HITL decision on one gate.
          *
          *     `user_id` on the audit events is the analyst's email (human-readable
-         *     actor string); `user_id_fk` is the `users.id` FK stored on the check
+         *     actor string); `user_id_fk` is the `users.id` stored, with the analyst's
+         *     name, on the check
          *     row. The decisions module only flushes — this endpoint commits.
          */
         post: operations["decide_jurisdictional_gate_api_submissions__submission_id__jurisdictional__gate__decision_post"];
@@ -1028,7 +1851,8 @@ export interface paths {
          * @description Record the analyst's HITL decision on the triage classification.
          *
          *     `user_id` on the audit events is the analyst's email (human-readable
-         *     actor string); `user_id_fk` is the `users.id` FK stored on the
+         *     actor string); `user_id_fk` is the `users.id` stored, with the analyst's
+         *     name, on the
          *     classification row. The decisions module only flushes — this endpoint
          *     commits.
          */
@@ -1099,7 +1923,7 @@ export interface paths {
          * @description Record the analyst's HITL disposition on one Stage 4 finding.
          *
          *     `user_id` on the audit events is the analyst's email; `user_id_fk` is the
-         *     `users.id` FK stored on the finding row. The decisions module only flushes
+         *     `users.id` stored (with the analyst's name) on the finding row. The decisions module only flushes
          *     — this endpoint commits (which also persists any review-stage completion
          *     triggered by dispositioning the last finding).
          */
@@ -1449,7 +2273,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/studies": {
+    "/api/queue/mine": {
         parameters: {
             query?: never;
             header?: never;
@@ -1457,207 +2281,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Studies
-         * @description The studies list. ``archived=true`` returns the archive instead.
-         *
-         *     The two sets are disjoint, deliberately: an archived study is out of the
-         *     way, and a list that showed both would defeat the point of archiving it.
+         * My Queue
+         * @description The caller's own rows, oldest first.
          */
-        get: operations["list_studies_api_studies_get"];
-        put?: never;
-        /** Create Study */
-        post: operations["create_study_api_studies_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/studies/{study_id}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Archive Study
-         * @description Hide a study from the list. Reversible; changes nothing else.
-         *
-         *     NOT the same as closing it. Closing anchors the retention clock (SME ask
-         *     G4) and eventually purges documents; archiving is housekeeping and touches
-         *     no stage, determination or clock. Idempotent — archiving an archived study
-         *     is a no-op rather than an error, because the button may be clicked twice.
-         */
-        post: operations["archive_study_api_studies__study_id__archive_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/studies/{study_id}/unarchive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Unarchive Study
-         * @description Return an archived study to the list. Idempotent.
-         */
-        post: operations["unarchive_study_api_studies__study_id__unarchive_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/studies/{study_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Study */
-        get: operations["get_study_api_studies__study_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Patch Study */
-        patch: operations["patch_study_api_studies__study_id__patch"];
-        trace?: never;
-    };
-    "/api/studies/{study_id}/documents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Attach Document To Study */
-        post: operations["attach_document_to_study_api_studies__study_id__documents_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/studies/{study_id}/documents/{document_id}/remove": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Remove Document
-         * @description Take a document off the study without destroying it.
-         *
-         *     There was no way to remove a misfiled upload, a superseded consent form,
-         *     or a document attached to the wrong study — it stayed, and stayed in front
-         *     of the model.
-         *
-         *     Deletion is not the answer. A document that was in front of the model when
-         *     a finding was made is part of why that finding says what it says, and an
-         *     audit trail whose evidence can be made to disappear is not an audit trail.
-         *     So the row and the bytes both stay, an admin keeps seeing them, and an
-         *     admin can put the document back.
-         *
-         *     What removal changes is what the product reads: the document leaves the
-         *     submission text, the required-docs check, and the analyst's view. Those
-         *     have to move together — a document that still counted as present while
-         *     the model could no longer read it would let a review claim coverage from
-         *     something nobody can see.
-         *
-         *     Unlike upload, this is not restricted to DRAFT studies: the reason to
-         *     remove a document usually surfaces *during* review, which is exactly when
-         *     the study is no longer draft.
-         */
-        post: operations["remove_document_api_studies__study_id__documents__document_id__remove_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/studies/{study_id}/close": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Close Study
-         * @description Close a study — this starts the OHRP retention clock.
-         *
-         *     Per SME answer G4 (2026-06-08), IRB records are retained for 3 years
-         *     after the study closes (45 CFR 46.115(b)); `closed_at` is the anchor
-         *     the retention sweeper measures its post-closure windows from.
-         *
-         *     DRAFT studies are closable by design — a study may be abandoned before
-         *     any submission; closure starts its retention clock.  Only CLOSED is
-         *     rejected (409); DRAFT and ACTIVE both transition to CLOSED.
-         *
-         *     Reopening a closed study is deliberately out of scope: closure starts
-         *     the retention clock, and reopening would need policy decisions about
-         *     whether the clock restarts, pauses, or voids.
-         */
-        post: operations["close_study_api_studies__study_id__close_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/studies/{study_id}/submit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Submit For Review */
-        post: operations["submit_for_review_api_studies__study_id__submit_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/brand/browser": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Browser Status
-         * @description Whether branding extraction has the headless browser it needs.
-         *
-         *     The wizard calls this before offering the URL field, so an analyst learns
-         *     a 90 MB download is pending BEFORE typing their institution's address and
-         *     pressing a button that fails.
-         */
-        get: operations["get_browser_status_api_admin_brand_browser_get"];
+        get: operations["my_queue_api_queue_mine_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1666,57 +2293,21 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/brand/browser/install": {
+    "/api/queue/unassigned": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
         /**
-         * Post Browser Install
-         * @description Download the headless browser. Idempotent; safe to retry.
+         * Unassigned Queue
+         * @description The pool nobody holds — what an analyst may claim from, oldest first.
          *
-         *     Synchronous on purpose. It is a one-time setup step an analyst is sitting
-         *     in front of, and a background task would need progress plumbing to tell
-         *     them anything useful — whereas a request that returns when it is done
-         *     tells them exactly that.
+         *     A member surface rather than an admin one on purpose: self-claim
+         *     (decision D3) is only possible if an analyst can see what is unclaimed.
          */
-        post: operations["post_browser_install_api_admin_brand_browser_install_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/brand/extract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Extract */
-        post: operations["post_extract_api_admin_brand_extract_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/brand/extract/{version_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Extract Status */
-        get: operations["get_extract_status_api_admin_brand_extract__version_id__get"];
+        get: operations["unassigned_queue_api_queue_unassigned_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1725,7 +2316,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/brand/version/{version_id}/confirm": {
+    "/api/submissions/{submission_id}/assignee": {
         parameters: {
             query?: never;
             header?: never;
@@ -1733,67 +2324,70 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
-        /** Post Confirm */
-        post: operations["post_confirm_api_admin_brand_version__version_id__confirm_post"];
-        delete?: never;
+        /**
+         * Put Assignee
+         * @description Assign (admin) or claim (analyst, self, unassigned only).
+         */
+        put: operations["put_assignee_api_submissions__submission_id__assignee_put"];
+        post?: never;
+        /**
+         * Delete Assignee
+         * @description Clear the assignee. Administrators only: putting work back into the
+         *     unassigned pool is a staffing decision, not an analyst's.
+         */
+        delete: operations["delete_assignee_api_submissions__submission_id__assignee_delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/brand/assets/{sha256}": {
+    "/api/admin/kb/documents": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Asset */
-        get: operations["get_asset_api_brand_assets__sha256__get"];
+        /** List Documents */
+        get: operations["list_documents_api_admin_kb_documents_get"];
+        put?: never;
+        /**
+         * Upload Document
+         * @description Accept an institution document and ingest it in the background.
+         *
+         *     Every kind goes through the same parse + de-identification path. The kind
+         *     is descriptive, not a permission — see kb/ingest.py for why there is no
+         *     "SOPs aren't PHI" shortcut.
+         *
+         *     One kind is refused outright: past determinations. SME ask 6.2, 2026-08-15:
+         *     "The system will have no knowledge of prior determinations."
+         */
+        post: operations["upload_document_api_admin_kb_documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Document */
+        get: operations["get_document_api_admin_kb_documents__document_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Document */
+        delete: operations["delete_document_api_admin_kb_documents__document_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/admin/brand/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Versions */
-        get: operations["list_versions_api_admin_brand_versions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/brand/rollback/{version_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Rollback */
-        post: operations["post_rollback_api_admin_brand_rollback__version_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/brand/deactivate": {
+    "/api/admin/kb/documents/{document_id}/supersede": {
         parameters: {
             query?: never;
             header?: never;
@@ -1803,36 +2397,41 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Post Deactivate
-         * @description Clear the active brand pointer so the app falls back to its default
-         *     (un-branded) theme. Versions are kept, so the analyst can re-apply one
-         *     later via rollback. Idempotent when already on the default.
+         * Supersede Document
+         * @description Mark a document replaced by a newer one.
+         *
+         *     Supersede rather than delete: a determination made under the old SOP is
+         *     still correctly explained by it, and ``llm_calls.kb_chunks_referenced``
+         *     pins content hashes so past calls stay provable.
          */
-        post: operations["post_deactivate_api_admin_brand_deactivate_post"];
+        post: operations["supersede_document_api_admin_kb_documents__document_id__supersede_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/brand/active": {
+    "/api/admin/kb/reindex": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Active Brand */
-        get: operations["get_active_brand_api_brand_active_get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /**
+         * Reindex
+         * @description Embed every chunk still missing a vector — e.g. after installing the pack.
+         */
+        post: operations["reindex_api_admin_kb_reindex_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/onboarding/status": {
+    "/api/admin/kb/capability": {
         parameters: {
             query?: never;
             header?: never;
@@ -1840,10 +2439,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Status
-         * @description The checklist, derived fresh. Never cached, never stored.
+         * Capability
+         * @description Whether retrieval can return anything, and how much is indexed.
          */
-        get: operations["status_api_onboarding_status_get"];
+        get: operations["capability_api_admin_kb_capability_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1852,15 +2451,21 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/docs": {
+    "/api/admin/kb/search": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Docs */
-        get: operations["list_docs_api_docs_get"];
+        /**
+         * Search
+         * @description Preview retrieval: exactly what a check would be given for this query.
+         *
+         *     Runs against the ``review`` stage settings, which is what an admin is
+         *     actually asking about.
+         */
+        get: operations["search_api_admin_kb_search_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1869,15 +2474,262 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/docs/{slug}": {
+    "/api/admin/kb/documents/{document_id}/download": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Doc */
-        get: operations["get_doc_api_docs__slug__get"];
+        /**
+         * Download Document
+         * @description Return a knowledge-base document as a file.
+         *
+         *     Audit-logged like every other egress from the record: an SOP leaving the
+         *     system is the same class of event as an audit-trail export.
+         */
+        get: operations["download_document_api_admin_kb_documents__document_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/documents/{document_id}/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Bundle
+         * @description Download a finished ingest as one gzipped JSON file.
+         */
+        get: operations["export_bundle_api_admin_kb_documents__document_id__bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/documents/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Bundle
+         * @description Restore a bundle produced by ``GET .../bundle``. No re-ingest.
+         */
+        post: operations["import_bundle_api_admin_kb_documents_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/llm-calls/{llm_call_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Call Context */
+        get: operations["call_context_api_admin_llm_calls__llm_call_id__context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status__api_admin_learning_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Candidates */
+        get: operations["list_candidates_api_admin_learning_candidates_get"];
+        put?: never;
+        /** Post Candidate */
+        post: operations["post_candidate_api_admin_learning_candidates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/candidates/{candidate_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve
+         * @description Approve a candidate. Runs the PHI gate and REPLACES the stored text
+         *     with the de-identified version — what the analyst typed is not what gets
+         *     promoted. A 422 means the text could not be cleared; rewrite and retry.
+         */
+        post: operations["approve_api_admin_learning_candidates__candidate_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/candidates/{candidate_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject */
+        post: operations["reject_api_admin_learning_candidates__candidate_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sets */
+        get: operations["list_sets_api_admin_learning_sets_get"];
+        put?: never;
+        /**
+         * Publish
+         * @description Freeze approved candidates into the block injected at prompt time.
+         */
+        post: operations["publish_api_admin_learning_sets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/learning/sets/{check_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview
+         * @description The exact text this check is currently given, and its identifiers.
+         *
+         *     Same purpose as the KB search preview: a reviewer can read what the model
+         *     actually receives rather than trusting that publishing did the right thing.
+         */
+        get: operations["preview_api_admin_learning_sets__check_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/documents/removed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Removed
+         * @description Every removed document, newest removal first.
+         */
+        get: operations["list_removed_api_admin_documents_removed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/documents/{document_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore
+         * @description Put a removed document back on its study.
+         *
+         *     The restored document re-enters the submission text and the required-docs
+         *     check. It does NOT re-run anything: a review that ran without this
+         *     document still ran without it, and silently changing the inputs under a
+         *     completed review would make the record say something that never happened.
+         *     Re-running is the analyst's decision, taken in the open.
+         */
+        post: operations["restore_api_admin_documents__document_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Queue
+         * @description Every open submission, oldest first.
+         */
+        get: operations["admin_queue_api_admin_queue_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1918,6 +2770,22 @@ export interface components {
             /** Corpus Pinned At */
             corpus_pinned_at?: string | null;
         };
+        /** AssigneeIn */
+        AssigneeIn: {
+            /** User Id */
+            user_id: string;
+        };
+        /** AssigneeOut */
+        AssigneeOut: {
+            /** Submission Id */
+            submission_id: string;
+            /** Assignee Id */
+            assignee_id: string | null;
+            /** Assignee Name */
+            assignee_name: string | null;
+            /** Assigned At */
+            assigned_at: string | null;
+        };
         /**
          * AuditEventOut
          * @description One audit row as the API returns it — mirrors ``event_to_dict``.
@@ -1942,6 +2810,8 @@ export interface components {
             user_id: string | null;
             /** User Id Fk */
             user_id_fk: string | null;
+            /** User Name */
+            user_name: string | null;
             /** Seq */
             seq: number | null;
             /** Prev Hash */
@@ -1973,8 +2843,16 @@ export interface components {
             oidc_client_secret?: string | null;
             /** Allowed Email Pattern */
             allowed_email_pattern?: string | null;
-            /** Admin Emails */
-            admin_emails?: string[];
+            /**
+             * Provider
+             * @default mock
+             * @enum {string}
+             */
+            provider: "mock" | "oidc" | "local";
+            /** Group Map */
+            group_map?: {
+                [key: string]: string;
+            };
         };
         /**
          * AuthUser
@@ -1992,7 +2870,20 @@ export interface components {
             display_name?: string | null;
             /** Institution */
             institution?: string | null;
-            role: components["schemas"]["UserRole"];
+            /** Module Roles */
+            module_roles?: {
+                [key: string]: components["schemas"]["ModuleRole"];
+            };
+            /**
+             * Is System Admin
+             * @default false
+             */
+            is_system_admin: boolean;
+            /**
+             * Is Super Admin
+             * @default false
+             */
+            is_super_admin: boolean;
         };
         /** Body_attach_document_to_study_api_studies__study_id__documents_post */
         Body_attach_document_to_study_api_studies__study_id__documents_post: {
@@ -2001,8 +2892,18 @@ export interface components {
             /** Kind */
             kind: string;
         };
+        /** Body_import_bundle_api_admin_kb_documents_import_post */
+        Body_import_bundle_api_admin_kb_documents_import_post: {
+            /** File */
+            file: string;
+        };
         /** Body_install_file_api_admin_mlpacks__pack_id__install_file_post */
         Body_install_file_api_admin_mlpacks__pack_id__install_file_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_install_module_from_file_api_admin_modules__module_id__install_file_post */
+        Body_install_module_from_file_api_admin_modules__module_id__install_file_post: {
             /** File */
             file: string;
         };
@@ -2116,6 +3017,11 @@ export interface components {
             reason: string;
             /** Model */
             model?: string | null;
+        };
+        /** CatalogRefreshResult */
+        CatalogRefreshResult: {
+            /** Module Count */
+            module_count: number;
         };
         /**
          * ChainReport
@@ -2285,6 +3191,28 @@ export interface components {
             /** All Stipulations Adequate */
             all_stipulations_adequate: boolean;
         };
+        /** DirectoryUserCreate */
+        DirectoryUserCreate: {
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
+            /** Display Name */
+            display_name?: string | null;
+            /** Groups */
+            groups?: string[];
+        };
+        /** DirectoryUserOut */
+        DirectoryUserOut: {
+            /** Subject Id */
+            subject_id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string | null;
+            /** Groups */
+            groups: string[];
+        };
         /** DocContent */
         DocContent: {
             /** Slug */
@@ -2440,6 +3368,12 @@ export interface components {
          * @enum {string}
          */
         ElementType: "jurisdictional_check" | "triage_classification" | "review_check" | "finding" | "determination" | "stipulation" | "letter_section";
+        /** EnableResult */
+        EnableResult: {
+            state: components["schemas"]["ModuleState"];
+            /** Restart Required */
+            restart_required: boolean;
+        };
         /**
          * EnvironmentSettings
          * @description Admin-editable feature flags that were previously env-only.
@@ -2736,6 +3670,45 @@ export interface components {
          * @enum {string}
          */
         GateName: "is_research" | "human_subjects" | "institution_engaged";
+        /** GrantRequest */
+        GrantRequest: {
+            /** User Id */
+            user_id: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Duration
+             * @enum {string}
+             */
+            duration: "1h" | "8h" | "7d";
+        };
+        /** GrantResponse */
+        GrantResponse: {
+            /** Id */
+            id: string;
+            /** User Id */
+            user_id: string;
+            /** Granted By */
+            granted_by: string;
+            /** Granted By Name */
+            granted_by_name?: string | null;
+            /** Reason */
+            reason: string;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /** Active */
+            active: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -2830,6 +3803,21 @@ export interface components {
             short_circuited: boolean;
             /** Outcome Preview */
             outcome_preview: string | null;
+        };
+        /** KBBundleImported */
+        KBBundleImported: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Chunk Count */
+            chunk_count: number;
+            /** Embedded Count */
+            embedded_count: number;
+            /** Parse Status */
+            parse_status: string;
+            /** Deid Status */
+            deid_status: string;
         };
         /** KBCapabilityOut */
         KBCapabilityOut: {
@@ -3203,6 +4191,100 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /**
+         * Module
+         * @description An identifier, not an entitlement.
+         *
+         *     Whether a module is installed and switched on is `module_entitlements`'
+         *     question. This enum only says which module a role is scoped to — a role
+         *     may be granted for a module that is not currently enabled, and simply does
+         *     nothing until it is.
+         * @enum {string}
+         */
+        Module: "irb_review" | "consent";
+        /**
+         * ModuleRole
+         * @description Two values, on purpose.
+         *
+         *     Super-admin is absent because it is not module-scoped: it is install-wide
+         *     and expires. Modelling it here would make permanent vendor access
+         *     representable, and a schema that cannot express "forever" is a stronger
+         *     guarantee than a convention that discourages it.
+         * @enum {string}
+         */
+        ModuleRole: "admin" | "analyst";
+        /** ModuleRoleRequest */
+        ModuleRoleRequest: {
+            role: components["schemas"]["ModuleRole"];
+        };
+        /** ModuleRoleResponse */
+        ModuleRoleResponse: {
+            /** User Id */
+            user_id: string;
+            module: components["schemas"]["Module"];
+            role: components["schemas"]["ModuleRole"] | null;
+        };
+        /**
+         * ModuleState
+         * @description One module: three facts about what is true, two about what may be done.
+         */
+        ModuleState: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Installed */
+            installed: boolean;
+            /** Code Present */
+            code_present: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Availability
+             * @enum {string}
+             */
+            availability: "owned" | "available";
+            /** Version */
+            version: string | null;
+            /** Url Installable */
+            url_installable: boolean;
+            /** Installable */
+            installable: boolean;
+        };
+        /**
+         * ModuleSummary
+         * @description A module this caller may enter, and where it takes them.
+         *
+         *     No `enabled` field: everything here is enabled, because a module that is
+         *     not does not appear. The admin surface (`api/admin/modules.py`) is where
+         *     presence, entitlement and availability are shown separately — including
+         *     the modules the institution has not bought, which it names deliberately.
+         *     That surface still requires an admin role somewhere; this one is what an
+         *     analyst gets, and it is destinations only.
+         */
+        ModuleSummary: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /** Nav */
+            nav: components["schemas"]["NavItem"][];
+        };
+        /**
+         * NavItem
+         * @description One destination a module contributes to the app's navigation.
+         */
+        NavItem: {
+            /** Label */
+            label: string;
+            /** Path */
+            path: string;
+        };
         /** OnboardingStatus */
         OnboardingStatus: {
             /** Steps */
@@ -3294,12 +4376,64 @@ export interface components {
             /** Rendered Block */
             rendered_block: string;
         };
+        /**
+         * ProviderInfo
+         * @description What the login page needs to render itself, and nothing else.
+         */
+        ProviderInfo: {
+            /** Provider */
+            provider: string;
+            /** Setup Required */
+            setup_required: boolean;
+        };
         /** PublishIn */
         PublishIn: {
             /** Check Id */
             check_id: string;
             /** Candidate Ids */
             candidate_ids: string[];
+        };
+        /**
+         * QueueRowOut
+         * @description One open submission. Field by field, see `review/queue.py::QueueRow`.
+         */
+        QueueRowOut: {
+            /** Submission Id */
+            submission_id: string;
+            /** Submission Kind */
+            submission_kind: string;
+            /** Study Id */
+            study_id: string;
+            /** Study Title */
+            study_title: string;
+            /** Protocol Number */
+            protocol_number: string | null;
+            /** Pi Name */
+            pi_name: string;
+            /** Study Status */
+            study_status: string;
+            /** Assignee Id */
+            assignee_id: string | null;
+            /** Assignee Name */
+            assignee_name: string | null;
+            /** Assigned At */
+            assigned_at: string | null;
+            /** Current Stage */
+            current_stage: string | null;
+            /**
+             * Stage Since
+             * Format: date-time
+             */
+            stage_since: string;
+            /** Settled */
+            settled: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Live Run */
+            live_run: boolean;
         };
         /** RejectIn */
         RejectIn: {
@@ -3564,9 +4698,39 @@ export interface components {
             /** Created At */
             created_at: string | null;
         };
-        /** RolePatch */
-        RolePatch: {
-            role: components["schemas"]["UserRole"];
+        /**
+         * SessionRenewal
+         * @description When the caller's session now expires, and whether this call moved it.
+         *
+         *     `renewed` is False for a session that was not yet close enough to expiry
+         *     to be worth a write — a real answer, not a failure, which is why it is a
+         *     field rather than a status code.
+         */
+        SessionRenewal: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Renewed */
+            renewed: boolean;
+        };
+        /**
+         * SetupRequest
+         * @description The first admin, as the person setting up a demo describes them.
+         *
+         *     No password policy: this is a credential in a demo directory that exists
+         *     only where `MOCK_IDP_ENABLED` was deliberately set. `auth.local`'s
+         *     minimum lengths guard the desktop app's single real credential and stay
+         *     there.
+         */
+        SetupRequest: {
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
+            /** Display Name */
+            display_name?: string | null;
         };
         /** StageOut */
         StageOut: {
@@ -3692,6 +4856,8 @@ export interface components {
             title: string;
             /** Pi Name */
             pi_name: string;
+            /** Protocol Number */
+            protocol_number?: string | null;
             /** Description */
             description: string | null;
             /** Status */
@@ -3717,6 +4883,8 @@ export interface components {
             pi_name?: string | null;
             /** Description */
             description?: string | null;
+            /** Protocol Number */
+            protocol_number?: string | null;
         };
         /** StudySummary */
         StudySummary: {
@@ -3726,6 +4894,8 @@ export interface components {
             title: string;
             /** Pi Name */
             pi_name: string;
+            /** Protocol Number */
+            protocol_number?: string | null;
             /** Status */
             status: string;
             /** Document Count */
@@ -3796,6 +4966,12 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Assignee Id */
+            assignee_id?: string | null;
+            /** Assignee Name */
+            assignee_name?: string | null;
+            /** Assigned At */
+            assigned_at?: string | null;
             /** Documents */
             documents: components["schemas"]["DocumentOut"][];
             /** Stages */
@@ -3868,6 +5044,36 @@ export interface components {
              * Format: date-time
              */
             ran_at: string;
+        };
+        /**
+         * SystemAdminOut
+         * @description One system administrator, as the Users screen shows them.
+         *
+         *     `email` and `display_name` come along because the caller is already
+         *     entitled to the Users list and would otherwise have to join this against
+         *     it client-side to render a name. `subject_id` deliberately does NOT — it
+         *     is the key to somebody's federated identity, and `GET /api/admin/users`
+         *     stopped publishing it on 2026-09-04 for exactly that reason (an IdP swap
+         *     needs a `sub` to aim at). Handing it back here, on the endpoint that
+         *     lists the highest-value accounts in the install, would undo that fix in
+         *     the worst possible place.
+         */
+        SystemAdminOut: {
+            /** User Id */
+            user_id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string | null;
+            /** Granted By */
+            granted_by: string | null;
+            /** Granted By Name */
+            granted_by_name: string | null;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
         };
         /**
          * TelemetryExportToggle
@@ -4009,12 +5215,29 @@ export interface components {
             /** Count */
             count: number;
         };
-        /** UserOut */
+        /**
+         * UserOut
+         * @description What an install admin may learn about everyone else.
+         *
+         *     **`subject_id` is deliberately absent (2026-09-04).** It is the raw
+         *     federated identity key — the OIDC ``sub`` — and `sub` is the *whole* of
+         *     how identity is established here: `api/auth.py::_provision_from_identity`
+         *     and `auth/dependency.py::_get_or_create_user` both look a person up by it
+         *     and by nothing else. So handing it to every install admin is handing them
+         *     the one value they would need to impersonate a specific colleague if they
+         *     ever got a directory to assert it — which is precisely the second half of
+         *     the escalation `api/admin/settings.py::_authorize_identity_change` closes
+         *     the first half of. Two gates on the same attack, and this is the cheaper
+         *     one: nothing read it. Not the Users panel, not `AppShell`, not any test
+         *     that asserted on it; `frontend/src/api/admin.ts` merely declared it.
+         *
+         *     `id` (the app's own row id) stays, because the role endpoints are
+         *     addressed by it. It is meaningless to an identity provider, which is the
+         *     difference that matters.
+         */
         UserOut: {
             /** Id */
             id: string;
-            /** Subject Id */
-            subject_id: string;
             /** Email */
             email: string;
             /** Display Name */
@@ -4029,20 +5252,18 @@ export interface components {
             created_at: string;
             /** Last Login At */
             last_login_at: string | null;
+            /** Module Roles */
+            module_roles: {
+                [key: string]: components["schemas"]["ModuleRole"];
+            };
         };
         /**
          * UserRole
          * @description Legacy column, retained only so migration 0028 can read it.
          *
-         *     Live authorization is `user_module_roles` (see `auth/roles.py`).
-         *     `reviewer` was retired 2026-09-03 — the reversal and its consequence
-         *     are recorded in `tests/auth/test_reviewer_role_retired.py`.
-         *
-         *     Hand-corrected 2026-09-05 rather than regenerated: `npm run gen:api`
-         *     needs a running backend on :8000 and rewrites the whole file, and this
-         *     branch's only backend enum change is this one. The next full `gen:api`
-         *     must produce exactly these two members — if it does not, the backend
-         *     enum is what to fix.
+         *     Live authorization is `user_module_roles` (see `auth/roles.py`). `reviewer`
+         *     was retired 2026-09-03 -- the reversal and its consequence are recorded in
+         *     `tests/auth/test_reviewer_role_retired.py`.
          * @enum {string}
          */
         UserRole: "user" | "admin";
@@ -4121,6 +5342,101 @@ export interface operations {
             };
         };
     };
+    login_api_auth_login_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    callback_api_auth_callback_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    provider_info_api_auth_provider_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderInfo"];
+                };
+            };
+        };
+    };
+    setup_api_auth_setup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     local_login_api_auth_local_login_post: {
         parameters: {
             query?: never;
@@ -4154,6 +5470,39 @@ export interface operations {
             };
         };
     };
+    renew_session_api_auth_session_renew_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRenewal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     local_logout_api_auth_local_logout_post: {
         parameters: {
             query?: never;
@@ -4174,74 +5523,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_removed_api_admin_documents_removed_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemovedDocumentOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    restore_api_admin_documents__document_id__restore_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                document_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemovedDocumentOut"];
                 };
             };
             /** @description Validation Error */
@@ -4753,78 +6034,6 @@ export interface operations {
             };
         };
     };
-    list_users_api_admin_users_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UserOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    patch_role_api_admin_users__user_id__role_patch: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                user_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RolePatch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UserOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     sweep_api_admin_retention_sweep_post: {
         parameters: {
             query?: never;
@@ -5251,6 +6460,671 @@ export interface operations {
             };
         };
     };
+    enable_module_api_admin_modules__module_id__enable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                module_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnableResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_module_api_admin_modules__module_id__disable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                module_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnableResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    uninstall_module_api_admin_modules__module_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                module_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnableResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_module_from_url_api_admin_modules__module_id__install_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                module_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnableResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_module_from_file_api_admin_modules__module_id__install_file_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                module_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_install_module_from_file_api_admin_modules__module_id__install_file_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnableResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_module_catalog_api_admin_modules_catalog_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRefreshResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_vendor_access_api_admin_vendor_grant_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_vendor_access_api_admin_vendor_revoke__grant_id__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                grant_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_vendor_grants_api_admin_vendor_grants_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_system_admins_api_admin_system_admins_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemAdminOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_system_admin_api_admin_system_admins__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_system_admin_api_admin_system_admins__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_directory_users_api_admin_mock_idp_users_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryUserOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_directory_user_api_admin_mock_idp_users_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryUserCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryUserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_directory_user_api_admin_mock_idp_users__subject_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                subject_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_users_api_admin_users_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_role_api_admin_users__user_id__role_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Successful Response */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    put_module_role_api_admin_users__user_id__modules__module__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+                module: components["schemas"]["Module"];
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleRoleResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_module_role_api_admin_users__user_id__modules__module__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+                module: components["schemas"]["Module"];
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleRoleResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_events_api_admin_audit_events_get: {
         parameters: {
             query?: {
@@ -5335,7 +7209,14 @@ export interface operations {
     };
     facets_api_admin_audit_facets_get: {
         parameters: {
-            query?: never;
+            query?: {
+                start?: string | null;
+                end?: string | null;
+                event_types?: string[] | null;
+                submission_id?: string | null;
+                user?: string | null;
+                payload_contains?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -5474,7 +7355,7 @@ export interface operations {
             };
         };
     };
-    status__api_admin_learning_status_get: {
+    list_modules_api_admin_modules_get: {
         parameters: {
             query?: never;
             header?: {
@@ -5493,7 +7374,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LearningStatusOut"];
+                    "application/json": components["schemas"]["ModuleState"][];
                 };
             };
             /** @description Validation Error */
@@ -5507,12 +7388,9 @@ export interface operations {
             };
         };
     };
-    list_candidates_api_admin_learning_candidates_get: {
+    list_modules_api_modules_get: {
         parameters: {
-            query?: {
-                status?: string | null;
-                check_id?: string | null;
-            };
+            query?: never;
             header?: {
                 authorization?: string | null;
             };
@@ -5529,7 +7407,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CandidateOut"][];
+                    "application/json": components["schemas"]["ModuleSummary"][];
                 };
             };
             /** @description Validation Error */
@@ -5543,55 +7421,14 @@ export interface operations {
             };
         };
     };
-    post_candidate_api_admin_learning_candidates_post: {
+    get_asset_api_brand_assets__sha256__get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CandidateIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CandidateOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    approve_api_admin_learning_candidates__candidate_id__approve_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path: {
-                candidate_id: string;
+                sha256: string;
             };
-            cookie?: {
-                irb_session?: string | null;
-            };
+            cookie?: never;
         };
         requestBody?: never;
         responses: {
@@ -5601,7 +7438,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CandidateOut"];
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -5615,58 +7452,12 @@ export interface operations {
             };
         };
     };
-    reject_api_admin_learning_candidates__candidate_id__reject_post: {
+    get_active_brand_api_brand_active_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                candidate_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RejectIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CandidateOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_sets_api_admin_learning_sets_get: {
-        parameters: {
-            query?: {
-                check_id?: string | null;
-                active_only?: boolean;
-            };
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
+            cookie?: never;
         };
         requestBody?: never;
         responses: {
@@ -5676,272 +7467,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ExampleSetOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
     };
-    publish_api_admin_learning_sets_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PublishIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ExampleSetOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    preview_api_admin_learning_sets__check_id__preview_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                check_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PreviewOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_documents_api_admin_kb_documents_get: {
-        parameters: {
-            query?: {
-                include_inactive?: boolean;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KBDocumentOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    upload_document_api_admin_kb_documents_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_upload_document_api_admin_kb_documents_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KBDocumentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_document_api_admin_kb_documents__document_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                document_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KBDocumentDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_document_api_admin_kb_documents__document_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                document_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    supersede_document_api_admin_kb_documents__document_id__supersede_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                document_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SupersedeIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KBDocumentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    reindex_api_admin_kb_reindex_post: {
+    get_browser_status_api_admin_brand_browser_get: {
         parameters: {
             query?: never;
             header?: {
@@ -5955,7 +7488,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            202: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5976,7 +7509,7 @@ export interface operations {
             };
         };
     };
-    capability_api_admin_kb_capability_get: {
+    post_browser_install_api_admin_brand_browser_install_post: {
         parameters: {
             query?: never;
             header?: {
@@ -5995,7 +7528,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["KBCapabilityOut"];
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -6009,11 +7544,9 @@ export interface operations {
             };
         };
     };
-    search_api_admin_kb_search_get: {
+    post_extract_api_admin_brand_extract_post: {
         parameters: {
-            query: {
-                q: string;
-            };
+            query?: never;
             header?: {
                 authorization?: string | null;
             };
@@ -6022,7 +7555,11 @@ export interface operations {
                 irb_session?: string | null;
             };
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -6030,7 +7567,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["KBSearchOut"];
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -6044,14 +7583,14 @@ export interface operations {
             };
         };
     };
-    call_context_api_admin_llm_calls__llm_call_id__context_get: {
+    get_extract_status_api_admin_brand_extract__version_id__get: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                llm_call_id: string;
+                version_id: number;
             };
             cookie?: {
                 irb_session?: string | null;
@@ -6065,7 +7604,276 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CallContextOut"];
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_confirm_api_admin_brand_version__version_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                version_id: number;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_api_admin_brand_versions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_rollback_api_admin_brand_rollback__version_id__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                version_id: number;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_deactivate_api_admin_brand_deactivate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_api_onboarding_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_docs_api_docs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocSummary"][];
+                };
+            };
+        };
+    };
+    get_doc_api_docs__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocContent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_api_consent_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -6101,6 +7909,409 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubmissionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_studies_api_studies_get: {
+        parameters: {
+            query?: {
+                archived?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudySummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_study_api_studies_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_study_api_studies__study_id__archive_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unarchive_study_api_studies__study_id__unarchive_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_study_api_studies__study_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_study_api_studies__study_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_document_to_study_api_studies__study_id__documents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_attach_document_to_study_api_studies__study_id__documents_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_document_api_studies__study_id__documents__document_id__remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentRemoveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_study_api_studies__study_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyClosed"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_for_review_api_studies__study_id__submit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_study_document_api_studies__study_id__documents__document_id__download_get: {
+        parameters: {
+            query?: {
+                variant?: "original" | "deidentified";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                study_id: string;
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -7116,10 +9327,150 @@ export interface operations {
             };
         };
     };
-    list_studies_api_studies_get: {
+    my_queue_api_queue_mine_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueRowOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unassigned_queue_api_queue_unassigned_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueRowOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_assignee_api_submissions__submission_id__assignee_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssigneeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssigneeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_assignee_api_submissions__submission_id__assignee_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssigneeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_documents_api_admin_kb_documents_get: {
         parameters: {
             query?: {
-                archived?: boolean;
+                include_inactive?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -7137,7 +9488,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StudySummary"][];
+                    "application/json": components["schemas"]["KBDocumentOut"][];
                 };
             };
             /** @description Validation Error */
@@ -7151,7 +9502,7 @@ export interface operations {
             };
         };
     };
-    create_study_api_studies_post: {
+    upload_document_api_admin_kb_documents_post: {
         parameters: {
             query?: never;
             header?: {
@@ -7164,17 +9515,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StudyCreate"];
+                "multipart/form-data": components["schemas"]["Body_upload_document_api_admin_kb_documents_post"];
             };
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StudyCreated"];
+                    "application/json": components["schemas"]["KBDocumentOut"];
                 };
             };
             /** @description Validation Error */
@@ -7188,14 +9539,14 @@ export interface operations {
             };
         };
     };
-    archive_study_api_studies__study_id__archive_post: {
+    get_document_api_admin_kb_documents__document_id__get: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                study_id: string;
+                document_id: string;
             };
             cookie?: {
                 irb_session?: string | null;
@@ -7209,7 +9560,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StudyDetail"];
+                    "application/json": components["schemas"]["KBDocumentDetail"];
                 };
             };
             /** @description Validation Error */
@@ -7223,14 +9574,14 @@ export interface operations {
             };
         };
     };
-    unarchive_study_api_studies__study_id__unarchive_post: {
+    delete_document_api_admin_kb_documents__document_id__delete: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                study_id: string;
+                document_id: string;
             };
             cookie?: {
                 irb_session?: string | null;
@@ -7239,13 +9590,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["StudyDetail"];
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -7258,127 +9607,13 @@ export interface operations {
             };
         };
     };
-    get_study_api_studies__study_id__get: {
+    supersede_document_api_admin_kb_documents__document_id__supersede_post: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                study_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StudyDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    patch_study_api_studies__study_id__patch: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                study_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StudyPatch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StudyDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    attach_document_to_study_api_studies__study_id__documents_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                study_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_attach_document_to_study_api_studies__study_id__documents_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_document_api_studies__study_id__documents__document_id__remove_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                study_id: string;
                 document_id: string;
             };
             cookie?: {
@@ -7387,7 +9622,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DocumentRemoveIn"];
+                "application/json": components["schemas"]["SupersedeIn"];
             };
         };
         responses: {
@@ -7397,7 +9632,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DocumentOut"];
+                    "application/json": components["schemas"]["KBDocumentOut"];
                 };
             };
             /** @description Validation Error */
@@ -7411,121 +9646,7 @@ export interface operations {
             };
         };
     };
-    close_study_api_studies__study_id__close_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                study_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StudyClosed"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    submit_for_review_api_studies__study_id__submit_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                study_id: string;
-            };
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StudyDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_browser_status_api_admin_brand_browser_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    post_browser_install_api_admin_brand_browser_install_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    post_extract_api_admin_brand_extract_post: {
+    reindex_api_admin_kb_reindex_post: {
         parameters: {
             query?: never;
             header?: {
@@ -7536,14 +9657,10 @@ export interface operations {
                 irb_session?: string | null;
             };
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExtractRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7564,15 +9681,13 @@ export interface operations {
             };
         };
     };
-    get_extract_status_api_admin_brand_extract__version_id__get: {
+    capability_api_admin_kb_capability_get: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
-            path: {
-                version_id: number;
-            };
+            path?: never;
             cookie?: {
                 irb_session?: string | null;
             };
@@ -7585,9 +9700,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["KBCapabilityOut"];
                 };
             };
             /** @description Validation Error */
@@ -7601,24 +9714,20 @@ export interface operations {
             };
         };
     };
-    post_confirm_api_admin_brand_version__version_id__confirm_post: {
+    search_api_admin_kb_search_get: {
         parameters: {
-            query?: never;
+            query: {
+                q: string;
+            };
             header?: {
                 authorization?: string | null;
             };
-            path: {
-                version_id: number;
-            };
+            path?: never;
             cookie?: {
                 irb_session?: string | null;
             };
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfirmRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -7626,9 +9735,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["KBSearchOut"];
                 };
             };
             /** @description Validation Error */
@@ -7642,14 +9749,20 @@ export interface operations {
             };
         };
     };
-    get_asset_api_brand_assets__sha256__get: {
+    download_document_api_admin_kb_documents__document_id__download_get: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sha256: string;
+            query?: {
+                variant?: "original" | "deidentified";
             };
-            cookie?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -7673,49 +9786,14 @@ export interface operations {
             };
         };
     };
-    list_versions_api_admin_brand_versions_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_rollback_api_admin_brand_rollback__version_id__post: {
+    export_bundle_api_admin_kb_documents__document_id__bundle_get: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                version_id: number;
+                document_id: string;
             };
             cookie?: {
                 irb_session?: string | null;
@@ -7729,9 +9807,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -7745,7 +9821,7 @@ export interface operations {
             };
         };
     };
-    post_deactivate_api_admin_brand_deactivate_post: {
+    import_bundle_api_admin_kb_documents_import_post: {
         parameters: {
             query?: never;
             header?: {
@@ -7756,17 +9832,19 @@ export interface operations {
                 irb_session?: string | null;
             };
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_bundle_api_admin_kb_documents_import_post"];
+            };
+        };
         responses: {
             /** @description Successful Response */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["KBBundleImported"];
                 };
             };
             /** @description Validation Error */
@@ -7780,89 +9858,18 @@ export interface operations {
             };
         };
     };
-    get_active_brand_api_brand_active_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    status_api_onboarding_status_get: {
+    call_context_api_admin_llm_calls__llm_call_id__context_get: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
-            cookie?: {
-                irb_session?: string | null;
-            };
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OnboardingStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_docs_api_docs_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocSummary"][];
-                };
-            };
-        };
-    };
-    get_doc_api_docs__slug__get: {
-        parameters: {
-            query?: never;
-            header?: never;
             path: {
-                slug: string;
+                llm_call_id: string;
             };
-            cookie?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
         };
         requestBody?: never;
         responses: {
@@ -7872,7 +9879,396 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DocContent"];
+                    "application/json": components["schemas"]["CallContextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status__api_admin_learning_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_candidates_api_admin_learning_candidates_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                check_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_candidate_api_admin_learning_candidates_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CandidateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_api_admin_learning_candidates__candidate_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                candidate_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_api_admin_learning_candidates__candidate_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                candidate_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sets_api_admin_learning_sets_get: {
+        parameters: {
+            query?: {
+                check_id?: string | null;
+                active_only?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExampleSetOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_api_admin_learning_sets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExampleSetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_api_admin_learning_sets__check_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                check_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_removed_api_admin_documents_removed_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedDocumentOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_api_admin_documents__document_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedDocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_queue_api_admin_queue_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueRowOut"][];
                 };
             };
             /** @description Validation Error */

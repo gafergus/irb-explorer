@@ -177,6 +177,7 @@ def _routers_with_admin_dependencies(text: str) -> list[str]:
         "api/admin/documents.py",
         "api/admin/kb.py",
         "api/admin/learning.py",
+        "api/admin/queue.py",
         "web/brand_routes.py",
     ],
 )
@@ -335,6 +336,10 @@ _ROUTER_SCOPES = {
     "api/admin/kb.py:router": "require_module_admin",
     "api/admin/kb.py:_context_router": "require_module_admin",
     "api/admin/learning.py:router": "require_module_admin",
+    # The queue: every analyst's workload, which is a staffing view of IRB
+    # Review's own work. An analyst's own rows are on a member router in
+    # `api/queue.py`, outside this file's remit.
+    "api/admin/queue.py:router": "require_module_admin",
 }
 
 

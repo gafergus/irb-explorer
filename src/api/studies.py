@@ -27,7 +27,7 @@ from api.schemas import (
     SubmissionOut,
 )
 from api.stages import derive_current_stage, get_stages, initialize_stages
-from attribution import actor_display_name
+from attribution import actor_display_name, attributed_name
 from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user
 from db.models import (
@@ -131,6 +131,7 @@ def list_studies(
                 id=s.id,
                 title=s.title,
                 pi_name=s.pi_name,
+                protocol_number=s.protocol_number,
                 status=s.status,
                 document_count=doc_count,
                 current_stage=current_stage,
@@ -216,6 +217,11 @@ def get_study(
                 triage_classification=sub.triage_classification,
                 corpus_version=sub.corpus_version,
                 created_at=sub.created_at,
+                assignee_id=sub.analyst_user_id_fk,
+                assignee_name=attributed_name(
+                    sub.analyst_user_name, session, sub.analyst_user_id_fk
+                ),
+                assigned_at=sub.assigned_at,
                 documents=[
                     DocumentOut.model_validate(d)
                     for d in sub.documents
@@ -229,6 +235,7 @@ def get_study(
         id=study.id,
         title=study.title,
         pi_name=study.pi_name,
+        protocol_number=study.protocol_number,
         description=study.description,
         status=study.status,
         created_at=study.created_at,
@@ -246,12 +253,24 @@ def patch_study(
     study = session.get(Study, study_id)
     if study is None:
         raise HTTPException(status_code=404, detail="study not found")
-    if study.status != StudyStatus.DRAFT:
+
+    # The protocol number is the office's own label for the study, not part
+    # of what was reviewed — so it is editable while the study is open, at
+    # any status. Title, PI and description are what the review was OF, and
+    # stay draft-only. A closed study is closed: nothing changes on it. Both
+    # refusals come before any write, so a mixed body is refused whole.
+    reviewed_fields = (body.title, body.pi_name, body.description)
+    if any(f is not None for f in reviewed_fields) and study.status != StudyStatus.DRAFT:
         raise HTTPException(
             status_code=409, detail="study is not draft; edits are blocked"
         )
+    if body.protocol_number is not None and study.status == StudyStatus.CLOSED:
+        raise HTTPException(status_code=409, detail="study is closed")
 
     changed: list[str] = []
+    if body.protocol_number is not None:
+        study.protocol_number = body.protocol_number.strip() or None
+        changed.append("protocol_number")
     if body.title is not None:
         study.title = body.title
         changed.append("title")

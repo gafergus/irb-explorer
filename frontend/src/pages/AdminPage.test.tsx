@@ -45,8 +45,12 @@ describe("admin grouping", () => {
     expect(new Set(allTabs).size).toBe(allTabs.length);
   });
 
-  it("reduces the top row to four", () => {
-    expect(Object.keys(GROUPS)).toHaveLength(4);
+  it("reduces the top row to five, and the queue comes first", () => {
+    // Four groups on 2026-08-19; the Queue joined on 2026-09-14 as the
+    // landing group, ahead of Setup — the one screen an IRB office opens
+    // every morning should not be behind the one it configures once.
+    expect(Object.keys(GROUPS)).toHaveLength(5);
+    expect(Object.keys(GROUPS)[0]).toBe("queue");
   });
 
   it("gives every group a hint saying what it is for", () => {
@@ -63,8 +67,10 @@ describe("admin grouping", () => {
   });
 });
 
-/** The three sections behind `require_module_admin(Module.IRB_REVIEW)` —
- *  `src/api/admin/__init__.py`'s `irb_router`.
+/** The four sections behind `require_module_admin(Module.IRB_REVIEW)` —
+ *  `src/api/admin/__init__.py`'s `irb_router`. The queue joined on
+ *  2026-09-14: every analyst's workload is a staffing view of IRB Review's
+ *  own work.
  *
  *  Audit was briefly a fourth, on 2026-09-04, and left again the same day:
  *  once migration 0030 gave every audit row a module, the trail stopped
@@ -74,7 +80,7 @@ describe("admin grouping", () => {
  *  This list is the frontend's copy of a server fact, so it is written out
  *  literally rather than derived from `GROUPS` — a test that read the answer
  *  off the thing it is checking would pass no matter what `GROUPS` said. */
-const IRB_ONLY_TABS = ["kb", "calibration", "documents"];
+const IRB_ONLY_TABS = ["queue", "kb", "calibration", "documents"];
 
 /** The sections behind `require_system_admin` — `api/admin/__init__.py`'s
  *  install-wide `router`. Every one of these was reachable by an admin of ANY

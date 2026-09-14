@@ -95,6 +95,17 @@ def is_running(stage: str, submission_id: str) -> bool:
     return state(stage, submission_id).running
 
 
+def any_running(submission_id: str) -> bool:
+    """Whether ANY stage has a worker on this submission right now.
+
+    The queue's question (SME round two, item 4): a row that says "review,
+    3 days" reads very differently when a run is live on it. Which stage is
+    the submission's own state to say; this only says somebody is working.
+    """
+    with _LOCK:
+        return any(sub == submission_id for _stage, sub in _RUNNING)
+
+
 def reset() -> None:
     """Clear all claims. Tests only — never call this from product code."""
     with _LOCK:
@@ -104,6 +115,7 @@ def reset() -> None:
 __all__ = [
     "AlreadyRunning",
     "RunState",
+    "any_running",
     "begin",
     "end",
     "is_running",

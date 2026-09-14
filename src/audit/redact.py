@@ -72,6 +72,15 @@ PII_KEYS = frozenset(
         # the `system_admins` row on revocation deletes the only other place
         # the granter was recorded.
         "granted_by",
+        # `assignee_id` / `previous_assignee_id` (src/review/assignment.py,
+        # `review.assigned` / `review.reassigned` / `review.unassigned`) are
+        # raw `users.id`s naming who holds — and who held — a submission.
+        # Same class as `target_user_id`: a redacted export that kept them
+        # would say which analyst worked which protocol, which is exactly
+        # the join redaction exists to break. "A handover happened, on this
+        # submission, from this door (`source`)" survives.
+        "assignee_id",
+        "previous_assignee_id",
         "recorded_by",
         # `mockidp.user_added` (src/api/admin/mockidp.py). The optional
         # display name an admin types when adding someone to the mock IdP's

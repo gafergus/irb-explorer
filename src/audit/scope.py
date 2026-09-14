@@ -129,14 +129,20 @@ EVENT_SCOPES: dict[str, str] = {
     "parse.done": _IRB_REVIEW,
     "parse.failed": _IRB_REVIEW,
     "parse.start": _IRB_REVIEW,
+    # Who is working a submission (`review/assignment.py`, the only writer;
+    # SME round two item 4, 2026-09-14). A handover is part of a submission's
+    # record, and the module admin who made it is the one who reads it back.
+    "review.assigned": _IRB_REVIEW,
     "review.check_failed": _IRB_REVIEW,
     "review.check_ran": _IRB_REVIEW,
     "review.clarification_letter_confirmed": _IRB_REVIEW,
     "review.clarification_letter_drafted": _IRB_REVIEW,
     "review.finding_dispositioned": _IRB_REVIEW,
     "review.finding_reopened": _IRB_REVIEW,
+    "review.reassigned": _IRB_REVIEW,
     "review.required_docs_checked": _IRB_REVIEW,
     "review.run_failed": _IRB_REVIEW,
+    "review.unassigned": _IRB_REVIEW,
     "stage.applicability_activated": _IRB_REVIEW,
     "stage.applicability_override": _IRB_REVIEW,
     "stage.applicability_short_circuit": _IRB_REVIEW,
