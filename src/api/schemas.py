@@ -369,12 +369,17 @@ class StudyPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     pi_name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
+    #: The institution's own identifier (migration 0037). Editable on an open
+    #: study at any status, unlike the fields above — see `patch_study`. An
+    #: empty string clears it; absent leaves it alone.
+    protocol_number: str | None = Field(default=None, max_length=64)
 
 
 class StudySummary(BaseModel):
     id: str
     title: str
     pi_name: str
+    protocol_number: str | None = None
     status: str
     document_count: int
     current_stage: str | None
@@ -394,6 +399,12 @@ class SubmissionOut(BaseModel):
     triage_classification: str | None
     corpus_version: str | None
     created_at: datetime
+    #: Who is working this submission — the attribution snapshot, so it still
+    #: names a person after the account is gone. Written only by
+    #: `review/assignment.py`; read here for the study header.
+    assignee_id: str | None = None
+    assignee_name: str | None = None
+    assigned_at: datetime | None = None
     documents: list[DocumentOut]
     stages: list[StageOut]
 
@@ -404,6 +415,7 @@ class StudyDetail(BaseModel):
     id: str
     title: str
     pi_name: str
+    protocol_number: str | None = None
     description: str | None
     status: str
     created_at: datetime

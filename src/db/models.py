@@ -231,6 +231,12 @@ class Study(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     pi_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: The institution's own identifier — what IRB staff call the study and
+    #: what the letters carry. Nullable: existing rows have none and nothing
+    #: can invent one. Migration 0037.
+    protocol_number: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(16), default=StudyStatus.DRAFT, nullable=False
@@ -274,10 +280,19 @@ class Submission(Base):
     )
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    #: The assignee. These three columns are WHO is working this submission;
+    #: `review/assignment.py` is their only writer (the same single-writer
+    #: discipline `grant_module_role` has over `user_module_roles`), and a
+    #: structural test holds that. `analyst_id` is the legacy string slot and
+    #: mirrors `analyst_user_id_fk`; the `_fk` suffix is historical — there is
+    #: no foreign key, see the module docstring.
     analyst_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     analyst_user_id_fk: Mapped[str | None] = mapped_column(String(36), nullable=True)
     #: Attribution snapshot for the id above — see the module docstring.
     analyst_user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: When the assignment above was made (migration 0037). Null when
+    #: unassigned; "how long has Dana had this" is unanswerable without it.
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default=SubmissionStatus.UPLOADED)
     # Denormalized mirror of TriageClassification.analyst_review_type;
     # decide_triage() is the sole writer (set together with triage_confirmed_at,

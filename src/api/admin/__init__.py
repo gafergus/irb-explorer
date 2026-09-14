@@ -14,8 +14,9 @@ habit. `tests/auth/test_router_scoping.py` holds that line.
   protocol's text is sent, and whoever repoints the IdP can arrive as anyone.
   They ask for :func:`require_system_admin`.
 - **A module** — the knowledge base, the learning loop, removed documents and
-  the audit trail are IRB Review's own content, so they ask for admin of that
-  module (:func:`require_module_admin(Module.IRB_REVIEW)`).
+  the queue (every analyst's workload, 2026-09-14) are IRB Review's own
+  content, so they ask for admin of that module
+  (:func:`require_module_admin(Module.IRB_REVIEW)`).
 - **Any admin, filtered by content** — two surfaces where reaching the screen
   is not the same as seeing what is on it. The Users screen, because somebody
   has to be able to name their own module's analysts (`users.py::
@@ -89,6 +90,7 @@ from .mlpacks import router as mlpacks_router
 from .mockidp import router as mockidp_router
 from .modules import catalog_router as modules_catalog_router
 from .modules import router as modules_router
+from .queue import router as queue_router
 from .retention import router as retention_router
 from .settings import router as settings_router
 from .signal import router as signal_router
@@ -178,5 +180,9 @@ irb_router.include_router(kb_router)
 irb_router.include_router(kb_context_router)
 irb_router.include_router(learning_router)
 irb_router.include_router(documents_router)
+#: The queue — every open submission and who holds it. IRB Review's own
+#: staffing view, so the module's admin; an analyst's own rows are on the
+#: member router in `api/queue.py`.
+irb_router.include_router(queue_router)
 
 __all__ = ["any_admin_router", "irb_router", "router"]

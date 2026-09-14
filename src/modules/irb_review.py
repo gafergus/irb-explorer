@@ -24,6 +24,7 @@ from api.admin import irb_router as admin_irb_router
 from api.determination import router as determination_router
 from api.feedback import router as feedback_router
 from api.jurisdictional import router as jurisdictional_router
+from api.queue import router as queue_router
 from api.review import router as review_router
 from api.studies import router as studies_router
 from api.submissions import router as submissions_router
@@ -42,6 +43,7 @@ DESCRIPTOR = ModuleDescriptor(
         review_router,
         determination_router,
         feedback_router,
+        queue_router,
         admin_irb_router,
     ],
     nav=[NavEntry(label="Studies", path="/studies")],

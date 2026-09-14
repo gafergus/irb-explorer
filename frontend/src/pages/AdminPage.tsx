@@ -29,6 +29,7 @@ import {
   type ModuleRole,
 } from "@/api/roles";
 import { AuditPanel } from "@/components/audit/AuditPanel";
+import { QueuePanel } from "@/components/queue/QueuePanel";
 import { RemovedDocumentsPanel } from "@/components/admin/RemovedDocumentsPanel";
 import KnowledgeBaseTab from "@/pages/admin/KnowledgeBaseTab";
 import { UsersPanel } from "@/pages/admin/UsersPanel";
@@ -110,6 +111,18 @@ import type { FeedbackSettings } from "@/hooks/useAdmin";
  * `AdminPage.test.tsx` for the property that keeps this list honest against
  * the server's. */
 export const GROUPS = {
+  // First, and the landing group (SME round two, item 4, 2026-09-14: "the
+  // audit page is useless right now"). What an IRB office opens the admin
+  // panel to ask is "what is waiting, and on whom" — the queue answers that;
+  // the audit trail answers "what happened" and stays reachable under
+  // Records. IRB Review's own staffing view, so its admin's tab.
+  queue: {
+    label: "Queue",
+    hint: "Every open submission — who has it, where it is, and how long it has been there.",
+    tabs: [
+      { value: "queue", label: "Queue", moduleAdmin: "irb_review", render: () => <QueuePanel /> },
+    ],
+  },
   setup: {
     label: "Setup",
     hint: "How this installation is configured. Mostly set once.",
@@ -230,8 +243,8 @@ export function visibleTabs(
 }
 
 export default function AdminPage() {
-  const [group, setGroup] = useState<string>("setup");
-  const [tab, setTab] = useState<string>(GROUPS.setup.tabs[0].value);
+  const [group, setGroup] = useState<string>("queue");
+  const [tab, setTab] = useState<string>(GROUPS.queue.tabs[0].value);
   const me = useCurrentUser();
   const anyAdmin = useIsAnyModuleAdmin();
   const systemAdmin = useIsSystemAdmin();

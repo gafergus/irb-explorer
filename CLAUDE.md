@@ -50,11 +50,31 @@ engineering decision to make and document, not an ask to file.
 **Newest work** (everything below is on `main` unless a bullet names a
 branch):
 
+- **Assignment and the queue (branch `feat/wp4-submission-assignment-queue`,
+  SME round two item 4, 2026-09-14)** — "the audit page is useless right
+  now." The trail says what happened; the queue says what is waiting and on
+  whom. Migration 0037 adds `submissions.assigned_at` and
+  `studies.protocol_number`; the assignee columns themselves
+  (`analyst_id` / `analyst_user_id_fk` / `analyst_user_name`) already existed
+  from 0031 and nothing wrote them — `src/review/assignment.py` is now their
+  **only** writer (pinned structurally, like `grant_module_role`), refuses a
+  non-member of IRB Review and a closed study, and writes `review.assigned` /
+  `review.reassigned` / `review.unassigned`. `src/review/queue.py` assembles
+  one row per open submission from facts already recorded (assignee snapshot,
+  `derive_current_stage`, `entered_at` falling back to the previous stage's
+  `completed_at`, `run_progress.any_running`); `GET /api/admin/queue` is the
+  module admin's view, `GET /api/queue/mine` and `/unassigned` any member's,
+  and `PUT`/`DELETE /api/submissions/{id}/assignee` is one route with two
+  doors — an admin assigns anyone, an analyst self-claims what nobody holds.
+  Frontend: Admin lands on the Queue; Audit stays under Records and is also a
+  panel on the study record pinned to that submission; the studies page shows
+  "My queue" with Claim; `protocol_number` is editable on the study header.
+
 - **Identity and module roles (branch `feat/identity-and-module-roles`)** —
   migration 0028 replaces the global `users.role` with `user_module_roles`
   (one role per person per module) and adds time-limited
   `super_admin_grants`; access is gated once per router rather than once per
-  route (20 per-route gates deleted; 3 router declarations now cover 74
+  route (20 per-route gates deleted; 3 router declarations now cover 75
   admin routes — counting method pinned in design.md §16.4 and enforced by
   `tests/auth/test_route_count.py`, because this figure has been wrong four
   times); identity arrives through an `AuthProvider` seam with a real
@@ -187,12 +207,14 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**Tests passing** — 2307 Python tests collected, 2306 passing and 1 skipped
+**Tests passing** — 2458 Python tests collected, 2456 passing and 2 skipped
 (`tests/evals/test_head_to_head_eval.py` skips until someone records real
-competitor-model responses; nothing in this repo fabricates them). Frontend:
-116 vitest tests across 17 files, plus `tsc -b --noEmit`. Both figures are
-what `PYTHONPATH=src pytest -q` and `npx vitest run` printed on 2026-09-05 on
-`feat/identity-and-module-roles`; the previous 2292/110 were stale.
+competitor-model responses; nothing in this repo fabricates them — and
+`tests/parsing/test_docling_parser.py` skips on a clone that has not run
+`make fixtures`). Frontend: 131 vitest tests across 18 files, plus
+`tsc -b --noEmit`. Both figures are what `PYTHONPATH=src pytest -q` and
+`npx vitest run` printed on 2026-09-14 on
+`feat/wp4-submission-assignment-queue`; the previous 2307/116 were stale.
 The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
@@ -201,7 +223,9 @@ The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 → 0025_finding_clarification → 0026_document_removal
 → 0027_clarification_letters → 0028_identity_and_module_roles
 → 0029_system_admin → 0030_audit_event_scope → 0031_attribution_snapshots
-→ 0032_module_entitlements`.
+→ 0032_module_entitlements → 0033_llm_call_cache → 0034_kb_retrieval_outcome
+→ 0035_max_tokens_escalated → 0036_entitle_existing_installs
+→ 0037_assignment_and_protocol_number`.
 (An earlier draft of this file said 0030 and 0032 were "claimed by parallel
 work in flight" and that attribution chained 0031 off 0029. Both branches
 landed here; read the chain off `down_revision` and it is linear, 0028 through
@@ -831,8 +855,8 @@ parentheses:
 
 | Gate | Means | Applied to |
 |---|---|---|
-| `require_module_member(Module)` | any role in that module, or the system tier | Consent's router (`src/modules/consent/api.py`) — the module's own surface |
-| `require_module_admin(Module)` | admin of that module, or the system tier | IRB Review's own content: KB, learning, removed documents |
+| `require_module_member(Module)` | any role in that module, or the system tier | Consent's router (`src/modules/consent/api.py`) — the module's own surface; IRB Review's queue-member router (`src/api/queue.py`: "mine", the unassigned pool, and the assignee route, whose body then divides admin-assign from self-claim) |
+| `require_module_admin(Module)` | admin of that module, or the system tier | IRB Review's own content: KB, learning, removed documents, **the queue** (`src/api/admin/queue.py`) |
 | `require_any_module_admin()` | admin of *any* module | the Users screen, **the audit trail**, and reading the module catalog — surfaces whose content is filtered per caller once inside, or (the catalog) grants nothing by being read |
 | `require_system_admin()` | a `system_admins` row | install-wide: settings, retention, signal, components, environment, vendor, the mock-IdP directory, `system-admins`, the brand wizard, and every write on the Modules surface |
 | `require_super_admin()` | a live vendor grant | **no router yet** — so `auth.superadmin_used` cannot fire; see design.md §16.4 |
@@ -864,11 +888,11 @@ by module" below for where it ended up and why.
 
 The per-route `Depends(require_admin)` parameters were deleted for this —
 **20** of them across `src/api/admin/`, replaced by **three** router-level
-declarations now covering **74** route decorators there. (Count them from
+declarations now covering **75** route decorators there. (Count them from
 the diff and you may get 24 or 42; those are the lines that *contain*
 `Depends(require_admin)` and the lines that merely *mention* `require_admin`
 — imports, prose, the alias and the old router-level declaration included.
-20 is the number of actual route parameters. For the 74, the counting method
+20 is the number of actual route parameters. For the 75, the counting method
 is pinned in design.md §16.4 and enforced by
 `tests/auth/test_route_count.py`: the pattern must allow a prefix before
 `router`, because two routers there are not named plain `router` —
@@ -1388,6 +1412,10 @@ When you add a stage transition (any code path that flips
 `review.finding_dispositioned`, `review.finding_reopened`,
 `review.clarification_letter_drafted`,
 `review.clarification_letter_confirmed`,
+`review.assigned`, `review.reassigned`, `review.unassigned` — the last three
+emitted only from `src/review/assignment.py`, the single writer of the
+assignee columns; a re-assignment to the person who already holds it writes
+nothing, and payload `source` is `"admin"` or `"self_claim"` —
 `determination.outcome_chosen`,
 `study.document_removed`, `admin.document_restored`,
 `stage.applicability_activated`, `stage.applicability_short_circuit`,
@@ -1509,7 +1537,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (2307 tests)
+make test                        # full Python suite (2458 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

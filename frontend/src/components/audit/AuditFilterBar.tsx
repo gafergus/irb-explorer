@@ -6,6 +6,9 @@ type Props = {
   value: AuditFilterState;
   onChange: (next: AuditFilterState) => void;
   total?: number;
+  /** The panel is pinned to one submission (the study record's audit panel):
+   *  the field is shown, read-only, and Clear leaves it alone. */
+  lockedSubmission?: boolean;
 };
 
 /** Widen a `<input type="date">` value to the whole day it names.
@@ -26,7 +29,7 @@ export function endOfDay(date: string): string | undefined {
 
 /** The filter is the screen's spine: it drives all three regions AND the
  *  export scope, which is what lets one screen serve three jobs. */
-export function AuditFilterBar({ value, onChange, total }: Props) {
+export function AuditFilterBar({ value, onChange, total, lockedSubmission = false }: Props) {
   const facets = useAuditFacets();
   const namespaces = Array.from(
     new Set<string>((facets.data?.event_types ?? []).map((t) => t.split(".")[0])),
@@ -89,9 +92,14 @@ export function AuditFilterBar({ value, onChange, total }: Props) {
           <span className="block text-muted-foreground">Submission</span>
           <input
             aria-label="Filter by submission id"
-            title="Filter by submission id"
-            className="border rounded px-2 py-1"
+            title={
+              lockedSubmission
+                ? "This panel shows one submission's trail; open Admin → Records → Audit to search across submissions"
+                : "Filter by submission id"
+            }
+            className="border rounded px-2 py-1 disabled:opacity-60"
             value={value.submission_id ?? ""}
+            disabled={lockedSubmission}
             onChange={(e) => set({ submission_id: e.target.value || undefined })}
           />
         </label>
@@ -106,7 +114,18 @@ export function AuditFilterBar({ value, onChange, total }: Props) {
           />
         </label>
 
-        <Button size="sm" variant="ghost" onClick={() => onChange(EMPTY_AUDIT_FILTER)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() =>
+            onChange(
+              // Clearing must not clear the one field this panel is pinned to.
+              lockedSubmission
+                ? { ...EMPTY_AUDIT_FILTER, submission_id: value.submission_id }
+                : EMPTY_AUDIT_FILTER,
+            )
+          }
+        >
           Clear
         </Button>
         {total !== undefined && (

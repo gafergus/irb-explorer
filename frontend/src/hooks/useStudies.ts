@@ -10,6 +10,7 @@ type StudySummary = components["schemas"]["StudySummary"];
 type StudyDetail = components["schemas"]["StudyDetail"];
 type StudyCreate = components["schemas"]["StudyCreate"];
 type StudyCreated = components["schemas"]["StudyCreated"];
+type StudyPatch = components["schemas"]["StudyPatch"];
 type DocumentOut = components["schemas"]["DocumentOut"];
 
 const API = "/api/studies";
@@ -127,6 +128,29 @@ export function useRemoveDocument(id: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["studies"] });
       qc.invalidateQueries({ queryKey: ["studies", id] });
+    },
+  });
+}
+
+/** `PATCH /api/studies/{id}`. Title, PI and description are draft-only on
+ *  the server (they are what the review was OF); `protocol_number` — the
+ *  office's own label for the study — is editable at any open status. */
+export function usePatchStudy(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: StudyPatch) =>
+      jsonOrThrow<StudyDetail>(
+        await fetch(`${API}/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["studies"] });
+      qc.invalidateQueries({ queryKey: ["studies", id] });
+      // The queue shows the protocol number too.
+      qc.invalidateQueries({ queryKey: ["queue"] });
     },
   });
 }

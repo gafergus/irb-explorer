@@ -22,13 +22,21 @@ import { AuditTimeline } from "@/components/audit/AuditTimeline";
  *  be pasted to a colleague (spec §1) — which is also what makes a stale or
  *  hand-edited cursor ordinary traffic, and why the events route validates
  *  its params (see src/audit/query.py's cursor note). */
-export function AuditPanel() {
+export function AuditPanel({ submissionId }: { submissionId?: string } = {}) {
   const [params, setParams] = useSearchParams();
 
   // Derived, not mirrored into useState: one source of truth means Back and
   // Forward restore the filter for free, and a pasted URL cannot disagree
   // with what is rendered.
-  const filter = useMemo(() => auditFilterFromParams(params), [params]);
+  //
+  // `submissionId` pins the panel to one submission — the study record's
+  // audit panel (2026-09-14). Applied AFTER the URL so a stale or pasted
+  // `submission_id` param cannot show a different submission's trail inside
+  // this study's page; every other field still round-trips through the URL.
+  const filter = useMemo(() => {
+    const fromUrl = auditFilterFromParams(params);
+    return submissionId ? { ...fromUrl, submission_id: submissionId } : fromUrl;
+  }, [params, submissionId]);
 
   const setFilter = useCallback(
     (next: AuditFilterState) => {
@@ -67,7 +75,12 @@ export function AuditPanel() {
         </div>
       )}
 
-      <AuditFilterBar value={filter} onChange={setFilter} total={total} />
+      <AuditFilterBar
+        value={filter}
+        onChange={setFilter}
+        total={total}
+        lockedSubmission={Boolean(submissionId)}
+      />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2"><AuditPulse filter={filter} /></div>

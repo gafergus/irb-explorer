@@ -124,3 +124,38 @@ describe("URL-synced filter state", () => {
     expect(screen.getByLabelText("Filter by submission id")).toHaveValue("");
   });
 });
+
+describe("pinned to one submission (the study record's panel)", () => {
+  it("sends the pinned id, locks the field, and ignores a different id in the URL", async () => {
+    const api = mockAuditApi();
+    // A pasted or stale URL naming ANOTHER submission must not show that
+    // submission's trail inside this study's page.
+    renderAudit(<AuditPanel submissionId="sub-pinned" />, {
+      route: "/studies/s1?submission_id=sub-other",
+    });
+
+    await waitFor(() => expect(api.requestsTo("events").length).toBeGreaterThan(0));
+    expect(api.requestsTo("events").at(-1)!.searchParams.get("submission_id")).toBe("sub-pinned");
+    const field = screen.getByLabelText("Filter by submission id");
+    expect(field).toHaveValue("sub-pinned");
+    expect(field).toBeDisabled();
+    expect(screen.getByText("CSV").closest("a")?.getAttribute("href")).toContain(
+      "submission_id=sub-pinned",
+    );
+  });
+
+  it("keeps the pin through Clear", async () => {
+    const api = mockAuditApi();
+    renderAudit(<AuditPanel submissionId="sub-pinned" />, {
+      route: "/studies/s1?payload_contains=opus",
+    });
+    await waitFor(() =>
+      expect(api.requestsTo("events").at(-1)?.searchParams.get("payload_contains")).toBe("opus"),
+    );
+    fireEvent.click(screen.getByText("Clear"));
+    await waitFor(() =>
+      expect(api.requestsTo("events").at(-1)?.searchParams.has("payload_contains")).toBe(false),
+    );
+    expect(api.requestsTo("events").at(-1)!.searchParams.get("submission_id")).toBe("sub-pinned");
+  });
+});

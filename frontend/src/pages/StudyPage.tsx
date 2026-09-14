@@ -16,6 +16,11 @@ import { TriagePanel } from "@/components/TriagePanel";
 import { ReviewPanel } from "@/components/ReviewPanel";
 import { DeterminationPanel } from "@/components/DeterminationPanel";
 import { StageStepper, type Stage, type StageName } from "@/components/StageStepper";
+import { AuditPanel } from "@/components/audit/AuditPanel";
+import { ProtocolNumber } from "@/components/ProtocolNumber";
+import { useIsAnyModuleAdmin } from "@/api/roles";
+import { useCurrentUser } from "@/hooks/useAdmin";
+import { useSetAssignee } from "@/hooks/useQueue";
 import { useStudy, useSubmitForReview } from "@/hooks/useStudies";
 
 /** Study status → semantic badge. Never a raw colour: see tailwind.config.ts. */
@@ -32,6 +37,11 @@ export default function StudyPage() {
   const { id } = useParams<{ id: string }>();
   const q = useStudy(id);
   const submit = useSubmitForReview(id ?? "");
+  const me = useCurrentUser();
+  // The audit trail is `require_any_module_admin` on the server; offering
+  // the panel to an analyst would render a 403. Same rule as the admin tab.
+  const canReadAudit = useIsAnyModuleAdmin();
+  const claim = useSetAssignee();
 
   if (q.isLoading)
     return <div className="p-8 text-muted-foreground">Loading…</div>;
@@ -126,6 +136,57 @@ export default function StudyPage() {
           </Badge>
         }
       />
+      {/* The office's own facts about the study: its protocol number, and
+          who is working it. Both live on the header because they are how
+          IRB staff refer to a study — "who has 0412?" — not in a panel. */}
+      <div className="-mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <span className="inline-flex items-center gap-1">
+          <span className="text-muted-foreground">Protocol #</span>
+          <ProtocolNumber
+            studyId={study.id}
+            value={study.protocol_number}
+            editable={study.status !== "closed"}
+          />
+        </span>
+        {submission && (
+          <span className="inline-flex items-center gap-1">
+            <span className="text-muted-foreground">Assigned to</span>
+            {submission.assignee_name ? (
+              <span data-testid="study-assignee">{submission.assignee_name}</span>
+            ) : (
+              <span className="text-muted-foreground" data-testid="study-assignee">
+                nobody
+              </span>
+            )}
+            {/* Self-claim, the analyst's one door (decision D3). Reassigning
+                what a colleague holds is an administrator's act, on the
+                queue. */}
+            {!submission.assignee_id && me.data && study.status !== "closed" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-xs"
+                disabled={claim.isPending}
+                onClick={() =>
+                  claim.mutate(
+                    { submissionId: submission.id, userId: me.data!.id },
+                    {
+                      onSuccess: () => {
+                        toast.success("Claimed.");
+                        q.refetch();
+                      },
+                      onError: (err) =>
+                        toast.error(err instanceof Error ? err.message : "Could not claim"),
+                    },
+                  )
+                }
+              >
+                Claim
+              </Button>
+            )}
+          </span>
+        )}
+      </div>
       {study.description && (
         <p className="max-w-prose text-sm text-muted-foreground">
           {study.description}
@@ -168,6 +229,20 @@ export default function StudyPage() {
           studyId={study.id}
           reviewComplete={reviewComplete}
         />
+      )}
+
+      {/* This submission's own trail — the audit panel pinned to it (SME
+          round two, item 4). Reachable from the record it describes rather
+          than only from Admin → Records → Audit. */}
+      {canReadAudit && submission && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Audit trail</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <AuditPanel submissionId={submission.id} />
+          </CardContent>
+        </Card>
       )}
 
       {isDraft && (
