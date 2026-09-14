@@ -328,6 +328,60 @@ def _reset_admin(data_dir: Path) -> int:
     return 0
 
 
+
+def _selftest_checks(port: int) -> list[str]:
+    """What a built bundle has to prove before anyone ships it.
+
+    Runs inside the app because the app already knows its port, its session
+    behaviour and which modules it mounted; a shell script guessing at those
+    is how a smoke test becomes its own source of false alarms.
+
+    Each check exists because something shipped without it:
+
+    * **The product is mounted.** A module with no `module_entitlements` row is
+      OFF, and every path that switches IRB Review on fires when a user is
+      created -- so an install that already had an administrator got none.
+      `/api/studies` stopped existing, fell through to the SPA static mount,
+      and answered POST with 405. Migration 0036 backfills it; this is what
+      would have caught it. An unauthenticated request to a MOUNTED route is
+      401/403; to a route that is gone it is 405, so the status distinguishes
+      "gated" from "absent".
+    * **The database is real.** `healthz` already runs a query, and reaching
+      here means every migration applied to a fresh database.
+
+    Never makes a model call: those cost money, need a key, and are not what
+    packaging breaks.
+    """
+    import urllib.error
+    import urllib.request
+
+    failures: list[str] = []
+    base = f"http://127.0.0.1:{port}"
+
+    def status_of(path: str, method: str) -> int:
+        req = urllib.request.Request(f"{base}{path}", method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+        except Exception:  # noqa: BLE001 -- any transport failure is a failure
+            return 0
+
+    code = status_of("/api/studies", "POST")
+    if code == 405:
+        failures.append(
+            "IRB Review is not mounted: POST /api/studies -> 405, so the route "
+            "does not exist and the static mount answered instead"
+        )
+    elif code not in (401, 403):
+        failures.append(f"POST /api/studies -> {code} (expected 401 or 403)")
+    else:
+        print(f"SELFTEST irb_review mounted (POST /api/studies -> {code})", flush=True)
+
+    return failures
+
+
 def main() -> int:
     configure_environment()
     run_migrations()
@@ -345,6 +399,24 @@ def main() -> int:
 
     apply_environment_overrides_to_env()
 
+    if os.environ.get("IRB_SELFTEST"):
+        # Entitle the baseline module BEFORE the app is constructed, because
+        # `_mount_active_modules` runs at construction and an unentitled module
+        # is not mounted at all.
+        #
+        # A brand-new database legitimately has no entitlement -- absence of a
+        # row means OFF, and first run switches IRB Review on when the first
+        # administrator is minted. A smoke test starts from an empty data
+        # directory, so without this it would assert the product is missing on
+        # every build and be right every time.
+        #
+        # What it is here to check is the other thing: that an ENTITLED module
+        # actually mounts in a frozen bundle. That is the failure which shipped
+        # on 2026-09-13 and answered POST /api/studies with 405.
+        from modules.activation import ensure_first_run_entitlement
+
+        ensure_first_run_entitlement("selftest")
+
     port = _free_port()
     server = _start_server(port)
     if not _wait_for_health(port):
@@ -354,9 +426,13 @@ def main() -> int:
     # Headless self-test (CI / packaging smoke): prove the frozen app boots +
     # migrates + serves, without opening the GUI window.
     if os.environ.get("IRB_SELFTEST"):
-        print(f"SELFTEST OK: server healthy on :{port}", flush=True)
+        failures = _selftest_checks(port)
+        for line in failures:
+            print(f"SELFTEST FAIL: {line}", flush=True)
+        if not failures:
+            print(f"SELFTEST OK: server healthy on :{port}", flush=True)
         server.should_exit = True
-        return 0
+        return 1 if failures else 0
 
     import webview
 

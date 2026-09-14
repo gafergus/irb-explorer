@@ -7,9 +7,43 @@ Presidio + spaCy (de-identification) and the FastAPI app. Bundles the runtime
 data trees so `resource_root()` (== sys._MEIPASS when frozen) finds them.
 """
 import os
+import subprocess
 import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+#: Marketing version. Changes when the product does.
+VERSION = "0.3.0"
+
+
+def _build_version() -> str:
+    """``0.3.0+<sha>``, or ``0.3.0`` outside a git checkout.
+
+    Every build reported a bare ``0.3.0``, so "which build is this?" could not
+    be answered from the bundle at all. On 2026-09-13 that cost several rounds
+    of support across two machines: the only way to tell a current install from
+    a stale one was to look for a migration file by name and count it.
+
+    A dirty tree is marked, because a bundle built from uncommitted work is not
+    the commit it claims and is exactly the kind that gets shipped by accident.
+    """
+    try:
+        sha = subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout.strip()
+    except Exception:
+        return VERSION
+    if not sha:
+        return VERSION
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        capture_output=True, text=True, timeout=5,
+    ).stdout.strip()
+    return f"{VERSION}+{sha}{'.dirty' if dirty else ''}"
+
+
+BUILD_VERSION = _build_version()
 
 # Put this repo's flat `src/` on sys.path BEFORE any collect_* call.
 #
@@ -222,8 +256,10 @@ app = BUNDLE(
     info_plist={
         "CFBundleName": "VIA",
         "CFBundleDisplayName": "VIA — Virtual IRB Assistant",
-        "CFBundleShortVersionString": "0.3.0",
-        "CFBundleVersion": "0.3.0",
+        # Short string is what a person sees; CFBundleVersion carries the
+        # commit, so a support question is one `PlistBuddy` away.
+        "CFBundleShortVersionString": VERSION,
+        "CFBundleVersion": BUILD_VERSION,
         "NSHighResolutionCapable": True,
         "LSMinimumSystemVersion": "12.0",
         "LSApplicationCategoryType": "public.app-category.medical",
