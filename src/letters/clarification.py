@@ -38,7 +38,7 @@ from db.models import (
     Submission,
     User,
 )
-from letters.generator import LetterError, _load_template
+from letters.generator import LetterError, _load_template, irb_number
 
 TEMPLATE_ID = "pi_clarification"
 
@@ -117,9 +117,9 @@ def build_tokens(
     today = now or datetime.utcnow()
     return {
         "submission_id": submission_id,
-        # Derived the same way `letters.generator` derives it, so the two
-        # letters a PI receives on one submission carry the same number.
-        "irb_number": f"IRB-{submission_id[:8]}",
+        # The same function `letters.generator` uses, so the two letters a
+        # PI receives on one submission carry the same number.
+        "irb_number": irb_number(study, submission_id),
         "pi_name": (study.pi_name if study else None) or "Principal Investigator",
         "pi_address": None,
         "study_title": (study.title if study else None) or "(untitled study)",

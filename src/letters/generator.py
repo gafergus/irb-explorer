@@ -98,6 +98,22 @@ def _analyst_name(session: Session, det: Determination) -> str:
     return attributed_name(det.decided_by_name, session, det.decided_by) or "IRB Analyst"
 
 
+def irb_number(study: Study | None, submission_id: str) -> str:
+    """The number the letter files the study under.
+
+    The institution's own ``studies.protocol_number`` when it has one --
+    that is what IRB staff call the study and what the queue shows, and a PI
+    matching a letter to their records needs the same string (functional
+    test W5, 2026-09-15: the letters carried the submission uuid instead).
+    Otherwise the derived form the letters always used, so a study that
+    predates the column, or was created without one, renders exactly as it
+    did. Every letter derives it here, so the two a PI receives on one
+    submission cannot disagree.
+    """
+    number = (study.protocol_number or "").strip() if study else ""
+    return number or f"IRB-{submission_id[:8]}"
+
+
 def build_tokens(
     session: Session, det: Determination, *, now: datetime | None = None
 ) -> dict:
@@ -122,7 +138,7 @@ def build_tokens(
         "analyst_name": _analyst_name(session, det),
         "pathway": _PATHWAY_LABEL.get(review_type, review_type or "—"),
         "rationale": det.rationale or "",
-        "irb_number": f"IRB-{sub.id[:8]}" if sub else "",
+        "irb_number": irb_number(study, sub.id) if sub else "",
         "approved_documents": "the submitted study materials",
     }
     if outcome == "approved":
