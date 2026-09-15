@@ -49,6 +49,9 @@ from db.models import (
     StageName,
     Stipulation,
     StipulationAdequacy,
+    Study,
+    StudyStatus,
+    Submission,
     SubmissionStage,
 )
 from review.decisions import review_completion_state
@@ -82,6 +85,39 @@ class DeterminationAlreadyDecidedError(DeterminationError):
 
 class RevisionError(DeterminationError):
     """Invalid revision-loop operation (wrong outcome, missing revision, etc.)."""
+
+
+class StudyClosedError(DeterminationError):
+    """The study is closed, and a closed study is done.
+
+    Closure starts the OHRP retention clock (45 CFR 46.115(b), SME answer
+    G4). A determination that moves after it makes the closed record say
+    something it did not say when the clock started -- functional test W6
+    (2026-09-15) finalized a contingent determination as approved after
+    `study.closed`, and nothing refused. There is no reopen today; the
+    message says so, because an analyst who closed the wrong study should
+    learn their options from the refusal.
+    """
+
+
+def require_open_study(session: Session, submission_id: str) -> Study:
+    """The submission's study, or ``StudyClosedError`` if it is closed.
+
+    Called by every Stage 5 write that moves the determination -- and by
+    the routes that queue work against one, so a re-review is refused
+    before anything is claimed or a model is called.
+    """
+    sub = session.get(Submission, submission_id)
+    study = session.get(Study, sub.study_id) if sub else None
+    if study is None:
+        raise DeterminationError("no study for this submission")
+    if study.status == StudyStatus.CLOSED:
+        raise StudyClosedError(
+            f"study {study.id} is closed; a closed study is done and its "
+            "determination cannot change. There is no reopen -- closure "
+            "starts the retention clock and is final."
+        )
+    return study
 
 
 def _get_determination(session: Session, submission_id: str) -> Determination:
@@ -258,6 +294,7 @@ def record_revision(
     arrived (`RevisionKind`); a ``pi_response`` revision is the one the
     model can re-review, once its documents are attached and readable.
     """
+    require_open_study(session, submission_id)
     det = _get_determination(session, submission_id)
     if det.outcome != DeterminationOutcome.CONTINGENT.value:
         raise RevisionError("revisions apply only to a contingent determination")
@@ -432,6 +469,7 @@ def finalize_after_revision(
     ``disapproved`` are allowed escalations. This is the one sanctioned
     ``contingent → *`` transition (the initial outcome is otherwise immutable).
     """
+    require_open_study(session, submission_id)
     det = _get_determination(session, submission_id)
     if det.outcome != DeterminationOutcome.CONTINGENT.value:
         raise RevisionError("only a contingent determination can be finalized")
