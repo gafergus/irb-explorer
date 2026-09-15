@@ -90,6 +90,7 @@ from settings.models import (
     AuthSettings,
     FeedbackSettings,
     KBSettings,
+    LearningSettings,
     LLMSettings,
     RetentionSettings,
     StorageSettings,
@@ -506,4 +507,34 @@ def put_kb_settings(
     set_group(SettingsGroup.KB, body, user_id=current_user.id)
     cfg = get_group(SettingsGroup.KB)
     assert isinstance(cfg, KBSettings)
+    return cfg
+
+
+# --- Learning loop: whether analyst corrections are collected at all --------
+#
+# SME ask 4.2 (2026-08-15) declined the loop and it was hard-gated off in
+# source, deliberately below this layer. The SME reversed that on 2026-09-14
+# ("this should affect the BEHAVIOR of the system. They need an easy way to
+# see what was done and how it will be integrated"), so the switch is now a
+# setting — still off by default, and a system administrator's like every
+# other group here. Curating what is taught stays with the IRB module admin on
+# the Calibration screen; this only decides whether candidates are collected.
+# Both decisions are recorded verbatim in `learning/policy.py`.
+
+
+@router.get("/learning", response_model=LearningSettings)
+def get_learning_settings() -> LearningSettings:
+    cfg = get_group(SettingsGroup.LEARNING)
+    assert isinstance(cfg, LearningSettings)
+    return cfg
+
+
+@router.put("/learning", response_model=LearningSettings)
+def put_learning_settings(
+    body: LearningSettings,
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
+) -> LearningSettings:
+    set_group(SettingsGroup.LEARNING, body, user_id=current_user.id)
+    cfg = get_group(SettingsGroup.LEARNING)
+    assert isinstance(cfg, LearningSettings)
     return cfg

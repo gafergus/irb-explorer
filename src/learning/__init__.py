@@ -3,18 +3,24 @@
     element_feedback (raw)  →  example_candidates (review queue)  →  example_sets
                                                                  →  kb_documents
 
-**SWITCHED OFF AT THE PRODUCT LEVEL.** SME ask 4.2 (2026-08-15): "To start off,
-I think having the system behave identically for everyone is best." Every write
-path here refuses — see ``learning.policy``, which explains why that is a
-refusal rather than a default and what it would take to reverse. Everything
-below describes how the loop works when it is on, and remains accurate; nothing
-has been deleted.
+**Off by default; a system administrator turns it on.** SME ask 4.2
+(2026-08-15) declined the loop — "To start off, I think having the system
+behave identically for everyone is best" — and it was hard-gated off in
+source. On 2026-09-14 the SME reversed that through the product owner: "this
+should affect the BEHAVIOR of the system. They need an easy way to see what
+was done and how it will be integrated." The gate is now
+``LearningSettings.enabled`` (see ``learning.policy``, which records both
+decisions verbatim), and every write path here still calls
+:func:`policy.assert_learning_enabled` first.
 
-**Nothing here is automatic.** A candidate is created by an explicit analyst or
-reviewer act, reviewed by a second person, and only then injected into prompts.
-Auto-drafting a candidate from every piece of feedback would create a queue
-nobody reads, and a queue nobody reads is where a PHI-bearing steer eventually
-gets promoted.
+**Candidates arrive from analyst work; promotion never does.** With the loop
+on, a ``modify`` disposition or an applied steer becomes a *pending* candidate
+through ``learning.intake`` — the one writer for that path, which runs the
+PHI gate on the way in so that only de-identified text is ever stored. A
+hand-written candidate (the admin form) is still possible. What is NOT
+automatic is the step that matters: a candidate becomes part of a prompt only
+when an IRB Review admin approves it, having seen the exact text the check
+will be given, and then publishes the set.
 
 **The PHI gate is the point of this package.** Promotion is the ONE place where
 prose written about a single submission crosses into every future prompt for a
@@ -34,8 +40,9 @@ recommendation, and no cohort or benchmark figure appears in a review surface.
 was a portable, layer-(b) answer that belonged in a ``PROMPT_VERSION`` bump so
 every institution benefits. It was answered on 2026-08-15 and landed exactly
 there — in ``DO_NOT_FLAG`` on each of the eight § 46.111 check prompts, not in
-a local example set. That this loop is now switched off makes the point moot,
-and it landing in the right place is why.
+a local example set. The loop being switchable again does not move it: an
+answer every institution needs belongs in the shipped prompt, and a local
+example set is for what one office decides about its own calibration.
 """
 
 from __future__ import annotations
@@ -47,8 +54,9 @@ from learning.candidates import (
     create_candidate_from_feedback,
     reject_candidate,
 )
+from learning.intake import propose_from_correction
 from learning.policy import (
-    LEARNING_LOOP_ENABLED,
+    LEARNING_SWITCH_LOCATION,
     LearningLoopDisabled,
     assert_learning_enabled,
     learning_loop_enabled,
@@ -62,7 +70,7 @@ from learning.sets import (
 )
 
 __all__ = [
-    "LEARNING_LOOP_ENABLED",
+    "LEARNING_SWITCH_LOCATION",
     "CandidateError",
     "LearningLoopDisabled",
     "PHIGateBlocked",
@@ -74,6 +82,7 @@ __all__ = [
     "create_candidate",
     "create_candidate_from_feedback",
     "learning_loop_enabled",
+    "propose_from_correction",
     "publish_example_set",
     "reject_candidate",
     "render_examples",

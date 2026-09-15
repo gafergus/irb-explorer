@@ -37,7 +37,12 @@ engineering decision to make and document, not an ask to file.
   riding *alongside* 45 CFR 46 for drug and device review types.
 - **Device boundary** (ask 1.2). "Approved device used in accordance with its
   labeling"; the discriminator is whether it is evaluated for safety/efficacy.
-- **Learning loop declined** (ask 4.2), hard-gated in `learning/policy.py`.
+- **Learning loop declined** (ask 4.2), hard-gated in `learning/policy.py` —
+  **REVERSED by the SME through the product owner 2026-09-14** ("this
+  should affect the BEHAVIOR of the system. They need an easy way to see
+  what was done and how it will be integrated"). The gate is now
+  `LearningSettings.enabled`, off by default; see "The learning loop is on,
+  admin-curated" below.
 - **KB opened at every stage** (ask 6.1); past determinations refused (ask 6.2).
 - **Reviewer role** (ask 4.3) — **REVERSED by the product owner
   2026-09-03; the role is retired and an institution admin now controls
@@ -49,6 +54,21 @@ engineering decision to make and document, not an ask to file.
 
 **Newest work** (everything below is on `main` unless a bullet names a
 branch):
+
+- **Admin-curated learning (branch `feat/wp1-learning-loop`, SME round two
+  item 1, 2026-09-14)** — the loop declined on 2026-08-15 is on, behind two
+  human gates. `LearningSettings.enabled` (system admin, Setup → Analyst
+  feedback, default off) decides whether corrections are *collected*: a
+  `modify` disposition or an applied steer becomes a pending
+  `example_candidate` through `src/learning/intake.py`, the one writer,
+  which runs the PHI gate on the way in and records a refusal as a
+  `rejected` row with the text withheld. An IRB module admin decides what is
+  *taught*, per candidate, on Content → Calibration, which shows what the
+  model said, what the analyst changed it to, and — as the server-rendered
+  prompt slot — what approving does (`GET .../candidates/{id}/effect`).
+  Publishing stays a second step, counted on the screen and done per check
+  by `POST .../sets/{check_id}/publish-approved`, which keeps what is live
+  and adds the new. No migration. The admin route count moves 78 → 83.
 
 - **Institutional policy that conflicts with the regulation (branch
   `feat/kb-policy-conflicts`, SME round two item 2, 2026-09-14)** — "if
@@ -85,7 +105,7 @@ branch):
   migration 0028 replaces the global `users.role` with `user_module_roles`
   (one role per person per module) and adds time-limited
   `super_admin_grants`; access is gated once per router rather than once per
-  route (20 per-route gates deleted; 3 router declarations now cover 78
+  route (20 per-route gates deleted; 3 router declarations now cover 83
   admin routes — counting method pinned in design.md §16.4 and enforced by
   `tests/auth/test_route_count.py`, because this figure has been wrong four
   times); identity arrives through an `AuthProvider` seam with a real
@@ -218,14 +238,14 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**Tests passing** — 2509 Python tests collected, 2507 passing and 2 skipped
+**Tests passing** — 2541 Python tests collected, 2539 passing and 2 skipped
 (`tests/evals/test_head_to_head_eval.py` skips until someone records real
 competitor-model responses; nothing in this repo fabricates them — and
 `tests/parsing/test_docling_parser.py` skips on a clone that has not run
-`make fixtures`). Frontend: 168 vitest tests across 24 files, plus
+`make fixtures`). Frontend: 171 vitest tests across 25 files, plus
 `tsc -b --noEmit`. Both figures are what `PYTHONPATH=src pytest -q` and
-`npx vitest run` printed on 2026-09-14 on
-`feat/kb-policy-conflicts`; the previous 2458/131 were stale.
+`npx vitest run` printed on 2026-09-15 on
+`feat/wp1-learning-loop`; the previous 2509/168 were stale.
 The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
@@ -554,6 +574,74 @@ A steered re-run needs none of this: the steer is in the prompt, so the hash
 differs already. Same for the `strict=True` retry each runner makes on a
 malformed response — a different rendering is a different key, which is why
 the retry can succeed at all.
+
+## The learning loop is on, admin-curated
+
+SME ask 4.2 (2026-08-15) declined calibration examples — "To start off, I
+think having the system behave identically for everyone is best" — and
+`learning/policy.py` hard-gated the loop off in source, below the settings
+layer, so no operator could flip it alone. On 2026-09-14 the SME reversed
+that through the product owner: "this should affect the BEHAVIOR of the
+system. They need an easy way to see what was done and how it will be
+integrated." Both decisions are recorded verbatim at the gate, and
+`tests/learning/test_gate_reversed.py` is where the reversal lives — the same
+shape as `test_reviewer_role_retired.py`, so a deleted `test_disabled.py`
+does not read as an accident.
+
+**Two gates, two people.** `LearningSettings.enabled` (Setup → Analyst
+feedback, system admin, **default off**) decides whether corrections are
+*collected*. An IRB module admin decides what is *taught*, one candidate at a
+time on Content → Calibration. Neither gate alone changes what the model is
+given; approval alone does not either — publishing is a second step, and the
+screen counts approvals that are not live yet so nobody mistakes the one for
+the other.
+
+**Candidates come from analyst work.** `src/learning/intake.py` is the one
+writer: a `modify` disposition (`api/review.py`, after its commit) and an
+applied steer (`feedback/service.py::rerun_with_steer`, phase 4) each become
+one pending `example_candidate` whose `situation` is what the model said,
+quoted, and whose `correct_behavior` is what the analyst wrote, verbatim.
+Both callers invoke it **after** their own commit and treat a failure as a
+log line: the intake's PHI gate goes through the LLM gateway, which opens its
+own session, and running it inside an open write transaction deadlocks
+SQLite — the same constraint `rerun_with_steer` already documents. Only
+review checks carry an examples slot, so a steer on a gate or a triage
+classification queues nothing.
+
+**The PHI gate runs at intake, not only at approval.** Text lifted off a
+finding may quote the protocol, so `intake` clears both fields through
+`promotion.run_phi_gate` before anything is stored. A correction the gate
+cannot clear is recorded as a **refused** candidate — `status = rejected`,
+`phi_gate_passed = False`, both texts replaced by `WITHHELD_TEXT`,
+`phi_gate_note` saying why — so the admin can see a correction was made and
+could not be taken, without the words being in the table. Approval runs the
+gate again; two independent checks on the one boundary that matters.
+
+**"How it will be integrated" is rendered text, not a description.**
+`GET /api/admin/learning/candidates/{id}/effect` returns the example as
+`sets.render_examples` writes it and the whole examples slot the check would
+receive — active members plus this one, inside the fence — from
+`check_shared.render_examples_slot`, the same `_block` + `_EXAMPLES_FENCE`
+the runner's prompt goes through. `tests/learning/test_effect.py` holds the
+slot on screen equal to a substring of the rendered check prompt, and holds
+the thing the SME actually asked for: after approve + publish, the same
+submission text is a different `input_hash` — a cache miss, not a replay —
+because the example set is part of the prompt and the determinism cache
+invalidates by construction (see "The same text returns the same answer").
+
+**Publishing adds; pruning is deliberate.** `POST
+/api/admin/learning/sets/{check_id}/publish-approved` publishes the next
+version as everything the active set carries plus every approved,
+unpublished candidate for that check. The explicit `POST /sets` with a
+candidate list still exists and still *replaces*, which is the right
+primitive for removing an example and the wrong default for "integrate this
+correction".
+
+No new event types: `learning.candidate_proposed` gained a `source` payload
+key (`manual` | `disposition` | `steer`), `learning.candidate_phi_blocked`
+now also fires from intake, and `learning.example_set_published` is what
+publish-approved writes. Candidate prose stays out of every payload, the
+same posture as `feedback_text` and `chunk_text`.
 
 ## The parser damages text, and undoing it is part of parsing
 
@@ -885,12 +973,15 @@ decides what it is taught. The product owner reversed it once the cost was
 put to them.
 
 State the consequence, not just the change: **an institution admin now
-controls what the model is taught.** The knowledge base, the learning loop,
-the example sets and removed documents are gated by
-`require_module_admin(Module.IRB_REVIEW)`, and no role now separates
-administering the software from deciding what it learns. If that ownership
-belongs back with the SMEs, it returns as a decision to revisit — not as a
-bug. [`tests/auth/test_reviewer_role_retired.py`](tests/auth/test_reviewer_role_retired.py)
+controls what the model is taught — and since 2026-09-14 the model is
+taught.** The knowledge base, the learning loop, the example sets and
+removed documents are gated by `require_module_admin(Module.IRB_REVIEW)`,
+and no role now separates administering the software from deciding what it
+learns. With the learning loop switched on (a system administrator's
+setting), every analyst correction lands in front of that admin, who
+approves or rejects it having read the exact prompt text it would become.
+If that ownership belongs back with the SMEs, it returns as a decision to
+revisit — not as a bug. [`tests/auth/test_reviewer_role_retired.py`](tests/auth/test_reviewer_role_retired.py)
 is where that is recorded, and it exists precisely so a deleted test does
 not become an accident six months from now. Existing reviewers mapped to
 `irb_review:admin` in migration 0028 — retired *upward*, so nobody lost
@@ -935,16 +1026,16 @@ by module" below for where it ended up and why.
 
 The per-route `Depends(require_admin)` parameters were deleted for this —
 **20** of them across `src/api/admin/`, replaced by **three** router-level
-declarations now covering **78** route decorators there. (Count them from
+declarations now covering **83** route decorators there. (Count them from
 the diff and you may get 24 or 42; those are the lines that *contain*
 `Depends(require_admin)` and the lines that merely *mention* `require_admin`
 — imports, prose, the alias and the old router-level declaration included.
-20 is the number of actual route parameters. For the 78, the counting method
+20 is the number of actual route parameters. For the 83, the counting method
 is pinned in design.md §16.4 and enforced by
 `tests/auth/test_route_count.py`: the pattern must allow a prefix before
 `router`, because two routers there are not named plain `router` —
 `kb._context_router` and `modules.catalog_router` — and every pattern that
-misses them yields 72.) The rule is stated once on
+misses them yields 81.) The rule is stated once on
 the router in
 [`src/api/admin/__init__.py`](src/api/admin/__init__.py), so a route added
 to one of those files inherits its file's rule without anybody remembering
@@ -1588,7 +1679,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (2509 tests)
+make test                        # full Python suite (2541 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

@@ -78,8 +78,10 @@ import {
   useTelemetrySettings,
   useFeedbackSettings,
   usePutFeedbackSettings,
+  useLearningSettings,
+  usePutLearningSettings,
 } from "@/hooks/useAdmin";
-import type { FeedbackSettings } from "@/hooks/useAdmin";
+import type { FeedbackSettings, LearningSettings } from "@/hooks/useAdmin";
 
 /** Admin sections, grouped.
  *
@@ -835,6 +837,7 @@ function FeedbackPanel() {
   if (!form) return <PanelLoading error={q.error} />;
 
   return (
+    <div className="space-y-4">
     <Card>
       <CardHeader>
         <CardTitle>Analyst feedback</CardTitle>
@@ -891,6 +894,81 @@ function FeedbackPanel() {
           onClick={() =>
             mut.mutate(form, {
               onSuccess: () => toast.success("Feedback settings saved."),
+              onError: (err) =>
+                toast.error(err instanceof Error ? err.message : "Save failed"),
+            })
+          }
+        >
+          {mut.isPending ? "Saving…" : "Save"}
+        </Button>
+      </CardContent>
+    </Card>
+    <LearningSwitchPanel />
+    </div>
+  );
+}
+
+/** Whether analyst corrections are collected as calibration candidates.
+ *
+ *  Off by default. SME ask 4.2 (2026-08-15) declined the learning loop and it
+ *  was hard-gated off in source; the SME reversed that on 2026-09-14 through
+ *  the product owner ("this should affect the BEHAVIOR of the system. They
+ *  need an easy way to see what was done and how it will be integrated").
+ *  This switch only decides whether corrections are collected. What is taught
+ *  is decided one candidate at a time on Content → Calibration, by an IRB
+ *  Review admin, who sees the exact prompt text before approving.
+ */
+function LearningSwitchPanel() {
+  const q = useLearningSettings();
+  const mut = usePutLearningSettings();
+  const [form, setForm] = useState<LearningSettings | null>(null);
+
+  useEffect(() => {
+    if (q.data) setForm(q.data);
+  }, [q.data]);
+
+  if (!form) return <PanelLoading error={q.error} />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Learn from analyst corrections</CardTitle>
+        <CardDescription>
+          Whether an analyst's rewrite of a finding, or a steer that re-ran a
+          check, is queued for an administrator to consider as a calibration
+          example.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+            />
+            Learn from analyst corrections
+          </label>
+          <p className="text-xs text-muted-foreground">
+            Off by default. Turning it on collects corrections into the queue
+            on Content → Calibration; nothing reaches the model until an
+            administrator approves a correction there, having read the exact
+            text the check will be given, and publishes it. Corrections are
+            de-identified on the way in, and a correction that cannot be
+            verified clean is refused rather than queued. Turning it off again
+            stops collection and leaves what was published in place.
+          </p>
+        </div>
+        <Button
+          disabled={mut.isPending}
+          onClick={() =>
+            mut.mutate(form, {
+              onSuccess: () =>
+                toast.success(
+                  form.enabled
+                    ? "Corrections will now be queued for review."
+                    : "Corrections are no longer collected.",
+                ),
               onError: (err) =>
                 toast.error(err instanceof Error ? err.message : "Save failed"),
             })

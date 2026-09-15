@@ -770,6 +770,37 @@ export function usePutFeedbackSettings() {
   });
 }
 
+// --- Learning loop: whether analyst corrections are collected at all ---------
+
+export type LearningSettings = components["schemas"]["LearningSettings"];
+
+export function useLearningSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings", "learning"],
+    queryFn: async () =>
+      jsonOrThrow<LearningSettings>(await fetch(`${ADMIN}/settings/learning`)),
+  });
+}
+
+export function usePutLearningSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: LearningSettings) =>
+      jsonOrThrow<LearningSettings>(
+        await fetch(`${ADMIN}/settings/learning`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "settings", "learning"] });
+      // The Calibration tab reads /learning/status, not this group.
+      qc.invalidateQueries({ queryKey: ["learning"] });
+    },
+  });
+}
+
 // --- Knowledge base: whether it is consulted, and where ----------------------
 
 export type KBSettings = components["schemas"]["KBSettings"];

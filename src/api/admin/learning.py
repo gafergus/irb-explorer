@@ -1,28 +1,40 @@
 """The calibration-example review queue.
 
+    GET    /api/admin/learning/status                → is the loop on, and if not, where the switch is
     GET    /api/admin/learning/candidates            → the queue
-    POST   /api/admin/learning/candidates            → propose one directly
+    POST   /api/admin/learning/candidates            → propose one by hand
+    GET    /api/admin/learning/candidates/{id}/effect → what approving THIS one does
     POST   /api/admin/learning/candidates/{id}/approve  → runs the PHI gate
     POST   /api/admin/learning/candidates/{id}/reject
+    GET    /api/admin/learning/publishable           → per check: approvals not yet live
+    POST   /api/admin/learning/sets/{check_id}/publish-approved → make them live
     GET    /api/admin/learning/sets                  → published sets
-    POST   /api/admin/learning/sets                  → freeze + publish
+    POST   /api/admin/learning/sets                  → freeze + publish an explicit list
     GET    /api/admin/learning/sets/{check_id}/preview → the exact injected text
 
-**Every write route here returns 409.** SME ask 4.2 (2026-08-15) declined
-calibration examples for v1 — "having the system behave identically for
-everyone is best" — and ``learning.policy`` enforces that below the settings
-layer. The read routes still work: an institution that published a set before
-the refusal landed can still see it. Nothing new can be created.
+**Every write route returns 409 while the loop is off.** SME ask 4.2
+(2026-08-15) declined calibration examples; the SME reversed that on
+2026-09-14 through the product owner, and ``learning.policy`` now reads a
+system-administrator setting rather than a source constant. Off is still the
+default. The read routes work in both states: an institution that published a
+set keeps seeing it.
+
+**The screen is "what was done and how it will be integrated."** Those are the
+SME's words, and ``candidate_effect`` is the second half of them: for one
+pending candidate it returns the calibration example it will become, rendered
+by the same function that freezes a set, and the whole examples slot the check
+would receive if it were approved and published — fence and guardrail
+included, from the same renderer the runner uses. A description of what
+approval does is not enough; the admin reads the text.
 
 Gated on admin of IRB Review, alongside the knowledge base — what this loop
-would teach is IRB Review's content, not the install's configuration. SME ask
+teaches is IRB Review's content, not the install's configuration. SME ask
 4.3 Q2 (2026-08-15) approved a distinct `reviewer` role for exactly these
 content surfaces; the product owner retired that role on 2026-09-03 in favour
 of roles held per module, which is what `require_module_admin` now reads.
 
 Ask 4.3 Q3 answered the separation-of-duties question in advance: "Analyst can
-approve it themselves." So when this does come back, do not build a
-different-person rule.
+approve it themselves." So there is no different-person rule here.
 """
 
 from __future__ import annotations
@@ -47,7 +59,11 @@ from db.models import (
 from db.session import get_session
 from learning import candidates as candidates_mod
 from learning import sets as sets_mod
-from learning.policy import LearningLoopDisabled, learning_loop_enabled
+from learning.policy import (
+    LEARNING_SWITCH_LOCATION,
+    LearningLoopDisabled,
+    learning_loop_enabled,
+)
 from learning.promotion import PHIGateBlocked
 
 router = APIRouter(
@@ -86,8 +102,48 @@ class CandidateOut(BaseModel):
     review_reason_code: str | None
     promoted_to: str | None
     source_feedback_id: str | None
+    created_by_name: str | None
+    reviewed_by_name: str | None
     reviewed_at: datetime | None
     created_at: datetime
+
+
+class CandidateEffectOut(BaseModel):
+    """What approving (and publishing) one candidate does to one check.
+
+    ``rendered_example`` is this candidate alone, as ``sets.render_examples``
+    writes it. ``prompt_slot`` is the whole examples slot the check would be
+    given afterwards — the active set's members plus this one, inside the
+    fence — from ``check_shared.render_examples_slot``, the same function the
+    runner's prompt goes through. ``de_identified`` says whether the text
+    shown is already what would be published (cleared at intake) or would
+    first pass the PHI gate at approval, which can change it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: str
+    check_id: str
+    check_label: str
+    prompt_id: str | None
+    example_number: int
+    rendered_example: str
+    prompt_slot: str
+    active_example_count: int
+    active_version: str | None
+    de_identified: bool
+
+
+class PublishableOut(BaseModel):
+    """One check's standing: how many approvals are waiting to go live."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    check_id: str
+    check_label: str
+    unpublished_approved: int
+    active_version: str | None
+    active_example_count: int
 
 
 class RejectIn(BaseModel):
@@ -143,6 +199,20 @@ def _map_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=422, detail=str(exc))
 
 
+def _check_label(check_id: str | None) -> str:
+    from llm.prompts.check_shared import CHECK_PROMPTS
+
+    module = CHECK_PROMPTS.get(check_id or "")
+    return str(getattr(module, "CHECK_LABEL", check_id or "")) if module else (check_id or "")
+
+
+def _prompt_id(check_id: str | None) -> str | None:
+    from llm.prompts.check_shared import CHECK_PROMPTS
+
+    module = CHECK_PROMPTS.get(check_id or "")
+    return str(getattr(module, "PROMPT_ID", "")) or None if module else None
+
+
 # --- routes -----------------------------------------------------------------
 
 
@@ -168,10 +238,11 @@ def status_() -> LearningStatusOut:
             ""
             if enabled
             else (
-                "Calibration examples are switched off. The subject-matter "
-                "reviewers decided the system should behave identically for "
-                "every institution, so an analyst's correction stays with the "
-                "submission it was written about."
+                "Calibration examples are switched off, so an analyst's "
+                "correction stays with the submission it was written about. "
+                "A system administrator can turn the loop on under "
+                f"{LEARNING_SWITCH_LOCATION}; corrections then arrive here "
+                "for approval."
             )
         ),
     )
@@ -225,6 +296,91 @@ def post_candidate(
     session.commit()
     session.refresh(candidate)
     return candidate
+
+
+@router.get("/candidates/{candidate_id}/effect", response_model=CandidateEffectOut)
+def candidate_effect(
+    candidate_id: str,
+    session: Annotated[Session, Depends(get_session)],
+) -> CandidateEffectOut:
+    """How this candidate will be integrated, as the text the check receives.
+
+    Rendered with the same two functions the product uses — ``render_examples``
+    at publish and ``render_examples_slot`` at prompt time — so the screen
+    cannot show something other than what the model would be given.
+    """
+    candidate = session.get(ExampleCandidate, candidate_id)
+    if candidate is None:
+        raise HTTPException(status_code=404, detail=f"no candidate {candidate_id!r}")
+    if not candidate.check_id:
+        raise HTTPException(
+            status_code=422,
+            detail="this candidate names no check, so there is nothing to inject it into",
+        )
+    from llm.prompts.check_shared import render_examples_slot
+
+    live = sets_mod.active_members(session, candidate.check_id)
+    already_live = any(m.id == candidate.id for m in live)
+    after = live if already_live else [*live, candidate]
+    active = sets_mod.active_set_for(session, candidate.check_id)
+    return CandidateEffectOut(
+        candidate_id=candidate.id,
+        check_id=candidate.check_id,
+        check_label=_check_label(candidate.check_id),
+        prompt_id=_prompt_id(candidate.check_id),
+        example_number=next(i for i, m in enumerate(after) if m.id == candidate.id) + 1,
+        rendered_example=sets_mod.render_examples([candidate]),
+        prompt_slot=render_examples_slot(sets_mod.render_examples(after)),
+        active_example_count=len(live),
+        active_version=str(active.version) if active else None,
+        de_identified=bool(candidate.phi_gate_passed),
+    )
+
+
+@router.get("/publishable", response_model=list[PublishableOut])
+def publishable(
+    session: Annotated[Session, Depends(get_session)],
+) -> list[PublishableOut]:
+    """Per check: approvals waiting to go live. Empty when nothing waits.
+
+    Approval alone changes nothing the model is given; publishing does. This
+    is what lets the screen say so with a number rather than a paragraph.
+    """
+    out: list[PublishableOut] = []
+    for check_id in sets_mod.checks_with_unpublished_approvals(session):
+        active = sets_mod.active_set_for(session, check_id)
+        out.append(
+            PublishableOut(
+                check_id=check_id,
+                check_label=_check_label(check_id),
+                unpublished_approved=len(sets_mod.unpublished_approved(session, check_id)),
+                active_version=str(active.version) if active else None,
+                active_example_count=active.example_count if active else 0,
+            )
+        )
+    return out
+
+
+@router.post(
+    "/sets/{check_id}/publish-approved", response_model=ExampleSetOut, status_code=201
+)
+def publish_approved(
+    check_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
+) -> ExampleSet:
+    """Make every approved, unpublished candidate for a check live, keeping
+    what the active set already carries. The step an approval implies."""
+    try:
+        example_set = sets_mod.publish_approved(
+            session, check_id=check_id, user_id=user.email, user_id_fk=user.id
+        )
+    except Exception as exc:
+        session.rollback()
+        raise _map_error(exc) from exc
+    session.commit()
+    session.refresh(example_set)
+    return example_set
 
 
 @router.post("/candidates/{candidate_id}/approve", response_model=CandidateOut)

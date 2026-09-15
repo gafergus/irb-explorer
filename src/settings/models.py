@@ -323,3 +323,27 @@ class StyleSettings(BaseModel):
                 "confidence in the whole system."
             )
         return value
+
+
+class LearningSettings(BaseModel):
+    """Whether analyst corrections may become calibration examples at all.
+
+    ``enabled`` defaults **off**. It is the runtime form of what used to be a
+    source constant in ``learning/policy.py`` — SME ask 4.2 (2026-08-15)
+    declined the learning loop outright, and the gate was put below the
+    settings layer so that no operator could flip it alone. The SME reversed
+    that on 2026-09-14 through the product owner ("this should affect the
+    BEHAVIOR of the system. They need an easy way to see what was done and
+    how it will be integrated"), which is the loop with a human in the gate:
+    a system administrator switches it on here, and every correction still
+    waits for an IRB Review admin's approval on the Calibration screen. Both
+    decisions are recorded verbatim in ``learning/policy.py``.
+
+    Switching this on changes what is *collected*: a ``modify`` disposition
+    or an analyst steer becomes a pending candidate. It changes nothing the
+    model is given until an admin approves and publishes — and switching it
+    off again refuses every write while leaving a published set in place,
+    the same way it always has.
+    """
+
+    enabled: bool = False

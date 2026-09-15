@@ -189,7 +189,9 @@ def post_feedback(
     feedback_id = feedback.id
     if body.request_rerun:
         try:
-            service.rerun_with_steer(feedback_id=feedback_id, user_id=user.email)
+            service.rerun_with_steer(
+                feedback_id=feedback_id, user_id=user.email, user_id_fk=user.id
+            )
         except Exception as exc:
             raise _map_error(exc) from exc
     session.expire_all()
@@ -210,7 +212,7 @@ def post_rerun(
     _require_submission(session, submission_id)
     try:
         return service.rerun_with_steer(
-            feedback_id=feedback_id, user_id=user.email
+            feedback_id=feedback_id, user_id=user.email, user_id_fk=user.id
         )
     except Exception as exc:
         raise _map_error(exc) from exc
