@@ -516,6 +516,14 @@ def set_stipulations(
         session=session,
     )
     session.commit()
+    # The response must be the list that was just written, and
+    # `det.stipulations` is not: it was loaded above to delete the old rows,
+    # `session.delete` does not take a row out of a collection it is already
+    # in, `session.add` does not put a new one in, and the session's
+    # `expire_on_commit=False` means the commit did not expire it either.
+    # `build_state` reads that collection, so unexpired it returned the
+    # PREVIOUS list -- functional test W4, three calls, three stale bodies.
+    session.refresh(det)
     return build_state(session, submission_id)
 
 
