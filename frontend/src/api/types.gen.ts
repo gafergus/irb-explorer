@@ -1908,6 +1908,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions/{submission_id}/determination/revision/pi-response": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Pi Response
+         * @description Record the PI's response as a new revision carrying their documents.
+         *
+         *     The response is PI-authored and may name people, so every document goes
+         *     through parse + de-identification like any other upload; nothing here
+         *     reads it. A `kinds` list parallel to `files` says what each one is (a
+         *     revised consent form is a `consent`); absent, each is `other`.
+         *
+         *     Refused before a letter is confirmed: a PI cannot respond to a
+         *     determination the Board has not issued.
+         */
+        post: operations["record_pi_response_api_submissions__submission_id__determination_revision_pi_response_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/revisions/{revision_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Review Revision
+         * @description Queue the model's re-review of a PI response.
+         *
+         *     Synchronous refusals mirror the runner's pre-flight so the client gets
+         *     the conflict now rather than digging it out of a failed background task:
+         *     the revision must be this submission's latest cycle on a contingent
+         *     determination, its documents must be through parse + de-identification
+         *     with at least one readable, and no re-review may already be running.
+         */
+        post: operations["review_revision_api_submissions__submission_id__revisions__revision_id__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/submissions/{submission_id}/determination/stipulations/{stipulation_id}/adequacy": {
         parameters: {
             query?: never;
@@ -3062,6 +3116,21 @@ export interface components {
             /** Audio */
             audio: string;
         };
+        /** Body_record_pi_response_api_submissions__submission_id__determination_revision_pi_response_post */
+        Body_record_pi_response_api_submissions__submission_id__determination_revision_pi_response_post: {
+            /** Files */
+            files: string[];
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Kinds
+             * @default []
+             */
+            kinds: string[];
+        };
         /** Body_upload_document_api_admin_kb_documents_post */
         Body_upload_document_api_admin_kb_documents_post: {
             /** File */
@@ -3372,6 +3441,12 @@ export interface components {
             /** Draft Stipulations */
             draft_stipulations: components["schemas"]["DraftStipulationOut"][];
             letter: components["schemas"]["LetterOut"] | null;
+            /** Letter Confirmed */
+            letter_confirmed: boolean;
+            /** Study Id */
+            study_id: string;
+            /** Study Status */
+            study_status: string;
             /** Revision Cycle */
             revision_cycle: number;
             /** Revisions */
@@ -5013,6 +5088,25 @@ export interface components {
             stage_completed_at: string | null;
             completion: components["schemas"]["ReviewCompletionOut"];
         };
+        /**
+         * RevisionCheckOut
+         * @description One re-run check on a PI response — the same shape the analyst saw at
+         *     Stage 4, without the DUAL VOCABULARY split (required_docs rides here).
+         */
+        RevisionCheckOut: {
+            /** Check Id */
+            check_id: string;
+            /** Outcome */
+            outcome: string;
+            /** Evidence Excerpt */
+            evidence_excerpt?: string | null;
+            /** Reasoning */
+            reasoning?: string | null;
+            /** Confidence */
+            confidence?: string | null;
+            /** Citation Section Id */
+            citation_section_id?: string | null;
+        };
         /** RevisionIn */
         RevisionIn: {
             /** Pi Response */
@@ -5020,12 +5114,39 @@ export interface components {
         };
         /** RevisionOut */
         RevisionOut: {
+            /** Id */
+            id: string;
             /** Cycle */
             cycle: number;
+            /** Kind */
+            kind: string;
             /** Pi Response */
             pi_response: string;
             /** Created At */
             created_at: string | null;
+            /** Documents */
+            documents: components["schemas"]["DocumentOut"][];
+            review: components["schemas"]["RevisionReviewOut"];
+        };
+        /**
+         * RevisionReviewOut
+         * @description State of the model's re-review of one revision.
+         */
+        RevisionReviewOut: {
+            /** Running */
+            running: boolean;
+            /** Current Step */
+            current_step?: string | null;
+            /** Checks */
+            checks: components["schemas"]["RevisionCheckOut"][];
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            /** Reviewed At */
+            reviewed_at?: string | null;
+            /** Documents Processing */
+            documents_processing: boolean;
+            /** Documents Readable */
+            documents_readable: number;
         };
         /**
          * SessionRenewal
@@ -5082,6 +5203,10 @@ export interface components {
             text: string;
             /** Citation Section Id */
             citation_section_id?: string | null;
+            /** Source Check Id */
+            source_check_id?: string | null;
+            /** Source Finding Id */
+            source_finding_id?: string | null;
         };
         /** StipulationOut */
         StipulationOut: {
@@ -5095,6 +5220,16 @@ export interface components {
             citation_section_id?: string | null;
             /** Adequacy */
             adequacy?: string | null;
+            /** Source Check Id */
+            source_check_id?: string | null;
+            /** Proposed Adequacy */
+            proposed_adequacy?: string | null;
+            /** Proposed From Check Id */
+            proposed_from_check_id?: string | null;
+            /** Proposed Check Outcome */
+            proposed_check_outcome?: string | null;
+            /** Proposed At */
+            proposed_at?: string | null;
             /** Lint Flags */
             lint_flags?: components["schemas"]["LintFlagOut"][];
         };
@@ -9017,6 +9152,83 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeterminationState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_pi_response_api_submissions__submission_id__determination_revision_pi_response_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_record_pi_response_api_submissions__submission_id__determination_revision_pi_response_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeterminationState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_revision_api_submissions__submission_id__revisions__revision_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                revision_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

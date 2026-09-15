@@ -155,8 +155,12 @@ def draft_stipulations(
     the device was not included in your submission. Please attach it for
     review."*
     """
+    # Stage 4 findings only: a re-review of a PI response writes its own set
+    # (`revision_id` set) and those are answers to stipulations, not sources.
     findings = (
-        session.query(Finding).filter_by(submission_id=submission_id).all()
+        session.query(Finding)
+        .filter_by(submission_id=submission_id, revision_id=None)
+        .all()
     )
     kept = [f for f in findings if f.status in _KEPT_STATUSES]
     kept.sort(key=lambda f: (_order_key(f.check_id), f.created_at or ""))
@@ -191,7 +195,11 @@ def _missing_documents_draft(
     """
     check = (
         session.query(ReviewCheck)
-        .filter_by(submission_id=submission_id, check_id=REQUIRED_DOCS_CHECK_ID)
+        .filter_by(
+            submission_id=submission_id,
+            check_id=REQUIRED_DOCS_CHECK_ID,
+            revision_id=None,
+        )
         .one_or_none()
     )
     if check is None or check.outcome != "missing_required":

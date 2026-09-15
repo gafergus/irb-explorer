@@ -12,6 +12,7 @@ from llm_stub import seed_submission
 from sqlalchemy import select
 
 from db.models import (
+    AuditEvent,
     Determination,
     DeterminationLetter,
     Finding,
@@ -152,19 +153,26 @@ def test_contingent_decision_keeps_determination_open() -> None:
         assert det_stage.completed_at is None  # stays open for the revision loop
 
 
-def test_approved_decision_activates_post_approval() -> None:
+def test_approved_decision_completes_the_last_stage() -> None:
+    """Stage 5 is the last stage (decision D2, 2026-09-14): approval
+    completes it and activates nothing downstream."""
     sub_id = _complete_review(with_major_finding=False)
     with SessionLocal() as s:
         run_determination(s, sub_id)
         record_decision(s, sub_id, outcome="approved", rationale=None)
         s.commit()
-        post = s.scalar(
-            select(SubmissionStage).where(
-                SubmissionStage.submission_id == sub_id,
-                SubmissionStage.stage_name == StageName.POST_APPROVAL.value,
-            )
-        )
-        assert post.applicability == StageApplicability.APPLICABLE.value
+        stages = s.scalars(
+            select(SubmissionStage).where(SubmissionStage.submission_id == sub_id)
+        ).all()
+        by_name = {st.stage_name: st for st in stages}
+        assert by_name[StageName.DETERMINATION.value].completed_at is not None
+        assert set(by_name) == {st.value for st in StageName}
+        activated = [
+            e
+            for e in s.scalars(select(AuditEvent)).all()
+            if e.event_type == "stage.applicability_activated"
+        ]
+        assert {e.payload["stage"] for e in activated} == {"determination"}
 
 
 def test_outcome_is_immutable() -> None:
@@ -291,7 +299,7 @@ def test_finalize_requires_all_adequate() -> None:
         finalize_after_revision(s, sub_id, outcome="approved")  # none marked adequate
 
 
-def test_finalize_approved_completes_and_activates_post_approval() -> None:
+def test_finalize_approved_completes_the_determination_stage() -> None:
     from db.models import Stipulation
     from determination.workflow import (
         finalize_after_revision,
@@ -318,14 +326,7 @@ def test_finalize_approved_completes_and_activates_post_approval() -> None:
                 SubmissionStage.stage_name == StageName.DETERMINATION.value,
             )
         )
-        post = s.scalar(
-            select(SubmissionStage).where(
-                SubmissionStage.submission_id == sub_id,
-                SubmissionStage.stage_name == StageName.POST_APPROVAL.value,
-            )
-        )
         assert det_stage.completed_at is not None
-        assert post.applicability == StageApplicability.APPLICABLE.value
 
 
 def test_generator_rejects_unresolved_citation() -> None:

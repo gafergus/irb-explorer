@@ -195,12 +195,23 @@ class InputMode(StrEnum):
 
 
 class StageName(StrEnum):
+    """The five stages of IRB Review.
+
+    Five, not six, since 2026-09-14 (SME round two, decision D2). Stage 6
+    (post-approval) was an enum value and a stage row with no package and no
+    routes; a PI's response to a determination letter is reviewed inside
+    Stage 5, which owns the contingent revision loop. The retired stage's
+    rows still exist in ``submission_stages`` as history — set
+    ``not_applicable`` by migration 0039, never deleted — and are simply not
+    in ``STAGE_ORDER``, so no reader lists them. ``tests/test_five_stages.py``
+    keeps the old name out of ``src/`` and ``frontend/src/``.
+    """
+
     INTAKE = "intake"
     JURISDICTIONAL = "jurisdictional"
     TRIAGE = "triage"
     REVIEW = "review"
     DETERMINATION = "determination"
-    POST_APPROVAL = "post_approval"
 
 
 class StageApplicability(StrEnum):
@@ -216,7 +227,6 @@ STAGE_ORDER: tuple[StageName, ...] = (
     StageName.TRIAGE,
     StageName.REVIEW,
     StageName.DETERMINATION,
-    StageName.POST_APPROVAL,
 )
 
 
@@ -345,6 +355,13 @@ class Document(Base):
     #: Attribution snapshot for the id above — see the module docstring.
     removed_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     removed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Set when the document arrived as part of a PI response to a contingent
+    #: determination (migration 0039). It is a document of the submission
+    #: like any other — parsed, de-identified, readable by the same rule —
+    #: and this says which revision brought it. Plain column, no FK.
+    revision_id: Mapped[str | None] = mapped_column(
+        String(36), nullable=True, index=True
+    )
 
     submission: Mapped["Submission"] = relationship(back_populates="documents")
 
@@ -667,10 +684,23 @@ class ReviewCheck(Base):
 
     __tablename__ = "review_checks"
     __table_args__ = (
-        UniqueConstraint(
+        # One row per (submission, check) for Stage 4 ...
+        Index(
+            "uq_review_checks_original_check",
             "submission_id",
             "check_id",
-            name="uq_review_checks_submission_check",
+            unique=True,
+            sqlite_where=text("revision_id IS NULL"),
+            postgresql_where=text("revision_id IS NULL"),
+        ),
+        # ... and one per (revision, check) for each re-review of a PI
+        # response. NULL revision_ids never collide in either database, so
+        # this index says nothing about the Stage 4 rows. Migration 0039.
+        Index(
+            "uq_review_checks_revision_check",
+            "revision_id",
+            "check_id",
+            unique=True,
         ),
     )
 
@@ -708,6 +738,11 @@ class ReviewCheck(Base):
         ForeignKey("llm_calls.id"), nullable=True
     )
     prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: NULL for the Stage 4 review. Set when this row is the re-review of a
+    #: check against a PI response (migration 0039) — a second set beside the
+    #: original, never a replacement of it. Every Stage 4 reader filters on
+    #: ``revision_id IS NULL``; every Stage 5 reader on the revision it holds.
+    revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -780,6 +815,15 @@ class Finding(Base):
             "submission_id",
             "check_id",
             unique=True,
+            sqlite_where=text("status = 'pending' AND revision_id IS NULL"),
+            postgresql_where=text("status = 'pending' AND revision_id IS NULL"),
+        ),
+        # The same invariant per re-review of a PI response (migration 0039).
+        Index(
+            "uq_findings_pending_per_revision_check",
+            "revision_id",
+            "check_id",
+            unique=True,
             sqlite_where=text("status = 'pending'"),
             postgresql_where=text("status = 'pending'"),
         ),
@@ -828,6 +872,9 @@ class Finding(Base):
     analyst_decided_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
+    #: NULL for a Stage 4 finding. Set when the finding came from the
+    #: re-review of a PI response (migration 0039); see ReviewCheck.
+    revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -1188,9 +1235,38 @@ class Stipulation(Base):
     adequacy_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     #: Attribution snapshot for the id above — see the module docstring.
     adequacy_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: Which Stage 4 check and finding this stipulation came from (migration
+    #: 0039). The drafts always carried it; the stored row did not, so nothing
+    #: could walk stipulation → finding → check to decide what to re-run when
+    #: the PI responds. Null for a stipulation the analyst typed from nothing.
+    source_check_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_finding_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    #: What the re-review of the latest PI response proposes. A PROPOSAL: the
+    #: analyst confirms it through `mark_stipulation_adequacy`, which is the
+    #: only writer of `adequacy`. Reset with `adequacy` when a new cycle opens.
+    proposed_adequacy: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    proposed_from_check_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    proposed_check_outcome: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    proposed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     determination: Mapped["Determination"] = relationship(back_populates="stipulations")
+
+
+class RevisionKind(StrEnum):
+    """How a PI's response reached the product.
+
+    ``RESUBMISSION`` — the analyst summarised it in text (the original R6
+    loop). ``PI_RESPONSE`` — the PI's own documents were uploaded against the
+    revision, so the model can re-review them (SME round two, item 3).
+    """
+
+    RESUBMISSION = "resubmission"
+    PI_RESPONSE = "pi_response"
 
 
 class Revision(Base):
@@ -1199,6 +1275,10 @@ class Revision(Base):
     E3 (resolved): the PI submits a single response document; per-stipulation
     mapping is institution-dependent, so the response is captured as one text
     summary here. ``cycle`` increments per resubmission.
+
+    A ``pi_response`` revision also carries documents (``Document.revision_id``)
+    and, once re-reviewed, a set of ``ReviewCheck`` / ``Finding`` rows linked
+    by ``revision_id`` — beside the Stage 4 set, never in place of it.
     """
 
     __tablename__ = "revisions"
@@ -1209,6 +1289,12 @@ class Revision(Base):
     )
     cycle: Mapped[int] = mapped_column(Integer, nullable=False)
     pi_response: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=RevisionKind.RESUBMISSION.value,
+        server_default="resubmission",
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     determination: Mapped["Determination"] = relationship(back_populates="revisions")

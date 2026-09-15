@@ -12,13 +12,18 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { PiResponseForm } from "@/components/PiResponseForm";
+import { RevisionCard, checkLabel } from "@/components/RevisionCard";
 import {
+  useCloseStudy,
   useConfirmLetter,
   useDecideDetermination,
   useDetermination,
   useDraftLetter,
   useFinalize,
   useJudgeStipulation,
+  useRecordPiResponse,
+  useReviewRevision,
   useRunDetermination,
   useSetStipulations,
   useSubmitRevision,
@@ -60,6 +65,11 @@ interface StipRow {
   seq: number;
   text: string;
   citation_section_id: string;
+  /** Which Stage 4 check / finding this came from. Carried across from the
+   *  draft so a PI response can be re-reviewed against the right check; null
+   *  for a stipulation the analyst typed from nothing. */
+  source_check_id: string | null;
+  source_finding_id: string | null;
 }
 
 export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Props) {
@@ -70,6 +80,9 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
   const draftM = useDraftLetter(submissionId, studyId);
   const confirmM = useConfirmLetter(submissionId, studyId);
   const revisionM = useSubmitRevision(submissionId, studyId);
+  const piResponseM = useRecordPiResponse(submissionId, studyId);
+  const reviewRevisionM = useReviewRevision(submissionId, studyId);
+  const closeM = useCloseStudy(submissionId, studyId);
   const judgeM = useJudgeStipulation(submissionId, studyId);
   const finalizeM = useFinalize(submissionId, studyId);
 
@@ -79,7 +92,7 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
   const [outcome, setOutcome] = useState<Outcome>("contingent");
   const [rationale, setRationale] = useState("");
   const [stips, setStips] = useState<StipRow[]>([]);
-  const [piResponse, setPiResponse] = useState("");
+  const [showResponseForm, setShowResponseForm] = useState(false);
 
   // Seed the form from server state (suggested outcome + any saved stipulations).
   useEffect(() => {
@@ -96,6 +109,8 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
           seq: s.seq,
           text: s.text,
           citation_section_id: s.citation_section_id ?? "",
+          source_check_id: s.source_check_id ?? null,
+          source_finding_id: null,
         })),
       );
     } else if (state.draft_stipulations?.length) {
@@ -118,6 +133,8 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
           seq: d.seq,
           text: d.text,
           citation_section_id: d.citation_section_id ?? "",
+          source_check_id: d.source_check_id ?? null,
+          source_finding_id: d.source_finding_id ?? null,
         })),
       );
     }
@@ -132,7 +149,16 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
   const notRun = !state?.suggested_outcome;
 
   const addStip = () =>
-    setStips((rows) => [...rows, { seq: rows.length + 1, text: "", citation_section_id: "" }]);
+    setStips((rows) => [
+      ...rows,
+      {
+        seq: rows.length + 1,
+        text: "",
+        citation_section_id: "",
+        source_check_id: null,
+        source_finding_id: null,
+      },
+    ]);
   const removeStip = (i: number) =>
     setStips((rows) => rows.filter((_, idx) => idx !== i).map((r, idx) => ({ ...r, seq: idx + 1 })));
 
@@ -144,6 +170,8 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
             seq: s.seq,
             text: s.text,
             citation_section_id: s.citation_section_id || null,
+            source_check_id: s.source_check_id,
+            source_finding_id: s.source_finding_id,
           })),
         });
       }
@@ -155,6 +183,19 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
   }
 
   const letter = state?.letter;
+  // The two post-letter doors (SME round two, item 3). Neither is offered
+  // before the letter is confirmed: nothing has been issued for the PI to
+  // respond to, and closing a study with an unissued determination would
+  // start its retention clock on a decision nobody has communicated.
+  const letterConfirmed = !!state?.letter_confirmed;
+  const studyClosed = state?.study_status === "closed";
+  const revisions = state?.revisions ?? [];
+  const latestCycle = state?.revision_cycle ?? 0;
+  const expectedChecks = new Set(
+    (state?.stipulations ?? [])
+      .filter((s) => s.adequacy !== "adequate" && s.source_check_id)
+      .map((s) => s.source_check_id),
+  ).size;
 
   return (
     <Card>
@@ -384,100 +425,167 @@ export function DeterminationPanel({ submissionId, studyId, reviewComplete }: Pr
               </div>
             )}
 
-            {decided && state.outcome === "contingent" && (
+            {decided && letterConfirmed && (
               <div className="space-y-3 border-t border-border pt-4">
-                <div className="text-sm font-medium">
-                  PI revision loop
-                  {state.revision_cycle > 0 ? ` · cycle ${state.revision_cycle}` : ""}
-                </div>
+                <div className="text-sm font-medium">After the letter</div>
                 <p className="text-xs text-muted-foreground">
-                  Record the PI's response, mark each stipulation adequate or inadequate, then
-                  issue the final determination.
+                  {state.outcome === "contingent"
+                    ? "Close the study, or record the PI's response and have VIA review it against the stipulations."
+                    : "The determination has been issued. Close the study when its record is complete."}
                 </p>
-                <textarea
-                  value={piResponse}
-                  onChange={(e) => setPiResponse(e.target.value)}
-                  placeholder="Summarize the PI's resubmission / response…"
-                  className="min-h-[70px] w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-                />
-                <Button
-                  variant="outline"
-                  disabled={revisionM.isPending || !piResponse.trim()}
-                  onClick={() =>
-                    revisionM.mutate(
-                      { pi_response: piResponse },
-                      {
-                        onSuccess: () => {
-                          setPiResponse("");
-                          toast.success("PI revision recorded");
-                        },
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    variant="outline"
+                    disabled={studyClosed || closeM.isPending}
+                    onClick={() => {
+                      if (!window.confirm("Close this study? This starts the retention clock and cannot be undone.")) return;
+                      closeM.mutate(undefined, {
+                        onSuccess: () => toast.success("Study closed"),
                         onError: (err) =>
-                          toast.error(err instanceof Error ? err.message : "Failed"),
-                      },
-                    )
-                  }
-                >
-                  {revisionM.isPending
-                    ? "Recording…"
-                    : `Record PI resubmission${state.revision_cycle > 0 ? " (new cycle)" : ""}`}
-                </Button>
+                          toast.error(err instanceof Error ? err.message : "Close failed"),
+                      });
+                    }}
+                  >
+                    {studyClosed ? "Study closed" : closeM.isPending ? "Closing…" : "Close study"}
+                  </Button>
+                  {state.outcome === "contingent" && !studyClosed && (
+                    <Button
+                      variant={showResponseForm ? "outline" : "default"}
+                      onClick={() => setShowResponseForm((v) => !v)}
+                    >
+                      {showResponseForm ? "Cancel" : "Record PI response"}
+                    </Button>
+                  )}
+                </div>
 
-                {state.revision_cycle > 0 && (
-                  <div className="space-y-2 rounded-md border border-border p-3">
-                    <div className="text-sm font-medium">Stipulation adequacy</div>
-                    {state.stipulations.map((s) => (
-                      <div key={s.id} className="flex flex-wrap items-center gap-2 text-sm">
-                        <span className="flex-1">
-                          {s.seq}.{" "}
-                          <LintMarkedText text={s.text} flags={s.lint_flags ?? []} />
-                        </span>
-                        <CopyButton
-                          title={`Copy stipulation ${s.seq}`}
-                          text={() =>
-                            stipulationClipboardText(s.seq, s.text, s.citation_section_id)
+                {showResponseForm && state.outcome === "contingent" && (
+                  <PiResponseForm
+                    pending={piResponseM.isPending || revisionM.isPending}
+                    onSubmitDocuments={async (args) => {
+                      try {
+                        await piResponseM.mutateAsync(args);
+                        toast.success("PI response recorded — documents are being processed");
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : "Failed to record the response");
+                        throw e;
+                      }
+                    }}
+                    onSubmitSummary={async (summary) => {
+                      try {
+                        await revisionM.mutateAsync({ pi_response: summary });
+                        toast.success("PI response recorded");
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : "Failed to record the response");
+                        throw e;
+                      }
+                    }}
+                    onDone={() => setShowResponseForm(false)}
+                  />
+                )}
+
+                {state.outcome === "contingent" && revisions.length > 0 && (
+                  <div className="space-y-3">
+                    {[...revisions]
+                      .sort((a, b) => b.cycle - a.cycle)
+                      .map((rev) => (
+                        <RevisionCard
+                          key={rev.id}
+                          revision={rev}
+                          isLatest={rev.cycle === latestCycle}
+                          expectedChecks={expectedChecks}
+                          reviewPending={reviewRevisionM.isPending}
+                          onReview={(revisionId) =>
+                            reviewRevisionM.mutate(revisionId, {
+                              onSuccess: () => toast.success("VIA is reviewing the response"),
+                              onError: (err) =>
+                                toast.error(err instanceof Error ? err.message : "Review failed"),
+                            })
                           }
                         />
-                        {(["adequate", "inadequate"] as const).map((a) => (
-                          <button
-                            key={a}
-                            type="button"
-                            onClick={() => judgeM.mutate({ stipulationId: s.id, adequacy: a })}
-                            className={cn(
-                              "rounded-md border px-2 py-1 text-xs capitalize",
-                              s.adequacy === a
-                                ? a === "adequate"
-                                  ? "border-success bg-success/10 text-success"
-                                  : "border-destructive bg-destructive/10 text-destructive"
-                                : "border-border text-muted-foreground hover:bg-accent",
-                            )}
-                          >
-                            {a}
-                          </button>
-                        ))}
-                      </div>
-                    ))}
-                    <Button
-                      disabled={finalizeM.isPending || !state.all_stipulations_adequate}
-                      onClick={() =>
-                        finalizeM.mutate(
-                          { outcome: "approved" },
-                          {
-                            onSuccess: () =>
-                              toast.success("Final approval issued — generate the approval letter"),
-                            onError: (err) =>
-                              toast.error(err instanceof Error ? err.message : "Finalize failed"),
-                          },
-                        )
-                      }
-                    >
-                      {finalizeM.isPending ? "Finalizing…" : "Issue final approval"}
-                    </Button>
-                    {!state.all_stipulations_adequate && (
+                      ))}
+
+                    <div className="space-y-2 rounded-md border border-border p-3">
+                      <div className="text-sm font-medium">Stipulation adequacy</div>
                       <p className="text-xs text-muted-foreground">
-                        Mark every stipulation adequate to enable final approval, or record another
-                        PI resubmission.
+                        VIA proposes; you decide. A proposal is what the re-run check found —
+                        confirm or overrule each one.
                       </p>
-                    )}
+                      {state.stipulations.map((s) => (
+                        <div key={s.id} className="space-y-1 border-b border-border/60 pb-2 last:border-0">
+                          <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <span className="flex-1">
+                              {s.seq}.{" "}
+                              <LintMarkedText text={s.text} flags={s.lint_flags ?? []} />
+                            </span>
+                            <CopyButton
+                              title={`Copy stipulation ${s.seq}`}
+                              text={() =>
+                                stipulationClipboardText(s.seq, s.text, s.citation_section_id)
+                              }
+                            />
+                            {(["adequate", "inadequate"] as const).map((a) => (
+                              <button
+                                key={a}
+                                type="button"
+                                onClick={() => judgeM.mutate({ stipulationId: s.id, adequacy: a })}
+                                className={cn(
+                                  "rounded-md border px-2 py-1 text-xs capitalize",
+                                  s.adequacy === a
+                                    ? a === "adequate"
+                                      ? "border-success bg-success/10 text-success"
+                                      : "border-destructive bg-destructive/10 text-destructive"
+                                    : "border-border text-muted-foreground hover:bg-accent",
+                                )}
+                              >
+                                {a}
+                              </button>
+                            ))}
+                          </div>
+                          {s.proposed_adequacy ? (
+                            <p
+                              className={cn(
+                                "text-xs",
+                                s.proposed_adequacy === "adequate" ? "text-success" : "text-destructive",
+                              )}
+                              data-testid={`proposal-${s.seq}`}
+                            >
+                              VIA proposes <strong>{s.proposed_adequacy}</strong> — from{" "}
+                              {checkLabel(s.proposed_from_check_id ?? "")} (
+                              {(s.proposed_check_outcome ?? "").replace(/_/g, " ")}).
+                              {s.adequacy ? "" : " Confirm above."}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">
+                              {s.source_check_id
+                                ? "No proposal yet — ask VIA to review the latest response."
+                                : "Analyst-authored stipulation; no check speaks to it. Judge it by hand."}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                      <Button
+                        disabled={finalizeM.isPending || !state.all_stipulations_adequate}
+                        onClick={() =>
+                          finalizeM.mutate(
+                            { outcome: "approved" },
+                            {
+                              onSuccess: () =>
+                                toast.success("Final approval issued — generate the approval letter"),
+                              onError: (err) =>
+                                toast.error(err instanceof Error ? err.message : "Finalize failed"),
+                            },
+                          )
+                        }
+                      >
+                        {finalizeM.isPending ? "Finalizing…" : "Issue final approval"}
+                      </Button>
+                      {!state.all_stipulations_adequate && (
+                        <p className="text-xs text-muted-foreground">
+                          Mark every stipulation adequate to enable final approval, or record another
+                          PI response.
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

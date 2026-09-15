@@ -155,6 +155,7 @@ def _check_already_ran(submission_id: str, check_id: str) -> bool:
             .filter(
                 ReviewCheck.submission_id == submission_id,
                 ReviewCheck.check_id == check_id,
+                ReviewCheck.revision_id.is_(None),
             )
             .first()
             is not None
@@ -316,6 +317,7 @@ def _preflight(
         .filter(
             Finding.submission_id == submission_id,
             Finding.status.in_(_TERMINAL_FINDING_STATUSES),
+            Finding.revision_id.is_(None),
         )
         .first()
     )
@@ -342,12 +344,20 @@ def _run_one_check(
     style_settings: StyleSettings,
     catalog_version: str,
     provider_factory: Callable[[ProviderName], Provider] | None,
+    revision_id: str | None = None,
+    bypass_cache: bool | None = None,
 ) -> bool:
     """Run one LLM-backed review check. Returns True on success.
 
     On a parse double-failure OR a provider exception: records
     `review.check_failed`, writes NO ReviewCheck row, returns False (the
     caller continues to the next check and raises at the end).
+
+    ``revision_id`` set means this is the re-review of a PI response (Stage
+    5): the row and any finding land in that revision's set, beside the
+    Stage 4 set and never in place of it. ``bypass_cache`` None means "decide
+    from whether this check already ran" — the Stage 4 rule; a re-review
+    passes True outright, since new material is a deliberate re-ask.
     """
     module = CHECK_PROMPTS[check_id]
     sections, regulation_text = _load_regulation_block(
@@ -392,7 +402,11 @@ def _run_one_check(
     payload: ReviewCheckPayload | None = None
     llm_call_id: str | None = None
     model: str | None = None
-    is_rerun = _check_already_ran(submission_id, check_id)
+    is_rerun = (
+        bypass_cache
+        if bypass_cache is not None
+        else _check_already_ran(submission_id, check_id)
+    )
     try:
         for strict in (False, True):
             rendered = module.render_user_prompt(  # type: ignore[attr-defined]
@@ -437,7 +451,7 @@ def _run_one_check(
             )
     except Exception as exc:  # provider/API failure — mirror R3 per-gate
         _record_check_failed(
-            submission_id, check_id, str(exc)[:500], llm_call_id
+            submission_id, check_id, str(exc)[:500], llm_call_id, revision_id
         )
         return False
 
@@ -447,7 +461,7 @@ def _run_one_check(
             if payload is None
             else f"outcome {payload.outcome!r} not a valid ReviewOutcome"
         )
-        _record_check_failed(submission_id, check_id, reason, llm_call_id)
+        _record_check_failed(submission_id, check_id, reason, llm_call_id, revision_id)
         return False
 
     _persist_check(
@@ -459,6 +473,7 @@ def _run_one_check(
         prompt_version=module.PROMPT_VERSION,  # type: ignore[attr-defined]
         model=model,
         catalog_version=catalog_version,
+        revision_id=revision_id,
     )
     return True
 
@@ -473,6 +488,7 @@ def _persist_check(
     prompt_version: str,
     model: str | None,
     catalog_version: str,
+    revision_id: str | None = None,
 ) -> None:
     """Upsert the ReviewCheck (+ a pending Finding on failure), then record
     the `review.check_ran` audit event and the content-free surfaced signal.
@@ -487,6 +503,7 @@ def _persist_check(
             citation_section_id=first_citation,
             llm_call_id=llm_call_id,
             prompt_version=prompt_version,
+            revision_id=revision_id,
         )
         _sync_finding(
             session,
@@ -496,6 +513,7 @@ def _persist_check(
             payload=payload,
             citation_section_id=first_citation,
             llm_call_id=llm_call_id,
+            revision_id=revision_id,
         )
         record_event(
             event_type="review.check_ran",
@@ -504,6 +522,7 @@ def _persist_check(
                 "check_id": check_id,
                 "outcome": payload.outcome,
                 "llm_call_id": llm_call_id,
+                "revision_id": revision_id,
             },
             session=session,
         )
@@ -531,16 +550,22 @@ def _upsert_review_check(
     citation_section_id: str | None,
     llm_call_id: str,
     prompt_version: str,
+    revision_id: str | None = None,
 ) -> ReviewCheck:
-    """Replace the undecided ReviewCheck row in place (unique constraint on
-    (submission_id, check_id) forbids duplicates)."""
+    """Replace the undecided ReviewCheck row in place (one row per check —
+    per (submission_id, check_id) at Stage 4, per (revision_id, check_id)
+    for a re-review; both unique at the database)."""
     row = (
         session.query(ReviewCheck)
-        .filter_by(submission_id=submission_id, check_id=check_id)
+        .filter_by(
+            submission_id=submission_id, check_id=check_id, revision_id=revision_id
+        )
         .one_or_none()
     )
     if row is None:
-        row = ReviewCheck(submission_id=submission_id, check_id=check_id)
+        row = ReviewCheck(
+            submission_id=submission_id, check_id=check_id, revision_id=revision_id
+        )
         session.add(row)
     row.outcome = payload.outcome
     row.evidence_excerpt = payload.evidence_excerpt
@@ -562,6 +587,7 @@ def _sync_finding(
     payload: ReviewCheckPayload,
     citation_section_id: str | None,
     llm_call_id: str,
+    revision_id: str | None = None,
 ) -> None:
     """Upsert the pending Finding for a failing check, or delete a stale
     pending Finding when the check no longer fails (re-run flipped to pass).
@@ -576,7 +602,9 @@ def _sync_finding(
     # never reaches here (pre-flight refuses the re-run).
     existing = (
         session.query(Finding)
-        .filter_by(submission_id=submission_id, check_id=check_id)
+        .filter_by(
+            submission_id=submission_id, check_id=check_id, revision_id=revision_id
+        )
         .one_or_none()
     )
     failing = payload.outcome in (
@@ -594,7 +622,9 @@ def _sync_finding(
         else Severity.MINOR
     )
     if existing is None:
-        existing = Finding(submission_id=submission_id, check_id=check_id)
+        existing = Finding(
+            submission_id=submission_id, check_id=check_id, revision_id=revision_id
+        )
         session.add(existing)
     existing.review_check_id = review_check.id
     existing.severity = severity
@@ -664,7 +694,8 @@ def _run_required_docs_check(
     review_type: str,
     attached_kinds: list[str],
     catalog_version: str,
-) -> None:
+    revision_id: str | None = None,
+) -> str:
     """The deterministic required-documents check (always runs, every route).
 
     Uses the `review.required_docs` outcome vocabulary
@@ -693,12 +724,18 @@ def _run_required_docs_check(
     with SessionLocal() as session:
         row = (
             session.query(ReviewCheck)
-            .filter_by(submission_id=submission_id, check_id=REQUIRED_DOCS_CHECK_ID)
+            .filter_by(
+                submission_id=submission_id,
+                check_id=REQUIRED_DOCS_CHECK_ID,
+                revision_id=revision_id,
+            )
             .one_or_none()
         )
         if row is None:
             row = ReviewCheck(
-                submission_id=submission_id, check_id=REQUIRED_DOCS_CHECK_ID
+                submission_id=submission_id,
+                check_id=REQUIRED_DOCS_CHECK_ID,
+                revision_id=revision_id,
             )
             session.add(row)
         row.outcome = outcome
@@ -716,6 +753,7 @@ def _run_required_docs_check(
                 "outcome": outcome,
                 "missing_required": gaps.missing_required,
                 "missing_conditional": gaps.missing_conditional,
+                "revision_id": revision_id,
             },
             session=session,
         )
@@ -732,6 +770,7 @@ def _run_required_docs_check(
             ),
         )
         session.commit()
+    return outcome
 
 
 def _load_regulation_block(
@@ -792,6 +831,7 @@ def _record_check_failed(
     check_id: str,
     reason: str,
     llm_call_id: str | None,
+    revision_id: str | None = None,
 ) -> None:
     """Record a `review.check_failed` audit event in its own short session."""
     with SessionLocal() as session:
@@ -802,6 +842,7 @@ def _record_check_failed(
                 "check_id": check_id,
                 "reason": reason,
                 "llm_call_id": llm_call_id,
+                "revision_id": revision_id,
             },
             session=session,
         )

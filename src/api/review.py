@@ -149,9 +149,11 @@ def build_review_state(session: Session, submission_id: str) -> ReviewState:
     submission = session.get(Submission, submission_id)
     review_type = submission.triage_classification if submission else None
 
+    # Stage 4 rows only — a re-review of a PI response lives on the
+    # determination state, keyed by its revision.
     rows = (
         session.query(ReviewCheck)
-        .filter_by(submission_id=submission_id)
+        .filter_by(submission_id=submission_id, revision_id=None)
         .all()
     )
     required_docs: RequiredDocsOut | None = None
@@ -172,7 +174,7 @@ def build_review_state(session: Session, submission_id: str) -> ReviewState:
     findings = [
         _finding_out(f, lint_enabled=lint_enabled)
         for f in session.query(Finding)
-        .filter_by(submission_id=submission_id)
+        .filter_by(submission_id=submission_id, revision_id=None)
         .order_by(Finding.created_at, Finding.id)
         .all()
     ]

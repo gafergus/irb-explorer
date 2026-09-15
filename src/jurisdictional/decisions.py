@@ -88,19 +88,21 @@ class _ShortCircuitSpec(NamedTuple):
 
 #: Downstream stages flipped to not_applicable when the analyst decides a
 #: gate "no", plus the Stage 5 outcome the short-circuit implies
-#: (design.md §5.13 — the outcome itself is drafted at R6).
+#: (design.md §5.13 — the outcome itself is drafted at R6). Stage 5 itself
+#: stays pending: it is where the short-circuit outcome is recorded. There is
+#: no Stage 6 to flip since 2026-09-14 (decision D2, migration 0039).
 # OPEN: converge with the R6 determinations outcome enum when it lands
 SHORT_CIRCUIT: dict[GateName, _ShortCircuitSpec] = {
     GateName.IS_RESEARCH: _ShortCircuitSpec(
-        stages_na=(StageName.TRIAGE, StageName.REVIEW, StageName.POST_APPROVAL),
+        stages_na=(StageName.TRIAGE, StageName.REVIEW),
         outcome="not_research",
     ),
     GateName.HUMAN_SUBJECTS: _ShortCircuitSpec(
-        stages_na=(StageName.TRIAGE, StageName.REVIEW, StageName.POST_APPROVAL),
+        stages_na=(StageName.TRIAGE, StageName.REVIEW),
         outcome="nhsr",
     ),
     GateName.INSTITUTION_ENGAGED: _ShortCircuitSpec(
-        stages_na=(StageName.TRIAGE, StageName.REVIEW, StageName.POST_APPROVAL),
+        stages_na=(StageName.TRIAGE, StageName.REVIEW),
         outcome="not_engaged",
     ),
 }

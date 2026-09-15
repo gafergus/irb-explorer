@@ -89,7 +89,7 @@ def test_get_study_detail_returns_submissions_and_documents(client: TestClient) 
     assert sub["kind"] == "initial"
     assert sub["submitted_at"] is None
     assert sub["documents"] == []
-    assert len(sub["stages"]) == 6  # one row per StageName
+    assert len(sub["stages"]) == 5  # one row per StageName
 
 
 def test_patch_study_updates_fields(client: TestClient) -> None:

@@ -55,6 +55,20 @@ engineering decision to make and document, not an ask to file.
 **Newest work** (everything below is on `main` unless a bullet names a
 branch):
 
+- **Five stages; the PI's response reviewed inside Stage 5 (branch
+  `feat/wp3-five-stages`, SME round two item 3, 2026-09-14)** — "once a
+  determination letter is issued, the analyst should have the option to
+  close the study, OR to push through a response from a PI." Migration 0039
+  retires Stage 6 (rows kept, `not_applicable`), adds `revisions.kind`,
+  `documents.revision_id`, `review_checks.revision_id`,
+  `findings.revision_id`, and on `stipulations` the source link
+  (`source_check_id` / `source_finding_id`) and the proposal columns.
+  `src/review/revision_runner.py` re-runs only the checks behind the open
+  stipulations, cache bypassed, into a second set keyed by revision, and
+  proposes adequacy the analyst confirms through the existing route. Two
+  endpoints, two events (`review.revision_reviewed`,
+  `review.adequacy_proposed`). See "After the letter" below.
+
 - **Admin-curated learning (branch `feat/wp1-learning-loop`, SME round two
   item 1, 2026-09-14)** — the loop declined on 2026-08-15 is on, behind two
   human gates. `LearningSettings.enabled` (system admin, Setup → Analyst
@@ -238,14 +252,14 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**Tests passing** — 2541 Python tests collected, 2539 passing and 2 skipped
+**Tests passing** — 2569 Python tests collected, 2567 passing and 2 skipped
 (`tests/evals/test_head_to_head_eval.py` skips until someone records real
 competitor-model responses; nothing in this repo fabricates them — and
 `tests/parsing/test_docling_parser.py` skips on a clone that has not run
-`make fixtures`). Frontend: 171 vitest tests across 25 files, plus
+`make fixtures`). Frontend: 176 vitest tests across 25 files, plus
 `tsc -b --noEmit`. Both figures are what `PYTHONPATH=src pytest -q` and
-`npx vitest run` printed on 2026-09-15 on
-`feat/wp1-learning-loop`; the previous 2509/168 were stale.
+`npx vitest run` printed on 2026-09-15 on `main` after WP-1 and WP-3 merged;
+either branch's own figure was stale the moment the other landed.
 The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
@@ -256,7 +270,8 @@ The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 → 0029_system_admin → 0030_audit_event_scope → 0031_attribution_snapshots
 → 0032_module_entitlements → 0033_llm_call_cache → 0034_kb_retrieval_outcome
 → 0035_max_tokens_escalated → 0036_entitle_existing_installs
-→ 0037_assignment_and_protocol_number → 0038_kb_policy_conflicts`.
+→ 0037_assignment_and_protocol_number → 0038_kb_policy_conflicts
+→ 0039_five_stages`.
 (An earlier draft of this file said 0030 and 0032 were "claimed by parallel
 work in flight" and that attribution chained 0031 off 0029. Both branches
 landed here; read the chain off `down_revision` and it is linear, 0028 through
@@ -773,25 +788,85 @@ display name identifies a person at least as well as the uuid beside it.
 
 See design.md §16.11.
 
-## The 6-Stage Architecture
+## The 5-Stage Architecture
 
 Every PR should reinforce this shape; never re-introduce a linear pipeline:
 
 ```
 Stage 1 Intake → Stage 2 Jurisdictional → Stage 3 Triage → Stage 4 Review
-              → Stage 5 Determination → Stage 6 Post-Approval
+              → Stage 5 Determination (letter → close study | PI response)
 ```
 
 Stages are **applicability-tagged**, not strictly sequential. A "Not
-Research" call at Stage 2 short-circuits Stages 3, 4, 6. Each submission
+Research" call at Stage 2 short-circuits Stages 3 and 4. Each submission
 carries a `submission_stages` record per stage with state in
 `{pending, applicable, not_applicable, skipped}`. See design.md §5.13.
 
-**The six stages are IRB Review's.** They are that module's spine, not the
+**Five, not six, since 2026-09-14 (decision D2).** Stage 6 (post-approval)
+was an enum value and a stage row with no package and no routes. Migration
+0039 marked every existing `post_approval` row `not_applicable` — none
+deleted; a stage row is history — and the enum, `STAGE_ORDER`, the
+short-circuit tuples and the frontend stage lists lost the name.
+`tests/test_five_stages.py` fails on any `post_approval` reference in `src/`
+or `frontend/src/`, so it cannot come back from memory. What the SME wanted
+at that point in the workflow lives in Stage 5 — see "After the letter"
+below.
+
+**The five stages are IRB Review's.** They are that module's spine, not the
 application's: `modules/irb_review.py` is the descriptor that mounts them, and
 an install where IRB Review is switched off runs none of them while the app
 still starts, serves the admin surface, and can switch it back on. Do not add
 a stage to a second module; a module that needs a workflow describes its own.
+
+## After the letter: close the study, or the PI responds and the model re-reviews
+
+SME round two, item 3 (2026-09-14): "at stage 5, once a determination letter
+is issued, the analyst should have the option to close the study, OR to push
+through a response from a PI — if an analyst wants VIA to review the
+response from the PI, he/she should be able to do that."
+
+Once the letter is confirmed the determination panel offers **Close study**
+(`POST /api/studies/{id}/close`, unchanged) and **Record PI response**; before
+that, neither — nothing has been issued for a PI to respond to, and closing
+on an unissued determination would start the retention clock on a decision
+nobody communicated. `DeterminationState.letter_confirmed` is the gate.
+
+**A PI response is a revision with documents.** `POST /api/submissions/{id}/
+determination/revision/pi-response` (multipart) opens a `pi_response`
+revision (`revisions.kind`, 0039) and attaches the PI's files as documents
+of the submission with `documents.revision_id` set. They are PI-authored and
+may name people, so they go through parse + de-identification like any
+upload, and `assemble_submission_text` labels them `PI response, cycle N` so
+the model can tell a revised consent form from the one it revises. The old
+summary-only revision (`resubmission`) still exists and cannot be
+re-reviewed — there is nothing de-identified to read.
+
+**The model re-runs only the originating checks.** `POST /api/submissions/
+{id}/revisions/{rev}/review` (IRB Review member gate, 202 + BackgroundTask,
+claims `run_progress` under `revision_review`) walks each open stipulation →
+its finding → its `check_id` (`stipulations.source_check_id` /
+`source_finding_id`, 0039, carried across from the draft) and re-runs that
+set and nothing else, against the current documents plus the response, with
+`bypass_cache=True` — a deliberate re-ask on new material. A stipulation the
+analyst typed from nothing traces to no check and gets no proposal. The
+results are a **second set**: `review_checks.revision_id` /
+`findings.revision_id`, beside the Stage 4 rows and never in place of them.
+Every Stage 4 reader filters `revision_id IS NULL` (`review_completion_state`,
+`build_review_state`, `suggest_outcome`, `draft_stipulations`, the runner's
+own guards), so the review's completion and the suggested outcome never
+move. The one-row-per-check constraints are two partial indexes now — Stage
+4's over `revision_id IS NULL`, and `(revision_id, check_id)` per re-review.
+
+**Adequacy is proposed, never marked.** The runner writes
+`stipulations.proposed_adequacy` (+ `proposed_from_check_id`,
+`proposed_check_outcome`, `proposed_at`) and `review.adequacy_proposed`;
+`adequacy` is written only by `mark_stipulation_adequacy` on the analyst's
+action, `finalize_after_revision` reads nothing else, and a new cycle clears
+the proposal with the adequacy. Hard constraint 3 is not relaxed by making
+the analyst's decision easier to make. `src/review/revision_runner.py` and
+`tests/review/test_revision_runner.py` are where this is pinned; the runner
+reuses `review/runner.py::_run_one_check` with `revision_id` set — one
+implementation of a check, two callers.
 
 Cross-cutting subsystems land alongside that spine, and belong to no module:
 
@@ -1370,8 +1445,8 @@ The system uses an [eCFR MCP server](https://github.com/1102tools/federal-contra
 
 - The Anthropic Messages API is **not** given access to MCP tools. The
   LLM tool surface during reviews is fixed and deterministic.
-- Stage 2 gates, Stage 4 checks, Stage 5 letters, Stage 6 amendments all
-  read the **pinned local corpus** under `corpus/cfr_45_46/` directly.
+- Stage 2 gates, Stage 4 checks, Stage 5 letters and the Stage 5 re-review
+  all read the **pinned local corpus** under `corpus/cfr_45_46/` directly.
 - MCP is invoked in two non-runtime contexts:
   - `make refresh-corpus` — operator-driven corpus refresh
   - `make verify-corpus-current` — drift check (informational only)
@@ -1554,6 +1629,11 @@ When you add a stage transition (any code path that flips
 emitted only from `src/review/assignment.py`, the single writer of the
 assignee columns; a re-assignment to the person who already holds it writes
 nothing, and payload `source` is `"admin"` or `"self_claim"` —
+`review.revision_reviewed` (revision, checks re-run, findings produced) and
+`review.adequacy_proposed` (stipulation, proposed value, originating check,
+its outcome) — both from the Stage 5 re-review; `review.check_ran`,
+`review.check_failed`, `review.required_docs_checked` and `review.run_failed`
+now carry `revision_id` (null for Stage 4) —
 `kb.conflict_detected` (one per conflict, at detection), `kb.conflict_checked`
 (one per document, carrying status, counts and token spend),
 `kb.conflict_confirmed`, `kb.conflict_dismissed` (payload `reason` is the
@@ -1679,7 +1759,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (2541 tests)
+make test                        # full Python suite (2569 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate
