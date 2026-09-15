@@ -50,6 +50,17 @@ engineering decision to make and document, not an ask to file.
 **Newest work** (everything below is on `main` unless a bullet names a
 branch):
 
+- **Institutional policy that conflicts with the regulation (branch
+  `feat/kb-policy-conflicts`, SME round two item 2, 2026-09-14)** — "if
+  policies/KB conflict with the regs, VIA will call out the inconsistencies."
+  Migration 0038 adds `kb_policy_conflicts` and the check's own status on
+  `kb_documents`; `src/kb/conflicts.py` runs as the last ingest step, one
+  gateway call per chunk against the three pinned sections it most
+  resembles; a flagged chunk is still retrieved with a `NOTICE:` line inside
+  the KB fence; the KB tab gains a Conflicts panel with Confirm / Dismiss.
+  See "An empty knowledge base says why it is empty" below for the rules.
+  The admin route count moves 75 → 78.
+
 - **Assignment and the queue (branch `feat/wp4-submission-assignment-queue`,
   SME round two item 4, 2026-09-14)** — "the audit page is useless right
   now." The trail says what happened; the queue says what is waiting and on
@@ -74,7 +85,7 @@ branch):
   migration 0028 replaces the global `users.role` with `user_module_roles`
   (one role per person per module) and adds time-limited
   `super_admin_grants`; access is gated once per router rather than once per
-  route (20 per-route gates deleted; 3 router declarations now cover 75
+  route (20 per-route gates deleted; 3 router declarations now cover 78
   admin routes — counting method pinned in design.md §16.4 and enforced by
   `tests/auth/test_route_count.py`, because this figure has been wrong four
   times); identity arrives through an `AuthProvider` seam with a real
@@ -207,14 +218,14 @@ Earlier (v0.3.x bundle + v0.5 signal substrate + R3 + R4 + R5, all on `main`):
   SubmissionDetail embed, ReviewPanel frontend, `review_provider` /
   `review_model` LLMSettings (Opus-class default).
 
-**Tests passing** — 2458 Python tests collected, 2456 passing and 2 skipped
+**Tests passing** — 2509 Python tests collected, 2507 passing and 2 skipped
 (`tests/evals/test_head_to_head_eval.py` skips until someone records real
 competitor-model responses; nothing in this repo fabricates them — and
 `tests/parsing/test_docling_parser.py` skips on a clone that has not run
-`make fixtures`). Frontend: 131 vitest tests across 18 files, plus
+`make fixtures`). Frontend: 168 vitest tests across 24 files, plus
 `tsc -b --noEmit`. Both figures are what `PYTHONPATH=src pytest -q` and
 `npx vitest run` printed on 2026-09-14 on
-`feat/wp4-submission-assignment-queue`; the previous 2307/116 were stale.
+`feat/kb-policy-conflicts`; the previous 2458/131 were stale.
 The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 0008_llm_call_provider → 0009_app_settings → 0010_users → 0011_retention_tombstones
 → 0012_jurisdictional_checks → 0013_triage_and_study_closure
@@ -225,7 +236,7 @@ The **core** migration chain is `0001 → 0007 → 0009 (branding) →
 → 0029_system_admin → 0030_audit_event_scope → 0031_attribution_snapshots
 → 0032_module_entitlements → 0033_llm_call_cache → 0034_kb_retrieval_outcome
 → 0035_max_tokens_escalated → 0036_entitle_existing_installs
-→ 0037_assignment_and_protocol_number`.
+→ 0037_assignment_and_protocol_number → 0038_kb_policy_conflicts`.
 (An earlier draft of this file said 0030 and 0032 were "claimed by parallel
 work in flight" and that attribution chained 0031 off 0029. Both branches
 landed here; read the chain off `down_revision` and it is linear, 0028 through
@@ -417,6 +428,42 @@ build lost log-based diagnostics from startup onward, on a local single-user
 install with nobody watching a log aggregator. `tests/alembic/
 test_logging_survives_migration.py` holds that line. A diagnostic nobody can
 receive is not a diagnostic.
+
+**The knowledge base is also checked against the regulation, at ingest.**
+SME round two, item 2 (2026-09-14): "if policies/KB conflict with the regs,
+VIA will call out the inconsistencies — perhaps during onboarding as part of
+building the KB." The fence made local practice uncitable as law; nothing
+asked whether it *contradicted* the law. `kb/conflicts.py::
+check_document_conflicts` is the last step of `ingest_kb_document`: for each
+embedded chunk it ranks the 184 pinned sections by cosine against the chunk's
+own vector (a `SectionIndex` built once per corpus version), injects the top
+`SECTIONS_PER_CHUNK`, and asks `llm/prompts/kb_conflict_check.py`'s narrow
+question — does the passage **permit what a cited provision forbids, forbid
+what it requires, or misstate a threshold, definition or timeline** it sets.
+**Stricter than the regulation is not a conflict**, and the prompt says so in
+both halves (`tests/kb/test_conflict_prompt.py` pins the wording, since the
+model's judgement is not testable). A proposed `section_id` that does not
+resolve through `corpus.loader`, or was not among the sections shown, drops
+that conflict — hard constraint 1, the rule findings live under. Rows land in
+`kb_policy_conflicts` (migration 0038) with an attribution snapshot on the
+disposition and no FK. The same four-way honesty applies as above: no
+embedding pack is `unavailable` on the document, never "0 conflicts";
+`KBSettings.conflict_check_max_chunks` (default 2000) bounds one document's
+spend and past it the status is `capped` with the numbers, never a silent
+skip; a passage the model could not answer readably after the strict retry
+is `failed`, counted. Token totals are logged and ride
+`kb.conflict_checked`. Re-checking is free — nothing bypasses the gateway
+cache — and a `confirmed` / `dismissed` row is never re-opened by a re-check.
+**A flagged chunk is still retrieved.** The SME asked for the inconsistency
+called out, not the policy hidden: `RetrievedChunk.conflict_notices` carries
+one line per `open` or `confirmed` conflict and `render_kb_block` writes it
+as `NOTICE: This institutional passage was flagged on <date> as conflicting
+with 45 CFR § 46.xxx; the regulation governs.` inside the KB fence;
+`dismissed` renders nothing. That label is formatted by string shape, not
+`citation_label`, because retrieval must never import the corpus loader
+(`tests/kb/test_boundary.py`). Confirm / Dismiss-with-reason live on the KB
+tab, on the IRB module-admin router; the quotes and rationale stay in the
+table and never enter an audit payload.
 
 ## Where the data lives is resolved, not asserted
 
@@ -888,11 +935,11 @@ by module" below for where it ended up and why.
 
 The per-route `Depends(require_admin)` parameters were deleted for this —
 **20** of them across `src/api/admin/`, replaced by **three** router-level
-declarations now covering **75** route decorators there. (Count them from
+declarations now covering **78** route decorators there. (Count them from
 the diff and you may get 24 or 42; those are the lines that *contain*
 `Depends(require_admin)` and the lines that merely *mention* `require_admin`
 — imports, prose, the alias and the old router-level declaration included.
-20 is the number of actual route parameters. For the 75, the counting method
+20 is the number of actual route parameters. For the 78, the counting method
 is pinned in design.md §16.4 and enforced by
 `tests/auth/test_route_count.py`: the pattern must allow a prefix before
 `router`, because two routers there are not named plain `router` —
@@ -1416,6 +1463,10 @@ When you add a stage transition (any code path that flips
 emitted only from `src/review/assignment.py`, the single writer of the
 assignee columns; a re-assignment to the person who already holds it writes
 nothing, and payload `source` is `"admin"` or `"self_claim"` —
+`kb.conflict_detected` (one per conflict, at detection), `kb.conflict_checked`
+(one per document, carrying status, counts and token spend),
+`kb.conflict_confirmed`, `kb.conflict_dismissed` (payload `reason` is the
+administrator's words and is dropped from redacted exports) —
 `determination.outcome_chosen`,
 `study.document_removed`, `admin.document_restored`,
 `stage.applicability_activated`, `stage.applicability_short_circuit`,
@@ -1537,7 +1588,7 @@ make verify-brand-current        # brand drift check (informational only)
 make db-upgrade                  # alembic upgrade head — run after pulls!
 make dev                         # uvicorn reload on :8000
 cd frontend && npm run dev       # Vite on :5173 (proxies /api to :8000)
-make test                        # full Python suite (2458 tests)
+make test                        # full Python suite (2509 tests)
 cd frontend && npm run typecheck # frontend type check
 
 PYTHONPATH=src .venv/bin/python -m corpus.check_mapping validate

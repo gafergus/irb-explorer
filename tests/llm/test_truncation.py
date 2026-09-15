@@ -120,6 +120,7 @@ def test_no_call_site_is_left_on_a_budget_that_cannot_hold_an_answer() -> None:
     from feedback.gate_steer import _STEER_MAX_TOKENS as GATE_STEER
     from feedback.service import _STEER_MAX_TOKENS as FINDING_STEER
     from jurisdictional.runner import _GATE_MAX_TOKENS
+    from kb.conflicts import _CONFLICT_MAX_TOKENS
     from review.runner import _CHECK_MAX_TOKENS
     from triage.runner import _TRIAGE_MAX_TOKENS
 
@@ -129,6 +130,7 @@ def test_no_call_site_is_left_on_a_budget_that_cannot_hold_an_answer() -> None:
         "jurisdictional gate": _GATE_MAX_TOKENS,
         "finding steer": FINDING_STEER,
         "gate steer": GATE_STEER,
+        "kb conflict check": _CONFLICT_MAX_TOKENS,
     }
     too_tight = {k: v for k, v in budgets.items() if v < 4000}
     assert not too_tight, f"these will truncate a quoted answer: {too_tight}"

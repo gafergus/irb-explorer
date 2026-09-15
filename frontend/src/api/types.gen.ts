@@ -2411,6 +2411,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/kb/documents/{document_id}/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Conflicts
+         * @description Where this document's policy contradicts the regulation.
+         *
+         *     SME round two, item 2 (2026-09-14): "if policies/KB conflict with the
+         *     regs, VIA will call out the inconsistencies." Open first, then confirmed,
+         *     then dismissed; within each, in the order the passages appear.
+         */
+        get: operations["list_conflicts_api_admin_kb_documents__document_id__conflicts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/documents/{document_id}/conflicts/{conflict_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Conflict
+         * @description Yes, this is a conflict: keep calling it out wherever the passage is retrieved.
+         */
+        post: operations["confirm_conflict_api_admin_kb_documents__document_id__conflicts__conflict_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kb/documents/{document_id}/conflicts/{conflict_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Conflict
+         * @description Not a conflict -- and why. The notice stops rendering; the row stays.
+         */
+        post: operations["dismiss_conflict_api_admin_kb_documents__document_id__conflicts__conflict_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/kb/reindex": {
         parameters: {
             query?: never;
@@ -3213,6 +3277,11 @@ export interface components {
             /** Groups */
             groups: string[];
         };
+        /** DismissConflictIn */
+        DismissConflictIn: {
+            /** Reason */
+            reason: string;
+        };
         /** DocContent */
         DocContent: {
             /** Slug */
@@ -3856,6 +3925,49 @@ export interface components {
              */
             embedded: boolean;
         };
+        /**
+         * KBConflictOut
+         * @description One place a passage of this document contradicts the regulation.
+         */
+        KBConflictOut: {
+            /** Id */
+            id: string;
+            /** Kb Chunk Id */
+            kb_chunk_id: string;
+            /** Kb Document Id */
+            kb_document_id: string;
+            /** Section Id */
+            section_id: string;
+            /** Citation */
+            citation: string;
+            /** Kind */
+            kind: string;
+            /** Policy Quote */
+            policy_quote: string;
+            /** Regulation Quote */
+            regulation_quote: string;
+            /** Rationale */
+            rationale: string;
+            /**
+             * Detected At
+             * Format: date-time
+             */
+            detected_at: string;
+            /** Corpus Version */
+            corpus_version: string;
+            /** Disposition */
+            disposition: string;
+            /** Dispositioned By Name */
+            dispositioned_by_name: string | null;
+            /** Dispositioned At */
+            dispositioned_at: string | null;
+            /** Dismissal Reason */
+            dismissal_reason: string | null;
+            /** Chunk Heading */
+            chunk_heading?: string | null;
+            /** Chunk Seq */
+            chunk_seq?: number | null;
+        };
         /** KBDocumentDetail */
         KBDocumentDetail: {
             /** Id */
@@ -3895,6 +4007,28 @@ export interface components {
              * @default 0
              */
             embedded_count: number;
+            /**
+             * Conflict Check Status
+             * @default pending
+             */
+            conflict_check_status: string;
+            /** Conflict Check Detail */
+            conflict_check_detail?: string | null;
+            /**
+             * Open Conflict Count
+             * @default 0
+             */
+            open_conflict_count: number;
+            /**
+             * Confirmed Conflict Count
+             * @default 0
+             */
+            confirmed_conflict_count: number;
+            /**
+             * Dismissed Conflict Count
+             * @default 0
+             */
+            dismissed_conflict_count: number;
             /**
              * Chunks
              * @default []
@@ -3961,6 +4095,28 @@ export interface components {
              * @default 0
              */
             embedded_count: number;
+            /**
+             * Conflict Check Status
+             * @default pending
+             */
+            conflict_check_status: string;
+            /** Conflict Check Detail */
+            conflict_check_detail?: string | null;
+            /**
+             * Open Conflict Count
+             * @default 0
+             */
+            open_conflict_count: number;
+            /**
+             * Confirmed Conflict Count
+             * @default 0
+             */
+            confirmed_conflict_count: number;
+            /**
+             * Dismissed Conflict Count
+             * @default 0
+             */
+            dismissed_conflict_count: number;
         };
         /** KBSearchHit */
         KBSearchHit: {
@@ -4063,6 +4219,11 @@ export interface components {
              * @default 200
              */
             min_chunk_chars: number;
+            /**
+             * Conflict Check Max Chunks
+             * @default 2000
+             */
+            conflict_check_max_chunks: number;
         };
         /**
          * LLMSettings
@@ -9633,6 +9794,117 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KBDocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_conflicts_api_admin_kb_documents__document_id__conflicts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBConflictOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_conflict_api_admin_kb_documents__document_id__conflicts__conflict_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                conflict_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBConflictOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_conflict_api_admin_kb_documents__document_id__conflicts__conflict_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                conflict_id: string;
+            };
+            cookie?: {
+                irb_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissConflictIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KBConflictOut"];
                 };
             };
             /** @description Validation Error */

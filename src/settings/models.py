@@ -236,6 +236,12 @@ class KBSettings(BaseModel):
     embedding_model: str = "bge-small-en-v1.5"
     max_chunk_chars: int = Field(default=2000, ge=500, le=8000)
     min_chunk_chars: int = Field(default=200, ge=0, le=2000)
+    #: The most passages the regulation-conflict check will send to the model
+    #: for ONE document. One gateway call per passage, once — the determinism
+    #: cache makes a re-ingest of the same text free — so this bounds spend
+    #: per upload, not per review. Past it the check stops and says so on the
+    #: document (``conflict_check_status = capped``); it never skips silently.
+    conflict_check_max_chunks: int = Field(default=2000, ge=0, le=20000)
 
     @field_validator("stages_enabled")
     @classmethod

@@ -8,6 +8,9 @@
     POST   /api/admin/kb/reindex                  → 202
     GET    /api/admin/kb/capability               → can retrieval run?
     GET    /api/admin/kb/search?q=...             → EXACTLY what would be injected
+    GET    /api/admin/kb/documents/{id}/conflicts → where the policy contradicts the regs
+    POST   .../conflicts/{cid}/confirm            → keep the notice in retrieval
+    POST   .../conflicts/{cid}/dismiss  {reason}  → not a conflict; say why
 
 That last route matters more than its size suggests. An admin can type a
 question and see the verbatim block a check would be given — which is the
@@ -37,19 +40,22 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from attribution import actor_display_name
+from attribution import actor_display_name, attributed_name
 from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user, require_module_admin
 from auth.roles import Module
+from corpus.loader import SectionNotFound, citation_label
 from db.models import (
     INGESTIBLE_KB_KINDS,
+    ConflictDisposition,
     KBChunk,
     KBDocument,
     KBDocumentKind,
+    KBPolicyConflict,
 )
 from db.session import get_session
 from ingest.storage import read_bytes, read_text, write_kb_original
@@ -87,6 +93,49 @@ class KBDocumentOut(BaseModel):
     created_at: datetime
     chunk_count: int = 0
     embedded_count: int = 0
+    #: The regulation-conflict check (SME round two, item 2). Three counts
+    #: rather than one, because they answer different questions: open is
+    #: what needs a decision, confirmed is what retrieval still calls out,
+    #: dismissed is what an administrator said was not a conflict. The
+    #: status says whether the counts are complete -- `capped`,
+    #: `unavailable` and `failed` each mean they may not be.
+    conflict_check_status: str = "pending"
+    conflict_check_detail: str | None = None
+    open_conflict_count: int = 0
+    confirmed_conflict_count: int = 0
+    dismissed_conflict_count: int = 0
+
+
+class KBConflictOut(BaseModel):
+    """One place a passage of this document contradicts the regulation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    kb_chunk_id: str
+    kb_document_id: str
+    section_id: str
+    #: The human citation (``45 CFR 46.110``), resolved through the corpus
+    #: loader. The raw id stays for linking; the label is what a person reads.
+    citation: str
+    kind: str
+    policy_quote: str
+    regulation_quote: str
+    rationale: str
+    detected_at: datetime
+    corpus_version: str
+    disposition: str
+    dispositioned_by_name: str | None
+    dispositioned_at: datetime | None
+    dismissal_reason: str | None
+    chunk_heading: str | None = None
+    chunk_seq: int | None = None
+
+
+class DismissConflictIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=2000)
 
 
 class KBChunkOut(BaseModel):
@@ -157,12 +206,118 @@ def _counts(session: Session, document_id: str) -> tuple[int, int]:
     return int(total or 0), int(embedded or 0)
 
 
+def _conflict_counts(session: Session, document_id: str) -> dict[str, int]:
+    rows = session.execute(
+        select(KBPolicyConflict.disposition, func.count(KBPolicyConflict.id))
+        .where(KBPolicyConflict.kb_document_id == document_id)
+        .group_by(KBPolicyConflict.disposition)
+    ).all()
+    return {disposition: int(count) for disposition, count in rows}
+
+
 def _to_out(session: Session, doc: KBDocument) -> KBDocumentOut:
     total, embedded = _counts(session, doc.id)
     out = KBDocumentOut.model_validate(doc)
     out.chunk_count = total
     out.embedded_count = embedded
+    by_disposition = _conflict_counts(session, doc.id)
+    out.open_conflict_count = by_disposition.get(ConflictDisposition.OPEN.value, 0)
+    out.confirmed_conflict_count = by_disposition.get(
+        ConflictDisposition.CONFIRMED.value, 0
+    )
+    out.dismissed_conflict_count = by_disposition.get(
+        ConflictDisposition.DISMISSED.value, 0
+    )
     return out
+
+
+def _conflict_out(session: Session, row: KBPolicyConflict) -> KBConflictOut:
+    try:
+        citation = citation_label(row.section_id)
+    except SectionNotFound:
+        # Written against a corpus that had it. The id still says which.
+        citation = row.section_id
+    chunk = session.get(KBChunk, row.kb_chunk_id)
+    return KBConflictOut(
+        id=row.id,
+        kb_chunk_id=row.kb_chunk_id,
+        kb_document_id=row.kb_document_id,
+        section_id=row.section_id,
+        citation=citation,
+        kind=row.kind,
+        policy_quote=row.policy_quote,
+        regulation_quote=row.regulation_quote,
+        rationale=row.rationale,
+        detected_at=row.detected_at,
+        corpus_version=row.corpus_version,
+        disposition=row.disposition,
+        dispositioned_by_name=attributed_name(
+            row.dispositioned_by_name, session, row.dispositioned_by
+        ),
+        dispositioned_at=row.dispositioned_at,
+        dismissal_reason=row.dismissal_reason,
+        chunk_heading=chunk.heading if chunk else None,
+        chunk_seq=chunk.seq if chunk else None,
+    )
+
+
+def _require_conflict(
+    session: Session, document_id: str, conflict_id: str
+) -> KBPolicyConflict:
+    _require(session, document_id)
+    row = session.get(KBPolicyConflict, conflict_id)
+    if row is None or row.kb_document_id != document_id:
+        raise HTTPException(
+            status_code=404, detail=f"conflict {conflict_id} not found on this document"
+        )
+    return row
+
+
+def _disposition(
+    session: Session,
+    user: AuthUser,
+    row: KBPolicyConflict,
+    *,
+    to: ConflictDisposition,
+    reason: str | None,
+) -> KBConflictOut:
+    """Record an administrator's decision on a proposed conflict.
+
+    A decision can be changed -- a mistaken dismissal must be recoverable,
+    and both directions are audited -- but not repeated: re-confirming a
+    confirmed row would write an event that records nothing happening.
+    """
+    if row.disposition == to.value:
+        raise HTTPException(
+            status_code=409, detail=f"this conflict is already {to.value}"
+        )
+    row.disposition = to.value
+    row.dispositioned_by = user.id
+    row.dispositioned_by_name = actor_display_name(session, user.id)
+    row.dispositioned_at = datetime.utcnow()
+    row.dismissal_reason = reason
+    # A literal payload, so the redaction scan can read every key: `reason`
+    # is null on a confirmation and the administrator's words on a dismissal.
+    record_event(
+        event_type=(
+            "kb.conflict_confirmed"
+            if to is ConflictDisposition.CONFIRMED
+            else "kb.conflict_dismissed"
+        ),
+        user_id=user.email,
+        user_id_fk=user.id,
+        payload={
+            "conflict_id": row.id,
+            "kb_document_id": row.kb_document_id,
+            "section_id": row.section_id,
+            "kind": row.kind,
+            "reason": reason,
+        },
+        session=session,
+    )
+    session.commit()
+    session.refresh(row)
+    return _conflict_out(session, row)
 
 
 def _require(session: Session, document_id: str) -> KBDocument:
@@ -323,6 +478,71 @@ def delete_document(
     )
     session.commit()
     invalidate_index()
+
+
+@router.get("/documents/{document_id}/conflicts", response_model=list[KBConflictOut])
+def list_conflicts(
+    document_id: str,
+    session: Annotated[Session, Depends(get_session)],
+) -> list[KBConflictOut]:
+    """Where this document's policy contradicts the regulation.
+
+    SME round two, item 2 (2026-09-14): "if policies/KB conflict with the
+    regs, VIA will call out the inconsistencies." Open first, then confirmed,
+    then dismissed; within each, in the order the passages appear.
+    """
+    _require(session, document_id)
+    rows = session.scalars(
+        select(KBPolicyConflict)
+        .join(KBChunk, KBPolicyConflict.kb_chunk_id == KBChunk.id)
+        .where(KBPolicyConflict.kb_document_id == document_id)
+        .order_by(KBChunk.seq, KBPolicyConflict.section_id)
+    ).all()
+    order = {
+        ConflictDisposition.OPEN.value: 0,
+        ConflictDisposition.CONFIRMED.value: 1,
+        ConflictDisposition.DISMISSED.value: 2,
+    }
+    ranked = sorted(rows, key=lambda r: order.get(r.disposition, 3))
+    return [_conflict_out(session, r) for r in ranked]
+
+
+@router.post(
+    "/documents/{document_id}/conflicts/{conflict_id}/confirm",
+    response_model=KBConflictOut,
+)
+def confirm_conflict(
+    document_id: str,
+    conflict_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
+) -> KBConflictOut:
+    """Yes, this is a conflict: keep calling it out wherever the passage is retrieved."""
+    row = _require_conflict(session, document_id, conflict_id)
+    return _disposition(
+        session, user, row, to=ConflictDisposition.CONFIRMED, reason=None
+    )
+
+
+@router.post(
+    "/documents/{document_id}/conflicts/{conflict_id}/dismiss",
+    response_model=KBConflictOut,
+)
+def dismiss_conflict(
+    document_id: str,
+    conflict_id: str,
+    body: DismissConflictIn,
+    session: Annotated[Session, Depends(get_session)],
+    user: Annotated[AuthUser, Depends(get_current_user)],
+) -> KBConflictOut:
+    """Not a conflict -- and why. The notice stops rendering; the row stays."""
+    reason = body.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="a dismissal needs a reason")
+    row = _require_conflict(session, document_id, conflict_id)
+    return _disposition(
+        session, user, row, to=ConflictDisposition.DISMISSED, reason=reason
+    )
 
 
 @router.post("/reindex", status_code=202)

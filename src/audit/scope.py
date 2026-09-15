@@ -111,6 +111,13 @@ EVENT_SCOPES: dict[str, str] = {
     "kb.bundle_exported": _IRB_REVIEW,
     "kb.bundle_imported": _IRB_REVIEW,
     "kb.chunked": _IRB_REVIEW,
+    # The regulation-conflict check (SME round two, item 2, 2026-09-14) is
+    # IRB Review's own content being judged against IRB Review's own corpus:
+    # the module admin who curates the knowledge base is who acts on it.
+    "kb.conflict_checked": _IRB_REVIEW,
+    "kb.conflict_confirmed": _IRB_REVIEW,
+    "kb.conflict_detected": _IRB_REVIEW,
+    "kb.conflict_dismissed": _IRB_REVIEW,
     "kb.deid_done": _IRB_REVIEW,
     "kb.deid_failed": _IRB_REVIEW,
     "kb.deid_needs_human_review": _IRB_REVIEW,

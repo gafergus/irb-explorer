@@ -24,12 +24,16 @@ not politeness.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import cast
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from db.models import ConflictDisposition, KBPolicyConflict
 from kb.embed import EmbeddingUnavailable, embed_texts, embedding_capability
 from kb.index import IndexedChunk, get_index
 from settings.models import KBSettings
@@ -81,6 +85,11 @@ class RetrievedChunk:
     text: str
     doc_title: str
     effective_date: str | None
+    #: One line per open or confirmed regulation conflict on this passage
+    #: (SME round two, item 2, 2026-09-14). Rendered inside the KB fence so
+    #: the model reads the passage AND that it was flagged; never part of
+    #: ``as_reference``, because a notice is not content.
+    conflict_notices: tuple[str, ...] = ()
 
     def as_reference(self) -> dict:
         """The shape stored in ``llm_calls.kb_chunks_referenced``.
@@ -96,7 +105,9 @@ class RetrievedChunk:
         }
 
 
-def _to_retrieved(chunk: IndexedChunk, score: float) -> RetrievedChunk:
+def _to_retrieved(
+    chunk: IndexedChunk, score: float, notices: tuple[str, ...] = ()
+) -> RetrievedChunk:
     return RetrievedChunk(
         chunk_id=chunk.chunk_id,
         kb_document_id=chunk.kb_document_id,
@@ -107,7 +118,63 @@ def _to_retrieved(chunk: IndexedChunk, score: float) -> RetrievedChunk:
         text=chunk.text,
         doc_title=chunk.doc_title,
         effective_date=chunk.effective_date,
+        conflict_notices=notices,
     )
+
+
+#: Dispositions whose conflict is still called out in retrieval. ``dismissed``
+#: is deliberately absent: an administrator has said it is not a conflict.
+_NOTICED_DISPOSITIONS: frozenset[str] = frozenset(
+    {ConflictDisposition.OPEN.value, ConflictDisposition.CONFIRMED.value}
+)
+
+
+_CFR_ID_RE = re.compile(r"^(45|21)_CFR_(\d+(?:\.\d+)?)$")
+
+
+def _section_for_notice(section_id: str) -> str:
+    """``45_CFR_46.110`` → ``45 CFR § 46.110``, by string shape alone.
+
+    Deliberately NOT ``corpus.loader.citation_label``: retrieval must never
+    reach into the regulatory corpus (``tests/kb/test_boundary.py`` pins it).
+    The id was resolved through the loader when the conflict was written, so
+    formatting it here is a rendering of a validated key, not a lookup.
+    """
+    match = _CFR_ID_RE.match(section_id)
+    if match:
+        return f"{match.group(1)} CFR § {match.group(2)}"
+    if section_id.startswith("OHRP_GUIDANCE_"):
+        return f"OHRP guidance ({section_id.removeprefix('OHRP_GUIDANCE_')})"
+    return section_id
+
+
+def conflict_notice(section_id: str, detected_at: datetime) -> str:
+    """The one sentence a flagged passage carries into the prompt."""
+    return (
+        f"This institutional passage was flagged on {detected_at.date().isoformat()} "
+        f"as conflicting with {_section_for_notice(section_id)}; the regulation "
+        "governs."
+    )
+
+
+def _notices_for(session: Session, chunk_ids: list[str]) -> dict[str, tuple[str, ...]]:
+    """Open and confirmed conflicts per chunk, as rendered notice lines."""
+    if not chunk_ids:
+        return {}
+    rows = session.scalars(
+        select(KBPolicyConflict)
+        .where(
+            KBPolicyConflict.kb_chunk_id.in_(chunk_ids),
+            KBPolicyConflict.disposition.in_(_NOTICED_DISPOSITIONS),
+        )
+        .order_by(KBPolicyConflict.detected_at, KBPolicyConflict.section_id)
+    ).all()
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        out.setdefault(row.kb_chunk_id, []).append(
+            conflict_notice(row.section_id, row.detected_at)
+        )
+    return {k: tuple(v) for k, v in out.items()}
 
 
 def build_query(*, criterion: str, where_to_look: str, review_type: str | None) -> str:
@@ -227,18 +294,23 @@ def retrieve(
         vectors[0], top_k=settings.top_k, min_score=settings.min_score
     )
 
-    out: list[RetrievedChunk] = []
+    kept: list[tuple[IndexedChunk, float]] = []
     budget = settings.max_context_chars
     for chunk, score in hits:
         if len(chunk.text) > budget:
             break
         budget -= len(chunk.text)
-        out.append(_to_retrieved(chunk, score))
-    if not out:
+        kept.append((chunk, score))
+    if not kept:
         return Retrieval(
             outcome=RetrievalOutcome.NO_MATCHES,
             detail=f"min_score={settings.min_score}",
         )
+    # A flagged passage is still retrieved -- the SME asked for the
+    # inconsistency to be called out, not for the policy to be hidden -- and
+    # the notice rides the chunk so every renderer of the block carries it.
+    notices = _notices_for(session, [c.chunk_id for c, _ in kept])
+    out = [_to_retrieved(c, s, notices.get(c.chunk_id, ())) for c, s in kept]
     return Retrieval(chunks=out, outcome=RetrievalOutcome.HITS)
 
 
@@ -283,7 +355,10 @@ def render_kb_block(chunks: list[RetrievedChunk]) -> str:
         if chunk.effective_date:
             meta.append(f"effective {chunk.effective_date}")
         suffix = f" ({', '.join(meta)})" if meta else ""
-        parts.append(f"[KB-{i}] {locator}{suffix}\n{chunk.text}")
+        body = chunk.text
+        for notice in chunk.conflict_notices:
+            body += f"\nNOTICE: {notice}"
+        parts.append(f"[KB-{i}] {locator}{suffix}\n{body}")
     return "\n\n".join(parts)
 
 
@@ -292,6 +367,7 @@ __all__ = [
     "RETRIEVABLE_STAGES",
     "RetrievedChunk",
     "build_query",
+    "conflict_notice",
     "render_kb_block",
     "retrieval_enabled_for",
     "retrieve",
