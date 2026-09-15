@@ -167,6 +167,90 @@ def publish_example_set(
     return example_set
 
 
+def active_members(session: Session, check_id: str) -> list[ExampleCandidate]:
+    """The candidates behind the active set, in their published order."""
+    example_set = active_set_for(session, check_id)
+    if example_set is None:
+        return []
+    rows = session.execute(
+        select(ExampleCandidate)
+        .join(ExampleSetMember, ExampleSetMember.candidate_id == ExampleCandidate.id)
+        .where(ExampleSetMember.example_set_id == example_set.id)
+        .order_by(ExampleSetMember.seq)
+    ).scalars()
+    return list(rows)
+
+
+def unpublished_approved(session: Session, check_id: str) -> list[ExampleCandidate]:
+    """Approved, PHI-cleared candidates for a check that no set carries yet."""
+    return list(
+        session.scalars(
+            select(ExampleCandidate)
+            .where(
+                ExampleCandidate.check_id == check_id,
+                ExampleCandidate.status == CandidateStatus.APPROVED.value,
+                ExampleCandidate.phi_gate_passed.is_(True),
+                ExampleCandidate.promoted_to.is_(None),
+            )
+            .order_by(ExampleCandidate.created_at)
+        ).all()
+    )
+
+
+def checks_with_unpublished_approvals(session: Session) -> list[str]:
+    """Every check holding at least one approved, unpublished candidate."""
+    return list(
+        session.scalars(
+            select(ExampleCandidate.check_id)
+            .where(
+                ExampleCandidate.status == CandidateStatus.APPROVED.value,
+                ExampleCandidate.phi_gate_passed.is_(True),
+                ExampleCandidate.promoted_to.is_(None),
+                ExampleCandidate.check_id.is_not(None),
+            )
+            .distinct()
+            .order_by(ExampleCandidate.check_id)
+        ).all()
+    )
+
+
+def publish_approved(
+    session: Session,
+    *,
+    check_id: str,
+    user_id: str | None = None,
+    user_id_fk: str | None = None,
+) -> ExampleSet:
+    """Publish the next version of a check's set: everything the active set
+    already carries, plus every approved candidate not yet published.
+
+    This is the step an approval implies. ``publish_example_set`` takes an
+    explicit list and REPLACES the active set with exactly that list, which is
+    the right primitive but the wrong default for "integrate this
+    correction": an admin who approved one candidate should not have to
+    re-select the twelve already live to keep them. Adding is the common
+    case; pruning is still a deliberate act through the explicit route.
+    """
+    keep = [
+        c
+        for c in active_members(session, check_id)
+        if c.status == CandidateStatus.APPROVED.value and c.phi_gate_passed
+    ]
+    new = unpublished_approved(session, check_id)
+    if not new:
+        raise ExampleSetError(
+            f"nothing approved and unpublished for {check_id!r}; publishing "
+            "would only re-issue the active set"
+        )
+    return publish_example_set(
+        session,
+        check_id=check_id,
+        candidate_ids=[c.id for c in keep] + [c.id for c in new],
+        user_id=user_id,
+        user_id_fk=user_id_fk,
+    )
+
+
 def active_set_for(session: Session, check_id: str) -> ExampleSet | None:
     return session.scalars(
         select(ExampleSet).where(
@@ -197,7 +281,11 @@ def active_example_block(
 __all__ = [
     "ExampleSetError",
     "active_example_block",
+    "active_members",
     "active_set_for",
+    "checks_with_unpublished_approvals",
+    "publish_approved",
     "publish_example_set",
     "render_examples",
+    "unpublished_approved",
 ]

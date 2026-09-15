@@ -1,14 +1,20 @@
 """Proposing and reviewing calibration-example candidates.
 
-Two ways a candidate is created, both explicit:
+Three ways a candidate is created:
 
-- an analyst ticks "propose this as a teaching example" while giving feedback
-  (the checkbox defaults OFF);
-- a reviewer writes one directly from the queue.
+- an admin writes one directly from the Calibration screen;
+- an admin derives one from a specific piece of feedback
+  (:func:`create_candidate_from_feedback`);
+- an analyst's ``modify`` disposition or applied steer is queued by
+  ``learning.intake`` (2026-09-14 — the SME asked for corrections to reach
+  the admin without the analyst having to propose them). That path clears
+  the text through the PHI gate BEFORE it lands here, and it is the only
+  automatic one.
 
-There is deliberately no third way. Auto-drafting a candidate from every piece
-of feedback would produce a queue nobody reads, and a queue nobody reads is
-where a PHI-bearing steer eventually gets approved because it was item 400.
+The worry that kept the third way out until now — a queue nobody reads is
+where a PHI-bearing steer eventually gets approved because it was item 400 —
+is answered by the gate running at intake as well as at approval, and by the
+screen showing the exact prompt text an approval would produce.
 
 Approval runs the PHI gate. Rejection does not — rejected text stays exactly
 where it was written, which is the point.
@@ -63,15 +69,21 @@ def create_candidate(
     source_feedback_id: str | None = None,
     user_id: str | None = None,
     user_id_fk: str | None = None,
+    source: str = "manual",
 ) -> ExampleCandidate:
     """Propose a calibration example. Flushes; the caller commits.
 
     The text is stored AS WRITTEN. It is not de-identified here — that happens
     at approval, so a reviewer sees what the analyst actually meant rather than
-    a redacted version they cannot evaluate.
+    a redacted version they cannot evaluate. (``learning.intake`` is the one
+    caller that clears the text BEFORE calling this, because its text is
+    lifted off a finding rather than typed into an admin form.)
 
-    Refuses outright while the learning loop is disabled (SME ask 4.2) — see
-    ``learning.policy``.
+    ``source`` is provenance for the audit row — ``manual`` for the admin
+    form, ``disposition`` or ``steer`` from ``learning.intake`` — and never
+    the prose.
+
+    Refuses while the learning loop is switched off — see ``learning.policy``.
     """
     assert_learning_enabled()
     situation = (situation or "").strip()
@@ -106,6 +118,7 @@ def create_candidate(
             "element_type": element_type.value,
             "kind": kind.value,
             "from_feedback": source_feedback_id is not None,
+            "source": source,
         },
         session=session,
     )

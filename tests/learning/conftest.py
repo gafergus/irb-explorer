@@ -1,28 +1,24 @@
-"""The learning loop is switched off in the product; these tests turn it on.
+"""The learning loop is off by default; these tests turn it on.
 
-SME ask 4.2 (2026-08-15) declined calibration examples for v1, and
-``learning.policy`` refuses every write path. The mechanism itself is not
-deleted — the SME said "to start off", which is a door left open — so this
-suite keeps exercising it, and the tests that prove the refusal live in
-``test_disabled.py`` WITHOUT this fixture.
+SME ask 4.2 (2026-08-15) declined calibration examples and the loop was
+hard-gated off. On 2026-09-14 the SME reversed that through the product
+owner — see ``learning.policy`` and ``test_gate_reversed.py`` — and the gate
+became ``LearningSettings.enabled``, still off by default. This fixture flips
+the real setting, so the real ``assert_learning_enabled`` still runs: a test
+that passes here passes in production with the switch on.
 
-If the loop is ever re-enabled, delete this fixture and nothing else should
-change.
+``test_gate_reversed.py`` opts out by overriding this fixture, because it
+tests the OFF state and the switch itself.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from learning import policy
+from settings.models import LearningSettings
+from settings.store import SettingsGroup, set_group
 
 
 @pytest.fixture(autouse=True)
-def _learning_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Enable the loop for this package's tests.
-
-    Patches the module global rather than the function, so the real
-    ``assert_learning_enabled`` still runs — a test that passes here would
-    pass in production with the switch flipped.
-    """
-    monkeypatch.setattr(policy, "LEARNING_LOOP_ENABLED", True)
+def _learning_enabled() -> None:
+    set_group(SettingsGroup.LEARNING, LearningSettings(enabled=True))

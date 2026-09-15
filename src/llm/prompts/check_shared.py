@@ -201,6 +201,19 @@ _STEER_FENCE = steer_mod.steer_fence("criterion")
 _block = steer_mod.block
 
 
+def render_examples_slot(institution_examples: str) -> str:
+    """The examples slot exactly as :func:`render_user_prompt` will place it.
+
+    Public so the Calibration screen can show an administrator the text a
+    check would be given if they approved a candidate — fence and guardrail
+    included — without re-rendering a whole prompt around a fake submission.
+    It calls the same ``_block`` with the same fence, so what the screen shows
+    and what the runner sends cannot drift; ``tests/learning/test_effect.py``
+    holds the two equal.
+    """
+    return _block(institution_examples, *_EXAMPLES_FENCE)
+
+
 def render_user_prompt(
     *,
     submission_text: str,

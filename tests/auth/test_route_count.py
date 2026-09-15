@@ -2,11 +2,11 @@
 
 design.md §16.4 and CLAUDE.md both state how many route decorators the three
 router-level gates cover. That figure has been wrong four times. Each wrong
-answer was plausible — the near-miss is 72, which is what you get from any
+answer was plausible — the near-miss is 81, which is what you get from any
 pattern anchored on the literal `@router.`, because two routers in
 `src/api/admin/` are not named plain `router`: `kb.py`'s `_context_router` and
 `modules.py`'s `catalog_router`. `test_the_naive_pattern_still_undercounts`
-below derives that 72 rather than asserting it, and this docstring said 63
+below derives that 81 rather than asserting it, and this docstring said 63
 until 2026-09-05 — the figure from before `catalog_router` existed, and the
 fifth wrong number in a file whose subject is wrong numbers.
 
@@ -24,7 +24,7 @@ SRC = ROOT / "src"
 
 #: The count design.md §16.4 and CLAUDE.md both state. Change this only
 #: together with those two files — that is the point of the test.
-DOCUMENTED_ADMIN_ROUTES = 78
+DOCUMENTED_ADMIN_ROUTES = 83
 
 #: The counting method, in one place. `[A-Za-z_0-9]*` before `router` is
 #: load-bearing: it matches `@router.`, `@admin_router.` and

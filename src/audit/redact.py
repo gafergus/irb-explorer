@@ -126,7 +126,12 @@ PII_KEYS = frozenset(
 #: is a SHA-256 over the frozen prompt block — irreversible, and the thing that
 #: makes "which examples did this call see" answerable. `from_feedback` is a
 #: bool recording whether a candidate was derived from analyst feedback or
-#: hand-written, which says nothing about either.
+#: hand-written, which says nothing about either. Since 2026-09-14
+#: `learning.candidate_proposed` and `learning.candidate_phi_blocked` also
+#: carry `source` — `manual` | `disposition` | `steer`, the provenance of a
+#: candidate (`learning/intake.py`); already classified above for the
+#: `auth.module_role_*` and `review.assigned` events, and a closed vocabulary
+#: here too.
 #:
 #: NOT payload keys anywhere, and asserted so by the negative test below:
 #: `situation` and `correct_behavior`. Candidate prose lives in

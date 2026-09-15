@@ -90,6 +90,7 @@ from feedback.registry import (
     submission_id_of,
     suggestion_id_for,
 )
+from learning import intake as learning_intake
 from llm import client as llm_client
 from llm.client import CallContext
 from llm.parsing import try_parse_payload
@@ -407,6 +408,7 @@ def rerun_with_steer(
     *,
     feedback_id: str,
     user_id: str | None = None,
+    user_id_fk: str | None = None,
     provider_factory: Callable[[ProviderName], Provider] | None = None,
 ) -> ElementRevision:
     """Re-run one element with the analyst's correction applied.
@@ -485,9 +487,8 @@ def rerun_with_steer(
         element_row_id = row.id
         element_key = getattr(row, adapter.key_attr)
         submission_id = row.submission_id
-        prior = json.dumps(
-            adapter.snapshot(session, row), indent=2, ensure_ascii=False
-        )
+        prior_snapshot = adapter.snapshot(session, row)
+        prior = json.dumps(prior_snapshot, indent=2, ensure_ascii=False)
         steer_text = _render_steer(feedback)
         steer_hash = feedback.feedback_text_sha256
         prior_llm_call_id = row.llm_call_id
@@ -569,7 +570,21 @@ def rerun_with_steer(
         session.commit()
         session.refresh(revision)
         session.expunge(revision)
-        return revision
+
+    # --- phase 4: the steer is a correction of the model --------------------
+    # With the learning loop on, it is queued for an admin to consider as a
+    # calibration example. Deliberately after the commit above and outside any
+    # session, for the same reason phase 2 is: the intake's PHI gate calls the
+    # gateway. `prior_snapshot` is what the model said BEFORE the steer — the
+    # thing the analyst was correcting — never the steered answer. It never
+    # raises; the revision is recorded and is what matters.
+    learning_intake.propose_after_steer(
+        feedback_id=feedback_id,
+        prior_output=prior_snapshot,
+        user_id=user_id,
+        user_id_fk=user_id_fk,
+    )
+    return revision
 
 
 def _has_revision(

@@ -65,6 +65,7 @@ from db.models import (
     SubmissionStage,
 )
 from db.session import get_session
+from learning import intake as learning_intake
 from review.constants import REQUIRED_DOCS_CHECK_ID
 from review.decisions import (
     reopen_finding,
@@ -329,6 +330,16 @@ def disposition_finding(
     except FindingDecisionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     session.commit()
+    # A rewrite is a correction of the model. With the learning loop on it is
+    # queued for an admin to consider as a calibration example — AFTER the
+    # commit, because the intake runs the PHI gate through the LLM gateway,
+    # which opens its own session, and doing that inside this transaction
+    # would deadlock SQLite. It never raises: the disposition is recorded and
+    # is the thing that matters. Cheap when the loop is off (one settings read).
+    if body.action == FindingAction.MODIFY.value:
+        learning_intake.propose_after_disposition(
+            finding_id=finding_id, user_id=user.email, user_id_fk=user.id
+        )
     # Re-lint after the disposition: an analyst who supplied modified_text
     # should see flags on their own replacement immediately, not on the model
     # text they just superseded.
