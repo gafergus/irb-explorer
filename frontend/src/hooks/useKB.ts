@@ -40,7 +40,8 @@ export function useKBDocuments(includeInactive = false) {
           d.parse_status === "pending" ||
           d.parse_status === "parsing" ||
           d.deid_status === "pending" ||
-          d.deid_status === "running",
+          d.deid_status === "running" ||
+          d.conflict_check_status === "running",
       );
       return working ? 3000 : false;
     },
@@ -166,5 +167,62 @@ export function useCallContext(llmCallId: string | null) {
       jsonOrThrow<CallContextOut>(
         await fetch(`/api/admin/llm-calls/${llmCallId}/context`),
       ),
+  });
+}
+
+// --- regulation conflicts (SME round two, item 2, 2026-09-14) ---------------
+
+type KBConflictOut = components["schemas"]["KBConflictOut"];
+
+/**
+ * Where one document's policy contradicts the regulation, as the ingest-time
+ * check proposed it. Open first, then confirmed, then dismissed.
+ */
+export function useKBConflicts(documentId: string | null) {
+  return useQuery({
+    queryKey: ["kb", "conflicts", documentId],
+    enabled: !!documentId,
+    queryFn: async () =>
+      jsonOrThrow<KBConflictOut[]>(
+        await fetch(`${BASE}/documents/${documentId}/conflicts`),
+      ),
+  });
+}
+
+/** Yes, this is a conflict: keep calling it out wherever the passage is retrieved. */
+export function useConfirmKBConflict() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { documentId: string; conflictId: string }) =>
+      jsonOrThrow<KBConflictOut>(
+        await fetch(
+          `${BASE}/documents/${input.documentId}/conflicts/${input.conflictId}/confirm`,
+          { method: "POST" },
+        ),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["kb"] }),
+  });
+}
+
+/** Not a conflict — and why. The notice stops rendering; the row stays. */
+export function useDismissKBConflict() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      documentId: string;
+      conflictId: string;
+      reason: string;
+    }) =>
+      jsonOrThrow<KBConflictOut>(
+        await fetch(
+          `${BASE}/documents/${input.documentId}/conflicts/${input.conflictId}/dismiss`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reason: input.reason }),
+          },
+        ),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["kb"] }),
   });
 }

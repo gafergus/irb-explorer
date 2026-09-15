@@ -36,6 +36,11 @@ import {
 import { useKBSettings, usePutKBSettings } from "@/hooks/useAdmin";
 import type { KBSettings } from "@/hooks/useAdmin";
 import type { components } from "@/api/types.gen";
+import {
+  ConflictCheckStatus,
+  KBConflictsPanel,
+  conflictSummary,
+} from "./KBConflictsPanel";
 
 type KBDocumentOut = components["schemas"]["KBDocumentOut"];
 
@@ -434,6 +439,9 @@ function UploadForm() {
 
 function DocumentRow({ doc }: { doc: KBDocumentOut }) {
   const remove = useDeleteKBDocument();
+  const [showConflicts, setShowConflicts] = useState(false);
+  const summary = conflictSummary(doc);
+  const decided = doc.confirmed_conflict_count + doc.dismissed_conflict_count;
   return (
     <li className="flex flex-wrap items-center gap-3 py-3">
       <div className="min-w-0 flex-1">
@@ -453,9 +461,39 @@ function DocumentRow({ doc }: { doc: KBDocumentOut }) {
         {doc.parse_error && (
           <p className="mt-1 text-xs text-destructive">{doc.parse_error}</p>
         )}
+        <ConflictCheckStatus
+          status={doc.conflict_check_status}
+          detail={doc.conflict_check_detail ?? null}
+        />
+        {/* Surfaced on the row itself, not behind a click: the SME asked for
+            conflicts to be called out during onboarding, and a count nobody
+            sees is not called out. */}
+        {summary && (
+          <p className="mt-1 text-xs text-warning">
+            {summary} — this office's policy contradicts the regulation.
+          </p>
+        )}
       </div>
       <StatusPill status={doc.parse_status} />
       <StatusPill status={doc.deid_status} />
+      {(summary || decided > 0) && (
+        <button
+          type="button"
+          className={cn(
+            "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
+            doc.open_conflict_count > 0
+              ? "border-warning/40 bg-warning/10 text-warning"
+              : "border-border bg-muted text-muted-foreground",
+          )}
+          aria-expanded={showConflicts}
+          onClick={() => setShowConflicts((v) => !v)}
+        >
+          {doc.open_conflict_count + doc.confirmed_conflict_count} conflict
+          {doc.open_conflict_count + doc.confirmed_conflict_count === 1 ? "" : "s"}
+          {doc.dismissed_conflict_count > 0 &&
+            ` · ${doc.dismissed_conflict_count} dismissed`}
+        </button>
+      )}
       {/* Plain links, not fetch(): the browser handles Content-Disposition
           itself, so a 200 MB SOP never has to sit in a JS blob first. */}
       <a
@@ -495,6 +533,11 @@ function DocumentRow({ doc }: { doc: KBDocumentOut }) {
       >
         Remove
       </Button>
+      {showConflicts && (
+        <div className="basis-full pt-2">
+          <KBConflictsPanel documentId={doc.id} />
+        </div>
+      )}
     </li>
   );
 }

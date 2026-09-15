@@ -1480,9 +1480,21 @@ class KBDocument(Base):
     #: Attribution snapshot for the id above — see the module docstring.
     uploaded_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    #: Whether the regulation-conflict check has run over this document, and
+    #: if not, why — see :class:`ConflictCheckStatus`. Separate from parse and
+    #: de-identification because it fails independently of both.
+    conflict_check_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending"
+    )
+    conflict_check_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     chunks: Mapped[list["KBChunk"]] = relationship(
         back_populates="document", cascade="all, delete-orphan"
+    )
+    conflicts: Mapped[list["KBPolicyConflict"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
@@ -1531,6 +1543,112 @@ class KBChunk(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     document: Mapped["KBDocument"] = relationship(back_populates="chunks")
+    conflicts: Mapped[list["KBPolicyConflict"]] = relationship(
+        back_populates="chunk",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class ConflictCheckStatus(StrEnum):
+    """Where the regulation-conflict check stands for one KB document.
+
+    ``PENDING`` — nothing has checked it. ``RUNNING`` — a worker is on it.
+    ``DONE`` — every chunk was checked. ``CAPPED`` — the per-ingest spend cap
+    stopped it short, and ``conflict_check_detail`` says how many were left.
+    ``UNAVAILABLE`` — it could not run at all (no embedding pack, so no way to
+    pick the sections a chunk resembles). ``FAILED`` — a provider or parse
+    failure, with the error in ``conflict_check_detail``.
+
+    Every value except ``DONE`` is a reason the count on screen may be
+    incomplete, which is why none of them collapses to "0 conflicts".
+    """
+
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    CAPPED = "capped"
+    UNAVAILABLE = "unavailable"
+    FAILED = "failed"
+
+
+class ConflictKind(StrEnum):
+    """How an institutional passage contradicts a regulatory provision.
+
+    Narrow on purpose: an institution that is STRICTER than the regulation is
+    not in conflict with it, and the prompt says so. Only these three are.
+    """
+
+    PERMITS_FORBIDDEN = "permits_forbidden"
+    FORBIDS_REQUIRED = "forbids_required"
+    MISSTATES = "misstates"
+
+
+class ConflictDisposition(StrEnum):
+    """An administrator's answer to a proposed conflict."""
+
+    OPEN = "open"
+    CONFIRMED = "confirmed"
+    DISMISSED = "dismissed"
+
+
+class KBPolicyConflict(Base):
+    """One place an institution's own policy contradicts the regulation.
+
+    Proposed by the ingest-time check (``kb.conflicts``) from one chunk and
+    the pinned sections it most resembles; SME round two item 2, 2026-09-14.
+    ``section_id`` resolved through ``corpus.loader`` before this row was
+    written — an unresolvable citation is dropped, the same rule findings
+    follow — and ``corpus_version`` pins which text ``regulation_quote`` was
+    taken from.
+
+    A row never hides the passage it points at. Retrieval still returns the
+    chunk; what changes is that the rendered KB block carries a one-line
+    notice naming the section and the date, while the row is ``open`` or
+    ``confirmed``. ``dismissed`` renders nothing.
+
+    ``dispositioned_by`` is an attribution snapshot with no FK (0031).
+    """
+
+    __tablename__ = "kb_policy_conflicts"
+    __table_args__ = (
+        Index("ix_kb_policy_conflicts_chunk", "kb_chunk_id"),
+        Index(
+            "ix_kb_policy_conflicts_document_disposition",
+            "kb_document_id",
+            "disposition",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    kb_chunk_id: Mapped[str] = mapped_column(
+        ForeignKey("kb_chunks.id", ondelete="CASCADE"), nullable=False
+    )
+    kb_document_id: Mapped[str] = mapped_column(
+        ForeignKey("kb_documents.id", ondelete="CASCADE"), nullable=False
+    )
+    section_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    policy_quote: Mapped[str] = mapped_column(Text, nullable=False)
+    regulation_quote: Mapped[str] = mapped_column(Text, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    llm_call_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow
+    )
+    corpus_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    disposition: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=ConflictDisposition.OPEN.value
+    )
+    dispositioned_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    dispositioned_by_name: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    dispositioned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    dismissal_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    chunk: Mapped["KBChunk"] = relationship(back_populates="conflicts")
+    document: Mapped["KBDocument"] = relationship(back_populates="conflicts")
 
 
 class CandidateStatus(StrEnum):

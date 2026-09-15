@@ -37,6 +37,7 @@ from ingest.storage import (
     write_kb_parsed,
 )
 from kb.chunking import SourceSection, chunk_sections
+from kb.conflicts import check_document_conflicts
 from kb.embed import (
     EMBEDDING_MODEL_NAME,
     EmbeddingUnavailable,
@@ -54,11 +55,18 @@ log = logging.getLogger(__name__)
 
 
 def ingest_kb_document(kb_document_id: str) -> None:
-    """Full ingest for one KB document. Safe to call synchronously in tests."""
+    """Full ingest for one KB document. Safe to call synchronously in tests.
+
+    The last step asks whether the document contradicts the regulation
+    (SME round two, item 2, 2026-09-14). It runs after embedding because it
+    ranks pinned sections against each chunk's own vector, and it never
+    raises — whatever stops it lands on the document as a status.
+    """
     parse_kb_document(kb_document_id)
     deidentify_kb_document(kb_document_id)
     chunk_kb_document(kb_document_id)
     embed_kb_document(kb_document_id)
+    check_document_conflicts(kb_document_id)
 
 
 def parse_kb_document(kb_document_id: str) -> None:

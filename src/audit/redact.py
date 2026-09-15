@@ -267,6 +267,23 @@ REVIEWED_SAFE_KEYS = frozenset(
         "embedded_count",
         "variant",
         "kind",
+        # `kb.conflict_detected` / `_confirmed` / `_dismissed` / `_checked`
+        # (src/kb/conflicts.py, src/api/admin/kb.py) -- the regulation-conflict
+        # check, SME round two item 2. `conflict_id` and `kb_chunk_id` are
+        # internal UUIDs, the same class as `kb_document_id` above.
+        # `section_id` is a corpus key (`45_CFR_46.110`) that resolved through
+        # the citation gateway before it was written -- a regulation, not a
+        # person. `chunks_checked` / `chunks_total` / `conflict_count` are
+        # integers. What is deliberately NOT here: `policy_quote`,
+        # `regulation_quote` and `rationale`. Prose stays in
+        # `kb_policy_conflicts`; the dismissal `reason` is free text and is in
+        # PII_KEYS with the other `reason`.
+        "conflict_id",
+        "kb_chunk_id",
+        "section_id",
+        "chunks_checked",
+        "chunks_total",
+        "conflict_count",
         "latency_ms",
         "letter_id",
         "llm_added_span_count",
