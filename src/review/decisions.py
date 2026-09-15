@@ -147,6 +147,34 @@ class ReviewCompletion:
     findings_terminal: int
 
 
+def _stage_4_finding(session: Session, submission_id: str, finding_id: str) -> Finding:
+    """The finding an analyst may disposition or reopen: a Stage 4 one.
+
+    A finding the Stage 5 re-review wrote (`revision_id` set) is not
+    dispositioned. It is the model's reading of the PI's response, shown
+    beside the stipulation it speaks to; the analyst's decision on that
+    response is the stipulation's adequacy, made through
+    `mark_stipulation_adequacy`. Letting it be dispositioned here would give
+    the same response two records that could disagree, and would let a
+    later re-review overwrite a decision.
+    """
+    finding = (
+        session.query(Finding)
+        .filter_by(id=finding_id, submission_id=submission_id)
+        .one_or_none()
+    )
+    if finding is None:
+        raise FindingNotFoundError(
+            f"finding {finding_id} not found for submission {submission_id}"
+        )
+    if finding.revision_id is not None:
+        raise FindingDecisionError(
+            f"finding {finding_id} belongs to the re-review of a PI response; "
+            "judge the stipulation's adequacy instead"
+        )
+    return finding
+
+
 def decide_finding(
     session: Session,
     *,
@@ -179,15 +207,7 @@ def decide_finding(
     The caller owns the commit — this function only flushes, so the returned
     `Finding` carries fresh state but nothing is durable until commit.
     """
-    finding = (
-        session.query(Finding)
-        .filter_by(id=finding_id, submission_id=submission_id)
-        .one_or_none()
-    )
-    if finding is None:
-        raise FindingNotFoundError(
-            f"finding {finding_id} not found for submission {submission_id}"
-        )
+    finding = _stage_4_finding(session, submission_id, finding_id)
     if finding.status not in _REDISPOSITIONABLE_STATUSES:
         raise FindingAlreadyDecidedError(
             f"finding {finding_id} for submission {submission_id} was already "
@@ -280,15 +300,7 @@ def reopen_finding(
     Idempotent on an already-pending finding: reopening one is a no-op rather
     than an error, because the button may be clicked twice.
     """
-    finding = (
-        session.query(Finding)
-        .filter_by(id=finding_id, submission_id=submission_id)
-        .one_or_none()
-    )
-    if finding is None:
-        raise FindingNotFoundError(
-            f"finding {finding_id} not found for submission {submission_id}"
-        )
+    finding = _stage_4_finding(session, submission_id, finding_id)
     if finding.status == FindingStatus.PENDING.value:
         return finding
 
@@ -433,14 +445,17 @@ def review_completion_state(
     submission = session.get(Submission, submission_id)
     review_type = submission.triage_classification if submission else None
 
+    # Stage 4 rows only. A re-review of a PI response (Stage 5) writes its
+    # own ReviewCheck / Finding set with `revision_id` set; those are answers
+    # to stipulations and say nothing about whether the review completed.
     checks = (
         session.query(ReviewCheck)
-        .filter_by(submission_id=submission_id)
+        .filter_by(submission_id=submission_id, revision_id=None)
         .all()
     )
     findings = (
         session.query(Finding)
-        .filter_by(submission_id=submission_id)
+        .filter_by(submission_id=submission_id, revision_id=None)
         .all()
     )
     findings_by_check: dict[str, Finding] = {f.check_id: f for f in findings}

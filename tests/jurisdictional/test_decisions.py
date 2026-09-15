@@ -31,7 +31,7 @@ from jurisdictional.decisions import (
 )
 from telemetry.catalog import load_catalog
 
-_DOWNSTREAM = (StageName.TRIAGE, StageName.REVIEW, StageName.POST_APPROVAL)
+_DOWNSTREAM = (StageName.TRIAGE, StageName.REVIEW)
 
 
 def _seed(results: dict[GateName, str] | None = None) -> str:
@@ -192,7 +192,7 @@ def test_accept_no_short_circuits_downstream_stages():
     )
 
     short_circuits = _events("stage.applicability_short_circuit")
-    assert len(short_circuits) == 3
+    assert len(short_circuits) == len(_DOWNSTREAM)
     assert {e.payload["stage"] for e in short_circuits} == {
         s.value for s in _DOWNSTREAM
     }
@@ -449,7 +449,7 @@ def test_needs_review_is_redecidable_with_override():
 
     # Short-circuit should have fired.
     short_circuits = _events("stage.applicability_short_circuit")
-    assert len(short_circuits) == 3
+    assert len(short_circuits) == len(_DOWNSTREAM)
 
 
 # ---------------------------------------------------------------------------
@@ -489,11 +489,11 @@ def test_double_short_circuit_is_last_writer_wins():
         stages[StageName.JURISDICTIONAL.value].completed_at == first_completed
     )
 
-    # Audit trail keeps both flips: 3 events per short-circuit.
+    # Audit trail keeps both flips: one event per downstream stage, per short-circuit.
     short_circuits = _events("stage.applicability_short_circuit")
-    assert len(short_circuits) == 6
-    assert sum(1 for e in short_circuits if e.payload["gate"] == "is_research") == 3
-    assert sum(1 for e in short_circuits if e.payload["gate"] == "human_subjects") == 3
+    assert len(short_circuits) == 2 * len(_DOWNSTREAM)
+    assert sum(1 for e in short_circuits if e.payload["gate"] == "is_research") == len(_DOWNSTREAM)
+    assert sum(1 for e in short_circuits if e.payload["gate"] == "human_subjects") == len(_DOWNSTREAM)
 
 
 def test_short_circuit_outcomes_per_gate():
@@ -501,11 +501,10 @@ def test_short_circuit_outcomes_per_gate():
     assert SHORT_CIRCUIT[GateName.HUMAN_SUBJECTS].outcome == "nhsr"
     assert SHORT_CIRCUIT[GateName.INSTITUTION_ENGAGED].outcome == "not_engaged"
     for spec in SHORT_CIRCUIT.values():
-        assert spec.stages_na == (
-            StageName.TRIAGE,
-            StageName.REVIEW,
-            StageName.POST_APPROVAL,
-        )
+        # Triage and review only. Stage 5 stays pending because it is where
+        # the short-circuit outcome is recorded, and there is no Stage 6 to
+        # flip (decision D2, 2026-09-14).
+        assert spec.stages_na == (StageName.TRIAGE, StageName.REVIEW)
 
 
 # ---------------------------------------------------------------------------

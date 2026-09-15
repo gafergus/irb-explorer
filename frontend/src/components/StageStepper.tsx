@@ -12,8 +12,7 @@ export type StageName =
   | "jurisdictional"
   | "triage"
   | "review"
-  | "determination"
-  | "post_approval";
+  | "determination";
 
 export interface Stage {
   name: StageName;
@@ -27,7 +26,6 @@ const STAGE_LABEL: Record<StageName, string> = {
   triage: "Triage",
   review: "Review",
   determination: "Determination",
-  post_approval: "Post-Approval",
 };
 
 interface Props {

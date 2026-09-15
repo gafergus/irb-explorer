@@ -375,6 +375,20 @@ REVIEWED_SAFE_KEYS = frozenset(
         "reason_codes",
         "rerun_llm_call_id",
         "revision",
+        # The re-review of a PI response (src/review/revision_runner.py and
+        # determination/workflow.py, 2026-09-15). `revision_id` is an
+        # internal UUID, same class as `document_id`; `checks_rerun` is a list
+        # of check ids from the closed CHECK_PROMPTS vocabulary;
+        # `findings_produced` and `document_count` are integers;
+        # `proposed_adequacy` is a StipulationAdequacy enum and
+        # `check_outcome` a ReviewOutcome / required-docs enum. None of them
+        # can carry a word of the PI's response.
+        "revision_id",
+        "checks_rerun",
+        "findings_produced",
+        "document_count",
+        "proposed_adequacy",
+        "check_outcome",
         "role",  # see the auth.module_role_* note above
         "round",
         "steer_given",
@@ -433,6 +447,9 @@ REVIEWED_INDIRECT_PAYLOAD_SITES = frozenset(
         # `llm_call_id` is in REVIEWED_SAFE_KEYS.
         "triage/runner.py:_record_run_failed",
         "review/runner.py:_record_run_failed",
+        # payload is {"error": str(exc)[:500], "revision_id": ...}; `error`
+        # is in PII_KEYS, `revision_id` in REVIEWED_SAFE_KEYS.
+        "review/revision_runner.py:_record_run_failed",
         # payload is one of {"pack": pack_id} or {"pack": pack_id, "error":
         # str(exc)[:200]}; `pack` is in REVIEWED_SAFE_KEYS, `error` in
         # PII_KEYS.

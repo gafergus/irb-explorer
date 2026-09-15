@@ -8,9 +8,23 @@
   suggestion, upsert the ``Determination`` draft, activate the determination
   stage.
 - :func:`record_decision` — the HITL gate: the analyst sets the outcome +
-  rationale; drives the stage transitions (approved → complete + activate
-  post-approval; deferred/disapproved → complete + terminal; contingent stays
-  applicable for the phased revision loop).
+  rationale; drives the stage transitions (approved / deferred / disapproved
+  → the determination stage completes; contingent stays applicable for the
+  revision loop).
+- The contingent revision loop: :func:`record_revision` opens a cycle;
+  :func:`mark_stipulation_adequacy` is the analyst's call per stipulation;
+  :func:`finalize_after_revision` is the one sanctioned ``contingent → *``
+  transition. Since 2026-09-14 (SME round two, item 3) a revision may carry
+  the PI's own documents and be re-reviewed by the model —
+  ``review.revision_runner`` — which writes a *proposal* per stipulation
+  (:func:`propose_stipulation_adequacy`) that the analyst confirms through
+  the same ``mark_stipulation_adequacy``. Nothing here marks adequacy on the
+  model's say-so.
+
+Stage 5 is the last stage. Stage 6 (post-approval) was retired by migration
+0039 — decision D2, 2026-09-14 — so a terminal outcome completes the stage
+and the analyst closes the study or records a PI response; there is no
+further stage to activate.
 
 The caller (API layer) owns the commit; this module only flushes.
 """
@@ -30,6 +44,7 @@ from db.models import (
     FindingStatus,
     ReviewCheck,
     Revision,
+    RevisionKind,
     StageApplicability,
     StageName,
     Stipulation,
@@ -81,13 +96,21 @@ def _get_determination(session: Session, submission_id: str) -> Determination:
 
 
 def suggest_outcome(session: Session, submission_id: str) -> str:
-    findings = session.query(Finding).filter_by(submission_id=submission_id).all()
+    # Stage 4 rows only (`revision_id IS NULL`): a re-review of a PI response
+    # writes its own set beside these and must not move the suggestion.
+    findings = (
+        session.query(Finding)
+        .filter_by(submission_id=submission_id, revision_id=None)
+        .all()
+    )
     kept_major = any(
         f.severity == "major" and f.status in _KEPT_STATUSES for f in findings
     )
     rd = (
         session.query(ReviewCheck)
-        .filter_by(submission_id=submission_id, check_id="required_docs")
+        .filter_by(
+            submission_id=submission_id, check_id="required_docs", revision_id=None
+        )
         .one_or_none()
     )
     missing_required = rd is not None and rd.outcome == "missing_required"
@@ -191,18 +214,22 @@ def record_decision(
         payload={"outcome": outcome},
         session=session,
     )
-    _apply_stage_transitions(session, submission_id, outcome, user_id, now)
+    _apply_stage_transitions(session, submission_id, outcome, now)
     session.flush()
     return det
 
 
 def _apply_stage_transitions(
-    session: Session, submission_id: str, outcome: str, user_id: str | None, now: datetime
+    session: Session, submission_id: str, outcome: str, now: datetime
 ) -> None:
-    stages = _stages_by_name(session, submission_id)
-    det_stage = stages.get(StageName.DETERMINATION.value)
-    post = stages.get(StageName.POST_APPROVAL.value)
+    """A terminal outcome completes the determination stage — the last one.
 
+    Contingent leaves it open for the revision loop. Nothing is activated
+    downstream, because there is no downstream (decision D2, 2026-09-14).
+    """
+    det_stage = _stages_by_name(session, submission_id).get(
+        StageName.DETERMINATION.value
+    )
     terminal = {
         DeterminationOutcome.APPROVED.value,
         DeterminationOutcome.DEFERRED.value,
@@ -210,25 +237,6 @@ def _apply_stage_transitions(
     }
     if outcome in terminal and det_stage is not None and det_stage.completed_at is None:
         det_stage.completed_at = now
-
-    if outcome == DeterminationOutcome.APPROVED.value:
-        if post is not None and post.applicability == StageApplicability.PENDING.value:
-            post.applicability = StageApplicability.APPLICABLE.value
-            post.entered_at = now
-            record_event(
-                event_type="stage.applicability_activated",
-                submission_id=submission_id,
-                user_id=user_id,
-                payload={"stage": "post_approval", "activated_by": "approved"},
-                session=session,
-            )
-    elif outcome in (
-        DeterminationOutcome.DEFERRED.value,
-        DeterminationOutcome.DISAPPROVED.value,
-    ):
-        if post is not None and post.applicability == StageApplicability.PENDING.value:
-            post.applicability = StageApplicability.NOT_APPLICABLE.value
-    # contingent: determination stays applicable pending the revision loop
 
 
 # --- Contingent PI-revision loop -------------------------------------------
@@ -239,24 +247,31 @@ def record_revision(
     submission_id: str,
     *,
     pi_response: str,
+    kind: str = RevisionKind.RESUBMISSION.value,
     user_id: str | None = None,
 ) -> Determination:
     """Record a PI resubmission against a Contingent determination.
 
     Opens a fresh cycle: increments ``revision_cycle`` and resets every
-    stipulation's adequacy so the analyst re-judges the response.
+    stipulation's adequacy — and any proposal the last re-review wrote — so
+    the analyst re-judges the response. ``kind`` says how the response
+    arrived (`RevisionKind`); a ``pi_response`` revision is the one the
+    model can re-review, once its documents are attached and readable.
     """
     det = _get_determination(session, submission_id)
     if det.outcome != DeterminationOutcome.CONTINGENT.value:
         raise RevisionError("revisions apply only to a contingent determination")
     if not (pi_response or "").strip():
         raise RevisionError("the PI response cannot be empty")
+    if kind not in {k.value for k in RevisionKind}:
+        raise RevisionError(f"invalid revision kind {kind!r}")
     det.revision_cycle += 1
     session.add(
         Revision(
             determination_id=det.id,
             cycle=det.revision_cycle,
             pi_response=pi_response.strip(),
+            kind=kind,
         )
     )
     for stip in det.stipulations:
@@ -264,15 +279,104 @@ def record_revision(
         stip.adequacy_decided_at = None
         stip.adequacy_by = None
         stip.adequacy_by_name = None
+        stip.proposed_adequacy = None
+        stip.proposed_from_check_id = None
+        stip.proposed_check_outcome = None
+        stip.proposed_at = None
     record_event(
         event_type="determination.revision_received",
         submission_id=submission_id,
         user_id=user_id,
-        payload={"cycle": det.revision_cycle},
+        payload={"cycle": det.revision_cycle, "kind": kind},
         session=session,
     )
     session.flush()
     return det
+
+
+def latest_revision(det: Determination) -> Revision | None:
+    """The open cycle — the only one a re-review or an adequacy call is about."""
+    if not det.revisions:
+        return None
+    return max(det.revisions, key=lambda r: r.cycle)
+
+
+def open_stipulations(det: Determination) -> list[Stipulation]:
+    """Stipulations the analyst has not yet marked adequate this cycle."""
+    return [
+        s
+        for s in sorted(det.stipulations, key=lambda s: s.seq)
+        if s.adequacy != StipulationAdequacy.ADEQUATE.value
+    ]
+
+
+def originating_check_id(session: Session, stip: Stipulation) -> str | None:
+    """Walk stipulation → finding → check_id.
+
+    The stored ``source_check_id`` wins; failing that, the finding it was
+    drafted from says which check produced it. ``None`` means the analyst
+    typed this stipulation from nothing and no check can speak to it — the
+    re-review proposes nothing for it and the analyst judges it by hand.
+    """
+    if stip.source_check_id:
+        return stip.source_check_id
+    if stip.source_finding_id:
+        finding = session.get(Finding, stip.source_finding_id)
+        if finding is not None:
+            return finding.check_id
+    return None
+
+
+def checks_for_open_stipulations(
+    session: Session, det: Determination
+) -> dict[str, list[Stipulation]]:
+    """Which checks a re-review must re-run, and which stipulations each one
+    speaks to. Ordered by first appearance (stipulation ``seq``)."""
+    by_check: dict[str, list[Stipulation]] = {}
+    for stip in open_stipulations(det):
+        check_id = originating_check_id(session, stip)
+        if check_id is None:
+            continue
+        by_check.setdefault(check_id, []).append(stip)
+    return by_check
+
+
+def propose_stipulation_adequacy(
+    session: Session,
+    submission_id: str,
+    *,
+    stipulation: Stipulation,
+    check_id: str,
+    check_outcome: str,
+    proposed: str,
+    revision_id: str,
+) -> None:
+    """Write what the re-review proposes for one stipulation.
+
+    A PROPOSAL. ``adequacy`` is untouched — only :func:`mark_stipulation_adequacy`
+    writes it, and only on the analyst's action. `finalize_after_revision`
+    reads ``adequacy`` alone, so a proposal the analyst never confirmed can
+    never approve a study.
+    """
+    if proposed not in {a.value for a in StipulationAdequacy}:
+        raise RevisionError(f"invalid proposed adequacy {proposed!r}")
+    stipulation.proposed_adequacy = proposed
+    stipulation.proposed_from_check_id = check_id
+    stipulation.proposed_check_outcome = check_outcome
+    stipulation.proposed_at = datetime.utcnow()
+    record_event(
+        event_type="review.adequacy_proposed",
+        submission_id=submission_id,
+        payload={
+            "stipulation_seq": stipulation.seq,
+            "revision_id": revision_id,
+            "proposed_adequacy": proposed,
+            "check_id": check_id,
+            "check_outcome": check_outcome,
+        },
+        session=session,
+    )
+    session.flush()
 
 
 def mark_stipulation_adequacy(
@@ -358,6 +462,6 @@ def finalize_after_revision(
         payload={"outcome": outcome, "cycle": det.revision_cycle},
         session=session,
     )
-    _apply_stage_transitions(session, submission_id, outcome, user_id, now)
+    _apply_stage_transitions(session, submission_id, outcome, now)
     session.flush()
     return det

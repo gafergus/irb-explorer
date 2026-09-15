@@ -24,7 +24,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(create_app())
 
 
-def test_get_submission_detail_includes_six_stages(client: TestClient) -> None:
+def test_get_submission_detail_includes_five_stages(client: TestClient) -> None:
     cr = client.post("/api/studies", json={"title": "t", "pi_name": "p"})
     assert cr.status_code == 201, cr.text
     sub_id = cr.json()["initial_submission_id"]
@@ -33,7 +33,8 @@ def test_get_submission_detail_includes_six_stages(client: TestClient) -> None:
     assert r.status_code == 200
     body = r.json()
 
-    # All six stages present, intake applicable, others pending.
+    # All five stages present, intake applicable, others pending. Five since
+    # 2026-09-14 (decision D2): post-approval is not a stage of this product.
     stage_names = [s["stage_name"] for s in body["stages"]]
     assert stage_names == [
         "intake",
@@ -41,7 +42,6 @@ def test_get_submission_detail_includes_six_stages(client: TestClient) -> None:
         "triage",
         "review",
         "determination",
-        "post_approval",
     ]
     intake = body["stages"][0]
     assert intake["applicability"] == "applicable"

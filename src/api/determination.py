@@ -1,8 +1,18 @@
-"""Stage 5 determination API — run / state / decision / stipulations / letter.
+"""Stage 5 determination API — run / state / decision / stipulations / letter,
+and the PI-response loop.
 
 Mirrors the jurisdictional + review routers. The determination outcome and the
 letter confirmation are the HITL gates (design.md §3.3 constraint 3; letters are
 drafts until confirmed). All routes require a session.
+
+After a letter is confirmed the analyst has two doors (SME round two, item 3,
+2026-09-14): close the study (`POST /api/studies/{id}/close`, unchanged) or
+record the PI's response — ``POST .../determination/revision/pi-response``
+uploads the response documents into a new revision, and ``POST
+.../revisions/{rev}/review`` has the model re-run the checks behind the open
+stipulations (`review/revision_runner.py`). Both are member surfaces of IRB
+Review. What the model writes is a *proposal* per stipulation; the analyst
+confirms it through the same adequacy route as before.
 """
 
 from __future__ import annotations
@@ -10,15 +20,37 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Body,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+import run_progress as progress
+from api.schemas import DocumentOut, FindingOut
 from audit.log import record_event
-from auth.dependency import AuthUser, get_current_user
+from auth.dependency import AuthUser, get_current_user, require_module_member
+from auth.roles import Module
 from db.models import (
+    AuditEvent,
+    DeidStatus,
     Determination,
     DeterminationLetter,
+    DeterminationOutcome,
+    Document,
+    DocumentKind,
+    Finding,
+    ParseStatus,
+    ReviewCheck,
+    Revision,
+    RevisionKind,
     StageName,
     Stipulation,
     Submission,
@@ -33,12 +65,19 @@ from determination.workflow import (
     RevisionError,
     all_stipulations_adequate,
     finalize_after_revision,
+    latest_revision,
     mark_stipulation_adequacy,
     record_decision,
     record_revision,
     run_determination,
 )
+from ingest.upload import attach_document
 from letters.generator import LetterError, confirm_letter, generate_letter
+from pipeline import parse_and_deidentify
+from review.revision_runner import (
+    PROGRESS_STAGE as REVISION_REVIEW_STAGE,
+    run_revision_review_and_release,
+)
 from settings.models import StyleSettings
 from settings.store import SettingsGroup, get_group
 from style.api import LintFlagOut, lint_field
@@ -57,6 +96,11 @@ class StipulationIn(BaseModel):
     seq: int
     text: str
     citation_section_id: str | None = None
+    #: Which Stage 4 check / finding this came from — carried across from the
+    #: draft so a PI response can be re-reviewed against the right check.
+    #: Null for a stipulation the analyst typed from nothing.
+    source_check_id: str | None = None
+    source_finding_id: str | None = None
 
 
 class StipulationOut(BaseModel):
@@ -65,6 +109,13 @@ class StipulationOut(BaseModel):
     text: str
     citation_section_id: str | None = None
     adequacy: str | None = None
+    source_check_id: str | None = None
+    #: What the last re-review proposed. A proposal: `adequacy` above is the
+    #: analyst's call and stays null until they make it.
+    proposed_adequacy: str | None = None
+    proposed_from_check_id: str | None = None
+    proposed_check_outcome: str | None = None
+    proposed_at: datetime | None = None
     # House-voice lint over the stipulation the PI will read. Advisory.
     lint_flags: list[LintFlagOut] = Field(default_factory=list)
 
@@ -90,10 +141,44 @@ class DraftStipulationOut(BaseModel):
     lint_flags: list[LintFlagOut] = Field(default_factory=list)
 
 
+class RevisionCheckOut(BaseModel):
+    """One re-run check on a PI response — the same shape the analyst saw at
+    Stage 4, without the DUAL VOCABULARY split (required_docs rides here)."""
+
+    check_id: str
+    outcome: str
+    evidence_excerpt: str | None = None
+    reasoning: str | None = None
+    confidence: str | None = None
+    citation_section_id: str | None = None
+
+
+class RevisionReviewOut(BaseModel):
+    """State of the model's re-review of one revision."""
+
+    #: A worker is on it right now (in-process; see run_progress).
+    running: bool
+    current_step: str | None = None
+    #: Rows the re-review has produced — the position, from the database.
+    checks: list[RevisionCheckOut]
+    findings: list[FindingOut]
+    #: When the run finished, from the `review.revision_reviewed` event's row
+    #: timestamp -- null until it has.
+    reviewed_at: datetime | None = None
+    #: Whether a review could be queued now: at least one response document
+    #: is readable and none is still being processed.
+    documents_processing: bool
+    documents_readable: int
+
+
 class RevisionOut(BaseModel):
+    id: str
     cycle: int
+    kind: str
     pi_response: str
     created_at: datetime | None
+    documents: list[DocumentOut]
+    review: RevisionReviewOut
 
 
 class LetterOut(BaseModel):
@@ -123,6 +208,11 @@ class DeterminationState(BaseModel):
     #: invite an analyst to overwrite their own edits.
     draft_stipulations: list[DraftStipulationOut]
     letter: LetterOut | None
+    #: True once the latest letter is confirmed — the gate for the two
+    #: post-letter actions (close the study / record a PI response).
+    letter_confirmed: bool
+    study_id: str
+    study_status: str
     revision_cycle: int
     revisions: list[RevisionOut]
     all_stipulations_adequate: bool
@@ -166,12 +256,94 @@ def _latest_letter(session: Session, det: Determination | None) -> Determination
     return letters[-1] if letters else None
 
 
+def _revision_out(
+    session: Session, det: Determination, revision: Revision, *, lint_enabled: bool
+) -> RevisionOut:
+    docs = (
+        session.query(Document)
+        .filter_by(revision_id=revision.id)
+        .filter(Document.removed_at.is_(None))
+        .order_by(Document.created_at, Document.id)
+        .all()
+    )
+    checks = (
+        session.query(ReviewCheck)
+        .filter_by(revision_id=revision.id)
+        .order_by(ReviewCheck.created_at, ReviewCheck.id)
+        .all()
+    )
+    findings = (
+        session.query(Finding)
+        .filter_by(revision_id=revision.id)
+        .order_by(Finding.created_at, Finding.id)
+        .all()
+    )
+    reviewed = (
+        session.query(AuditEvent)
+        .filter_by(submission_id=det.submission_id, event_type="review.revision_reviewed")
+        .order_by(AuditEvent.timestamp.desc())
+        .all()
+    )
+    reviewed_at = next(
+        (
+            e.timestamp
+            for e in reviewed
+            if (e.payload or {}).get("revision_id") == revision.id
+        ),
+        None,
+    )
+    is_latest = revision.cycle == det.revision_cycle
+    run = progress.state(REVISION_REVIEW_STAGE, det.submission_id)
+    processing = any(
+        d.parse_status in (ParseStatus.PENDING.value, ParseStatus.PARSING.value)
+        or d.deid_status in (DeidStatus.PENDING.value, DeidStatus.RUNNING.value)
+        for d in docs
+    )
+    readable = sum(1 for d in docs if d.deid_status == DeidStatus.DONE.value)
+    return RevisionOut(
+        id=revision.id,
+        cycle=revision.cycle,
+        kind=revision.kind,
+        pi_response=revision.pi_response,
+        created_at=revision.created_at,
+        documents=[DocumentOut.model_validate(d) for d in docs],
+        review=RevisionReviewOut(
+            running=run.running and is_latest,
+            current_step=run.current_step if is_latest else None,
+            checks=[
+                RevisionCheckOut(
+                    check_id=c.check_id,
+                    outcome=c.outcome,
+                    evidence_excerpt=c.evidence_excerpt,
+                    reasoning=c.reasoning,
+                    confidence=c.confidence,
+                    citation_section_id=c.citation_section_id,
+                )
+                for c in checks
+            ],
+            findings=[_finding_out(f, lint_enabled=lint_enabled) for f in findings],
+            reviewed_at=reviewed_at,
+            documents_processing=processing,
+            documents_readable=readable,
+        ),
+    )
+
+
+def _finding_out(finding: Finding, *, lint_enabled: bool) -> FindingOut:
+    out = FindingOut.model_validate(finding)
+    out.lint_flags = lint_field(
+        finding.modified_text or finding.finding_text, enabled=lint_enabled
+    )
+    return out
+
+
 def build_state(session: Session, submission_id: str) -> DeterminationState:
     det = (
         session.query(Determination)
         .filter_by(submission_id=submission_id)
         .one_or_none()
     )
+    submission = cast(Submission, session.get(Submission, submission_id))
     stage = (
         session.query(SubmissionStage)
         .filter_by(submission_id=submission_id, stage_name=StageName.DETERMINATION.value)
@@ -203,6 +375,11 @@ def build_state(session: Session, submission_id: str) -> DeterminationState:
                 text=s.text,
                 citation_section_id=s.citation_section_id,
                 adequacy=s.adequacy,
+                source_check_id=s.source_check_id,
+                proposed_adequacy=s.proposed_adequacy,
+                proposed_from_check_id=s.proposed_from_check_id,
+                proposed_check_outcome=s.proposed_check_outcome,
+                proposed_at=s.proposed_at,
                 lint_flags=lint_field(s.text, enabled=lint_enabled),
             )
             for s in stips
@@ -224,9 +401,12 @@ def build_state(session: Session, submission_id: str) -> DeterminationState:
                 for d in draft_stipulations(session, submission_id)
             ]
         ),
+        letter_confirmed=bool(letter is not None and letter.confirmed_at is not None),
+        study_id=submission.study_id,
+        study_status=submission.study.status,
         revision_cycle=(det.revision_cycle if det else 0),
         revisions=[
-            RevisionOut(cycle=r.cycle, pi_response=r.pi_response, created_at=r.created_at)
+            _revision_out(session, det, r, lint_enabled=lint_enabled)
             for r in sorted(det.revisions, key=lambda x: x.cycle)
         ]
         if det
@@ -323,6 +503,8 @@ def set_stipulations(
                 seq=item.seq,
                 text=item.text,
                 citation_section_id=item.citation_section_id,
+                source_check_id=item.source_check_id,
+                source_finding_id=item.source_finding_id,
             )
         )
     record_event(
@@ -417,6 +599,173 @@ def submit_revision(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
     return build_state(session, submission_id)
+
+
+_PROCESSING = {
+    "parse": (ParseStatus.PENDING.value, ParseStatus.PARSING.value),
+    "deid": (DeidStatus.PENDING.value, DeidStatus.RUNNING.value),
+}
+
+
+def _require_confirmed_letter(session: Session, det: Determination | None) -> None:
+    letter = _latest_letter(session, det)
+    if letter is None or letter.confirmed_at is None:
+        raise HTTPException(
+            status_code=409,
+            detail="confirm and issue the determination letter before recording the PI's response",
+        )
+
+
+@router.post(
+    "/{submission_id}/determination/revision/pi-response",
+    response_model=DeterminationState,
+    dependencies=[Depends(require_module_member(Module.IRB_REVIEW))],
+)
+async def record_pi_response(
+    submission_id: str,
+    background: BackgroundTasks,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    files: list[UploadFile] = File(...),
+    summary: str = Form(""),
+    kinds: list[str] = Form([]),
+    session: Session = Depends(get_session),
+) -> DeterminationState:
+    """Record the PI's response as a new revision carrying their documents.
+
+    The response is PI-authored and may name people, so every document goes
+    through parse + de-identification like any other upload; nothing here
+    reads it. A `kinds` list parallel to `files` says what each one is (a
+    revised consent form is a `consent`); absent, each is `other`.
+
+    Refused before a letter is confirmed: a PI cannot respond to a
+    determination the Board has not issued.
+    """
+    _require_submission(session, submission_id)
+    det = session.query(Determination).filter_by(submission_id=submission_id).one_or_none()
+    _require_confirmed_letter(session, det)
+    if not files:
+        raise HTTPException(status_code=400, detail="at least one response document is required")
+    if kinds and len(kinds) != len(files):
+        raise HTTPException(status_code=400, detail="kinds must match files one to one")
+    try:
+        kind_enums = [DocumentKind(k) for k in kinds] if kinds else [
+            DocumentKind.OTHER
+        ] * len(files)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"invalid kind: {exc}") from exc
+    payloads: list[tuple[str, DocumentKind, bytes]] = []
+    for upload, kind in zip(files, kind_enums, strict=True):
+        if upload.filename is None:
+            raise HTTPException(status_code=400, detail="filename required")
+        data = await upload.read()
+        if not data:
+            raise HTTPException(status_code=400, detail=f"empty upload: {upload.filename}")
+        payloads.append((upload.filename, kind, data))
+
+    text = summary.strip() or f"PI response: {len(payloads)} document(s) attached."
+    try:
+        det = record_revision(
+            session,
+            submission_id,
+            pi_response=text,
+            kind=RevisionKind.PI_RESPONSE.value,
+            user_id=user.email,
+        )
+    except RevisionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    revision = cast(Revision, latest_revision(det))
+    submission = cast(Submission, session.get(Submission, submission_id))
+    doc_ids: list[str] = []
+    for filename, kind, data in payloads:
+        document = attach_document(
+            session,
+            submission,
+            kind=kind,
+            filename=filename,
+            data=data,
+            revision_id=revision.id,
+        )
+        doc_ids.append(document.id)
+        record_event(
+            event_type="study.document_attached",
+            submission_id=submission_id,
+            user_id=user.email,
+            user_id_fk=user.id,
+            payload={
+                "study_id": submission.study_id,
+                "submission_id": submission_id,
+                "document_id": document.id,
+                "kind": kind.value,
+                "revision_id": revision.id,
+            },
+            session=session,
+        )
+    session.commit()
+    for doc_id in doc_ids:
+        background.add_task(parse_and_deidentify, doc_id)
+    return build_state(session, submission_id)
+
+
+@router.post(
+    "/{submission_id}/revisions/{revision_id}/review",
+    status_code=202,
+    dependencies=[Depends(require_module_member(Module.IRB_REVIEW))],
+)
+def review_revision(
+    submission_id: str,
+    revision_id: str,
+    background: BackgroundTasks,
+    session: Session = Depends(get_session),
+) -> dict[str, str]:
+    """Queue the model's re-review of a PI response.
+
+    Synchronous refusals mirror the runner's pre-flight so the client gets
+    the conflict now rather than digging it out of a failed background task:
+    the revision must be this submission's latest cycle on a contingent
+    determination, its documents must be through parse + de-identification
+    with at least one readable, and no re-review may already be running.
+    """
+    _require_submission(session, submission_id)
+    det = session.query(Determination).filter_by(submission_id=submission_id).one_or_none()
+    revision = session.get(Revision, revision_id)
+    if det is None or revision is None or revision.determination_id != det.id:
+        raise HTTPException(status_code=404, detail="revision not found for this submission")
+    if det.outcome != DeterminationOutcome.CONTINGENT.value:
+        raise HTTPException(
+            status_code=409, detail="only a contingent determination has a response to review"
+        )
+    if revision.cycle != det.revision_cycle:
+        raise HTTPException(
+            status_code=409,
+            detail=f"revision cycle {revision.cycle} is closed; only the latest cycle can be reviewed",
+        )
+    docs = (
+        session.query(Document)
+        .filter_by(revision_id=revision_id)
+        .filter(Document.removed_at.is_(None))
+        .all()
+    )
+    if any(
+        d.parse_status in _PROCESSING["parse"] or d.deid_status in _PROCESSING["deid"]
+        for d in docs
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="the response documents are still being parsed and de-identified",
+        )
+    if not any(d.deid_status == DeidStatus.DONE.value for d in docs):
+        raise HTTPException(
+            status_code=409,
+            detail="this revision has no readable response document",
+        )
+    # Claim BEFORE queueing, under one lock -- a second click gets a 409
+    # rather than a duplicate set of LLM calls.
+    try:
+        progress.begin(REVISION_REVIEW_STAGE, submission_id)
+    except progress.AlreadyRunning as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    background.add_task(run_revision_review_and_release, submission_id, revision_id)
+    return {"status": "queued"}
 
 
 @router.post(

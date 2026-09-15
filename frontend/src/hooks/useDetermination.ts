@@ -81,6 +81,69 @@ export const useFinalize = mutationHook<FinalizeIn>(
   (id) => `${BASE}/${id}/determination/finalize`,
 );
 
+/** After the letter is issued: the PI's response, as their own documents.
+ *
+ *  Multipart, not JSON — the response is PI-authored and goes through parse
+ *  and de-identification like any other upload before the model reads it.
+ *  `kinds` is parallel to `files` (a revised consent form is a "consent"). */
+export function useRecordPiResponse(submissionId: string, studyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (args: { files: File[]; kinds: string[]; summary: string }) => {
+      const fd = new FormData();
+      args.files.forEach((f) => fd.append("files", f));
+      args.kinds.forEach((k) => fd.append("kinds", k));
+      fd.append("summary", args.summary);
+      return jsonOrThrow<DeterminationState>(
+        await fetch(`${BASE}/${submissionId}/determination/revision/pi-response`, {
+          method: "POST",
+          body: fd,
+        }),
+      );
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["submissions", submissionId, "determination"] });
+      qc.invalidateQueries({ queryKey: ["studies", studyId] });
+    },
+  });
+}
+
+/** Have the model re-review one revision: re-runs only the checks behind the
+ *  open stipulations and proposes adequacy per stipulation. 202 + queued;
+ *  the determination query polls the result in. */
+export function useReviewRevision(submissionId: string, studyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (revisionId: string) =>
+      jsonOrThrow<{ status: string }>(
+        await fetch(`${BASE}/${submissionId}/revisions/${revisionId}/review`, {
+          method: "POST",
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["submissions", submissionId, "determination"] });
+      qc.invalidateQueries({ queryKey: ["studies", studyId] });
+    },
+  });
+}
+
+/** Close the study — the other door after the letter. Starts the retention
+ *  clock; there is no reopen. */
+export function useCloseStudy(submissionId: string, studyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      jsonOrThrow<{ id: string; status: string; closed_at: string | null }>(
+        await fetch(`/api/studies/${studyId}/close`, { method: "POST" }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["submissions", submissionId, "determination"] });
+      qc.invalidateQueries({ queryKey: ["studies"] });
+      qc.invalidateQueries({ queryKey: ["studies", studyId] });
+    },
+  });
+}
+
 /** Mark one stipulation adequate/inadequate (path has the stipulation id). */
 export function useJudgeStipulation(submissionId: string, studyId: string) {
   const qc = useQueryClient();

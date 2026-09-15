@@ -352,6 +352,8 @@ def _finding_text_for(session: Session, row: ReviewCheck) -> str:
         select(Finding).where(
             Finding.submission_id == row.submission_id,
             Finding.check_id == row.check_id,
+            # The element's own set: Stage 4 (NULL) or one re-review.
+            Finding.revision_id == row.revision_id,
         )
     ).first()
     return (finding.finding_text if finding else "") or ""
@@ -369,6 +371,8 @@ def _assert_not_locked(session: Session, row: ReviewCheck) -> None:
         select(Finding).where(
             Finding.submission_id == row.submission_id,
             Finding.check_id == row.check_id,
+            # The element's own set: Stage 4 (NULL) or one re-review.
+            Finding.revision_id == row.revision_id,
         )
     ).first()
     if finding is not None and finding.status in _TERMINAL_FINDING_STATUSES:
@@ -709,6 +713,8 @@ def _apply_payload(
         select(Finding).where(
             Finding.submission_id == row.submission_id,
             Finding.check_id == row.check_id,
+            # The element's own set: Stage 4 (NULL) or one re-review.
+            Finding.revision_id == row.revision_id,
         )
     ).first()
     failing = payload.outcome in ("fail_major", "fail_minor")

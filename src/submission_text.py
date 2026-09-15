@@ -18,7 +18,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from db.models import DeidStatus, Document
+from db.models import DeidStatus, Document, Revision
 from ingest.storage import read_text
 
 log = logging.getLogger(__name__)
@@ -69,6 +69,19 @@ class SubmissionTextError(Exception):
     """Raised when a submission's de-identified text cannot be assembled."""
 
 
+def _revision_cycles(session: Session, documents: list[Document]) -> dict[str, int]:
+    """`revision_id -> cycle` for the PI-response documents among `documents`."""
+    ids = {d.revision_id for d in documents if d.revision_id}
+    if not ids:
+        return {}
+    return {
+        rev_id: cycle
+        for rev_id, cycle in session.query(Revision.id, Revision.cycle)
+        .filter(Revision.id.in_(ids))
+        .all()
+    }
+
+
 def assemble_submission_text(session: Session, submission_id: str) -> str:
     """Concatenate the de-identified text of every `deid_status == done`
     document on the submission, with document-kind headers.
@@ -96,6 +109,7 @@ def assemble_submission_text(session: Session, submission_id: str) -> str:
     for doc in documents:
         kind_totals[doc.kind] = kind_totals.get(doc.kind, 0) + 1
     kind_seen: dict[str, int] = {}
+    revision_cycles = _revision_cycles(session, documents)
 
     parts: list[str] = []
     skipped_pathless = 0
@@ -134,6 +148,14 @@ def assemble_submission_text(session: Session, submission_id: str) -> str:
         label = doc.kind
         if kind_totals[doc.kind] > 1:
             label = f"{doc.kind} ({kind_seen[doc.kind]} of {kind_totals[doc.kind]})"
+        # A document the PI sent in response to a contingent determination is
+        # read beside the originals, and the model is told which is which --
+        # a revised consent form next to the one it revises is otherwise two
+        # consent forms that disagree. The cycle number, never the revision
+        # id: the label is in the prompt hash and an id would make the same
+        # response text hash differently per install.
+        if doc.revision_id in revision_cycles:
+            label = f"{label} — PI response, cycle {revision_cycles[doc.revision_id]}"
         parts.append(f"=== {label} ===\n\n{blob['redacted_text']}")
     if not parts:
         if skipped_pathless:

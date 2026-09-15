@@ -211,3 +211,177 @@ describe("DeterminationPanel — copy buttons", () => {
     );
   });
 });
+
+/** SME round two, item 3: "at stage 5, once a determination letter is issued,
+ *  the analyst should have the option to close the study, OR to push through a
+ *  response from a PI — if an analyst wants VIA to review the response from
+ *  the PI, he/she should be able to do that."
+ *
+ *  Two doors, both behind a confirmed letter. Before it, neither: nothing has
+ *  been issued for a PI to respond to. */
+describe("DeterminationPanel — after the letter", () => {
+  beforeEach(() => mocks.useDetermination.mockReset());
+
+  const LETTER = {
+    id: "L1",
+    template_id: "contingent",
+    rendered_markdown: "# Contingent",
+    created_at: "2026-09-14T00:00:00Z",
+  };
+  const decidedContingent = (overrides: Record<string, unknown>) =>
+    state({
+      outcome: "contingent",
+      decided_by: "analyst",
+      decided_at: "2026-09-14T00:00:00Z",
+      study_id: "study-1",
+      study_status: "active",
+      stipulations: [
+        {
+          id: "s1",
+          seq: 1,
+          text: "Add the blood-draw risks to the consent form.",
+          citation_section_id: "45_CFR_46.111(a)(4)",
+          adequacy: null,
+          source_check_id: "informed_consent",
+          proposed_adequacy: null,
+          lint_flags: [],
+        },
+      ],
+      ...overrides,
+    });
+
+  it("offers neither action while the letter is only a draft", async () => {
+    renderPanel(decidedContingent({ letter: { ...LETTER, confirmed_at: null }, letter_confirmed: false }));
+    await screen.findByRole("button", { name: /confirm & issue letter/i });
+    expect(screen.queryByRole("button", { name: /close study/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /record pi response/i })).not.toBeInTheDocument();
+  });
+
+  it("offers neither action before any letter exists", async () => {
+    renderPanel(decidedContingent({ letter: null, letter_confirmed: false }));
+    await screen.findByRole("button", { name: /generate pi letter/i });
+    expect(screen.queryByRole("button", { name: /close study/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /record pi response/i })).not.toBeInTheDocument();
+  });
+
+  it("offers both actions once the letter is confirmed", async () => {
+    renderPanel(
+      decidedContingent({
+        letter: { ...LETTER, confirmed_at: "2026-09-14T01:00:00Z" },
+        letter_confirmed: true,
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "Close study" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Record PI response" })).toBeEnabled();
+  });
+
+  it("shows the re-review's proposal beside the analyst's own control, unmarked", async () => {
+    renderPanel(
+      decidedContingent({
+        letter: { ...LETTER, confirmed_at: "2026-09-14T01:00:00Z" },
+        letter_confirmed: true,
+        revision_cycle: 1,
+        stipulations: [
+          {
+            id: "s1",
+            seq: 1,
+            text: "Add the blood-draw risks to the consent form.",
+            citation_section_id: "45_CFR_46.111(a)(4)",
+            adequacy: null,
+            source_check_id: "informed_consent",
+            proposed_adequacy: "adequate",
+            proposed_from_check_id: "informed_consent",
+            proposed_check_outcome: "pass",
+            proposed_at: "2026-09-15T00:00:00Z",
+            lint_flags: [],
+          },
+        ],
+        revisions: [
+          {
+            id: "rev-1",
+            cycle: 1,
+            kind: "pi_response",
+            pi_response: "PI revised the consent form.",
+            created_at: "2026-09-15T00:00:00Z",
+            documents: [
+              {
+                id: "d1",
+                kind: "consent",
+                filename: "consent-v2.pdf",
+                parse_status: "done",
+                deid_status: "done",
+                created_at: "2026-09-15T00:00:00Z",
+              },
+            ],
+            review: {
+              running: false,
+              current_step: null,
+              checks: [
+                {
+                  check_id: "informed_consent",
+                  outcome: "pass",
+                  reasoning: "The revised form lists the blood-draw risks.",
+                },
+              ],
+              findings: [],
+              reviewed_at: "2026-09-15T00:05:00Z",
+              documents_processing: false,
+              documents_readable: 1,
+            },
+          },
+        ],
+      }),
+    );
+    const proposal = await screen.findByTestId("proposal-1");
+    expect(proposal).toHaveTextContent(/VIA proposes adequate/i);
+    expect(proposal).toHaveTextContent(/Informed consent/);
+    // Proposed, not marked: the analyst's buttons are both still neutral and
+    // final approval is still shut.
+    expect(screen.getByRole("button", { name: "adequate" })).not.toHaveClass("border-success");
+    expect(screen.getByRole("button", { name: /issue final approval/i })).toBeDisabled();
+    // The card shows what arrived and what VIA found.
+    expect(screen.getByText("consent-v2.pdf")).toBeInTheDocument();
+    expect(screen.getByText(/lists the blood-draw risks/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /review again/i })).toBeEnabled();
+  });
+
+  it("does not offer a review while the response documents are still being processed", async () => {
+    renderPanel(
+      decidedContingent({
+        letter: { ...LETTER, confirmed_at: "2026-09-14T01:00:00Z" },
+        letter_confirmed: true,
+        revision_cycle: 1,
+        revisions: [
+          {
+            id: "rev-1",
+            cycle: 1,
+            kind: "pi_response",
+            pi_response: "",
+            created_at: "2026-09-15T00:00:00Z",
+            documents: [
+              {
+                id: "d1",
+                kind: "other",
+                filename: "response.pdf",
+                parse_status: "pending",
+                deid_status: "pending",
+                created_at: "2026-09-15T00:00:00Z",
+              },
+            ],
+            review: {
+              running: false,
+              current_step: null,
+              checks: [],
+              findings: [],
+              reviewed_at: null,
+              documents_processing: true,
+              documents_readable: 0,
+            },
+          },
+        ],
+      }),
+    );
+    expect(await screen.findByRole("button", { name: /ask via to review/i })).toBeDisabled();
+    expect(screen.getByText(/being parsed and de-identified/i)).toBeInTheDocument();
+  });
+});

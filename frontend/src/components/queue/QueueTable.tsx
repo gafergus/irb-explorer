@@ -56,7 +56,7 @@ const COLUMNS: { key: SortKey; label: string; title: string }[] = [
   { key: "created_at", label: "Since intake", title: "Sort by time since intake" },
 ];
 
-const STAGE_ORDER = ["intake", "jurisdictional", "triage", "review", "determination", "post_approval"];
+const STAGE_ORDER = ["intake", "jurisdictional", "triage", "review", "determination"];
 
 function compare(a: QueueRow, b: QueueRow, key: SortKey): number {
   if (key === "current_stage") {

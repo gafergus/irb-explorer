@@ -140,6 +140,10 @@ EVENT_SCOPES: dict[str, str] = {
     # SME round two item 4, 2026-09-14). A handover is part of a submission's
     # record, and the module admin who made it is the one who reads it back.
     "review.assigned": _IRB_REVIEW,
+    # The re-review of a PI response inside Stage 5 (`review/revision_runner.py`;
+    # SME round two item 3, 2026-09-14). The model's proposal per stipulation
+    # is part of the submission's record, like the check it came from.
+    "review.adequacy_proposed": _IRB_REVIEW,
     "review.check_failed": _IRB_REVIEW,
     "review.check_ran": _IRB_REVIEW,
     "review.clarification_letter_confirmed": _IRB_REVIEW,
@@ -148,6 +152,7 @@ EVENT_SCOPES: dict[str, str] = {
     "review.finding_reopened": _IRB_REVIEW,
     "review.reassigned": _IRB_REVIEW,
     "review.required_docs_checked": _IRB_REVIEW,
+    "review.revision_reviewed": _IRB_REVIEW,
     "review.run_failed": _IRB_REVIEW,
     "review.unassigned": _IRB_REVIEW,
     "stage.applicability_activated": _IRB_REVIEW,
