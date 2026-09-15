@@ -252,11 +252,24 @@ def reset_storage_backend() -> None:
     _backend = None
 
 
-def write_original(submission_id: str, filename: str, data: bytes) -> str:
+def write_original(
+    submission_id: str, document_id: str, filename: str, data: bytes
+) -> str:
     """Persist an uploaded original document. Returns a locator suitable for
-    storing on `Document.original_path`."""
+    storing on `Document.original_path`.
+
+    Keyed on the DOCUMENT id, like `parsed/` and `deidentified/` always were.
+    Until 2026-09-15 this was keyed on the filename alone, so two documents
+    with the same name in one submission shared one file: a concurrent upload
+    rewrote it while the earlier parse was reading (pdfminer then decoded the
+    header with its fallback font and every glyph came out shifted by one),
+    four parallel uploads made one parse fail with "No /Root object", and --
+    silently -- uploading a different file under an already-used name replaced
+    the earlier document's bytes on disk while its row went on pointing at
+    them. The filename stays as the leaf so a download still carries it.
+    """
     return get_storage_backend().put_bytes(
-        f"originals/{submission_id}", filename, data
+        f"originals/{submission_id}/{document_id}", filename, data
     )
 
 

@@ -148,7 +148,38 @@ def active() -> dict[Module, ModuleDescriptor]:
     and code alone must not go live unbought.
     """
     enabled = enabled_modules()
+    if _first_run_pending():
+        # A fresh install has no user and therefore no entitlement -- the row is
+        # written when the first administrator is minted, from inside a request
+        # this already-constructed app is serving. So on that launch the
+        # baseline module would not be mounted, and the person who just created
+        # their account would get 405 from the very product the nav advertised.
+        # Found 2026-09-15 by walking the built bundle through first run.
+        #
+        # Treat the baseline as active until somebody exists. Nothing is exposed
+        # (every route on it requires a session and there is nobody to hold
+        # one) and nothing is written (the entitlement still comes from
+        # `ensure_first_run_entitlement`, with a real actor on its audit row).
+        # Once a user exists the ordinary rule is back in force, so an admin
+        # who switches the module off gets what they asked for.
+        from modules.activation import BASELINE_MODULE
+
+        enabled = enabled | {BASELINE_MODULE}
     return {mod: desc for mod, desc in discover().items() if mod in enabled}
+
+
+def _first_run_pending() -> bool:
+    """True until the first user exists. Read, never cached: the answer
+    changes once, mid-process, on the setup request."""
+    from sqlalchemy import text
+
+    from db.session import SessionLocal
+
+    try:
+        with SessionLocal() as session:
+            return session.execute(text("SELECT COUNT(*) FROM users")).scalar() == 0
+    except Exception:  # noqa: BLE001 -- a database that cannot answer is not first run
+        return False
 
 
 def _bundled_descriptors() -> dict[Module, ModuleDescriptor]:

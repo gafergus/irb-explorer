@@ -96,7 +96,7 @@ def _seed_submission(
 def _seed_document(submission_id: str, created_at: datetime) -> str:
     """Create a Document with all three blob paths populated. Returns the
     document id."""
-    locator_orig = write_original(submission_id, "p.pdf", b"original-bytes")
+    locator_orig = write_original(submission_id, "doc-1", "p.pdf", b"original-bytes")
     locator_parsed = write_parsed(submission_id, "doc-x", '{"parsed": true}')
     locator_deid = write_deidentified(submission_id, "doc-x", '{"deid": true}')
 

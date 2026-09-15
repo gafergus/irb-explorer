@@ -1,3 +1,5 @@
+import uuid
+
 from sqlalchemy.orm import Session
 
 from db.models import Document, DocumentKind, ParseStatus, Submission
@@ -16,8 +18,12 @@ def attach_document(
     """Store the bytes and add the row. ``revision_id`` marks a document the
     PI sent in response to a contingent determination (migration 0039); it
     is otherwise a document of the submission like any other."""
-    path = write_original(submission.id, filename, data)
+    # The id is minted here rather than by the column default, because the
+    # bytes are keyed on it and they land before the row does.
+    document_id = str(uuid.uuid4())
+    path = write_original(submission.id, document_id, filename, data)
     document = Document(
+        id=document_id,
         submission_id=submission.id,
         kind=kind.value,
         filename=filename,

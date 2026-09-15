@@ -99,7 +99,7 @@ def test_put_text_get_text_roundtrip(any_backend):
 
 def test_put_bytes_get_bytes_roundtrip(any_backend):
     data = b"\x89PNG\x0d\x0a\x1a\x0afake-binary"
-    locator = write_original("sub-1", "scan.pdf", data)
+    locator = write_original("sub-1", "doc-1", "scan.pdf", data)
     assert storage_mod.read_bytes(locator) == data
 
 

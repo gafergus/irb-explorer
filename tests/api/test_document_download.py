@@ -72,7 +72,7 @@ def _seed(*, filename: str = "protocol.pdf", deid: str | None = None,
         )
         s.add(doc)
         s.flush()
-        doc.original_path = write_original(sub.id, filename, PDF)
+        doc.original_path = write_original(sub.id, doc.id, filename, PDF)
         if deid is not None:
             doc.deidentified_path = write_deidentified(sub.id, doc.id, deid)
         if removed:
