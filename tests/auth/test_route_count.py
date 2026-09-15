@@ -24,7 +24,7 @@ SRC = ROOT / "src"
 
 #: The count design.md §16.4 and CLAUDE.md both state. Change this only
 #: together with those two files — that is the point of the test.
-DOCUMENTED_ADMIN_ROUTES = 83
+DOCUMENTED_ADMIN_ROUTES = 84
 
 #: The counting method, in one place. `[A-Za-z_0-9]*` before `router` is
 #: load-bearing: it matches `@router.`, `@admin_router.` and

@@ -129,6 +129,25 @@ export function useDeleteKBDocument() {
   });
 }
 
+/**
+ * Run the regulation-conflict check on one document, now. The way back from
+ * every state the automatic check can stop in — install the pack after an
+ * `unavailable`, raise the cap after a `capped`, retry a `failed`.
+ */
+export function useCheckKBConflicts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (documentId: string) => {
+      const res = await fetch(`${BASE}/documents/${documentId}/check-conflicts`, {
+        method: "POST",
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["kb"] }),
+  });
+}
+
 export function useReindexKB() {
   const qc = useQueryClient();
   return useMutation({

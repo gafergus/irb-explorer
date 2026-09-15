@@ -179,4 +179,20 @@ describe("ConflictCheckStatus", () => {
     render(<ConflictCheckStatus status="unavailable" detail="No embedding pack." />);
     expect(screen.getByRole("alert").textContent).toContain("not a clean result");
   });
+  it("offers to run the check wherever it has not finished, and not while it runs", () => {
+    // Functional test W3: an import with no embedding pack left the document
+    // on `unavailable` with nothing on the screen to do about it after the
+    // pack was installed. The button is the way back from every stopped state.
+    for (const status of ["pending", "unavailable", "capped", "failed"]) {
+      const onRun = vi.fn();
+      const { unmount } = render(
+        <ConflictCheckStatus status={status} detail="why" onRun={onRun} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /run the regulation check/i }));
+      expect(onRun).toHaveBeenCalledTimes(1);
+      unmount();
+    }
+    render(<ConflictCheckStatus status="running" detail={null} onRun={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /run the regulation check/i })).toBeNull();
+  });
 });
