@@ -105,9 +105,9 @@ def test_put_bytes_get_bytes_roundtrip(any_backend):
 
 def test_exists_returns_true_after_write_false_before(any_backend):
     backend = storage_mod.get_storage_backend()
-    assert backend.exists_at("originals/sub-x", "nope.bin") is False
-    write_original("sub-x", "nope.bin", b"now-it-exists")
-    assert backend.exists_at("originals/sub-x", "nope.bin") is True
+    assert backend.exists_at("originals/sub-x/doc-x", "nope.bin") is False
+    write_original("sub-x", "doc-x", "nope.bin", b"now-it-exists")
+    assert backend.exists_at("originals/sub-x/doc-x", "nope.bin") is True
 
 
 def test_write_llm_blob_dedupes_on_content_hash(any_backend):
@@ -139,10 +139,12 @@ def test_locator_format_is_backend_appropriate(any_backend):
 
 def test_write_helpers_use_their_designated_prefixes(any_backend):
     backend = storage_mod.get_storage_backend()
-    write_original("s", "o.bin", b"x")
+    write_original("s", "d", "o.bin", b"x")
     write_parsed("s", "d", "y")
     write_deidentified("s", "d", "z")
-    assert backend.exists_at("originals/s", "o.bin")
+    # Originals are keyed on the document id since 2026-09-15 -- same-named
+    # uploads in one submission used to share one file and race each other.
+    assert backend.exists_at("originals/s/d", "o.bin")
     assert backend.exists_at("parsed/s", "d.json")
     assert backend.exists_at("deidentified/s", "d.json")
 

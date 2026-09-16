@@ -51,6 +51,29 @@ def _module_enabled_events() -> list:
 # --- path 1: the desktop app's local admin -----------------------------------
 
 
+
+def _a_user_exists() -> None:
+    """Take the install out of the first-run window.
+
+    Since 2026-09-15 a database with NO users mounts the baseline module so the
+    launch that creates the first administrator can also serve them (see
+    `registry.active`). The rule these tests guard -- nothing entitled, nothing
+    mounted -- applies once somebody exists, so give the install somebody.
+    """
+    from sqlalchemy import text
+
+    from db.session import SessionLocal
+
+    with SessionLocal() as s:
+        s.execute(
+            text(
+                "INSERT INTO users (id, subject_id, email, display_name, role,"
+                " created_at) VALUES ('u-guard','local:u-guard','g@x.edu','G',"
+                "'user',CURRENT_TIMESTAMP)"
+            )
+        )
+        s.commit()
+
 def test_creating_the_local_admin_switches_irb_review_on() -> None:
     """Mutation: delete the `ensure_first_run_entitlement` call from
     `create_local_admin`. The desktop app then boots to an empty shell."""
@@ -97,7 +120,7 @@ def test_a_fresh_install_serves_irb_review_over_http(
     assert client.get("/api/studies").status_code != 404
 
 
-def test_a_fresh_install_with_no_entitlement_serves_no_module_routes(
+def test_an_install_with_a_user_and_no_entitlement_serves_no_module_routes(
     client_factory,
 ) -> None:
     """The other half: nothing switched on, nothing mounted.
@@ -105,7 +128,13 @@ def test_a_fresh_install_with_no_entitlement_serves_no_module_routes(
     Mutation: mount `discover()` instead of `active()` in `app.py`, or restore
     the unconditional `include_router` calls. Either serves IRB Review to an
     install that never bought it.
+
+    A user is inserted first. With NO users the install is in its first-run
+    window and mounts the baseline on purpose -- otherwise the launch that
+    creates the first administrator answered 405 to them (found on the built
+    bundle, 2026-09-15). The rule here is the one that applies after that.
     """
+    _a_user_exists()
     client = client_factory(is_system_admin=True)
     assert client.get("/api/studies").status_code == 404
 

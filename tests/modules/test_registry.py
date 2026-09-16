@@ -79,7 +79,25 @@ def test_the_irb_review_descriptor_moved_no_files() -> None:
 
 
 def test_discovery_is_not_entitlement() -> None:
-    """The bug this separation prevents: shipping code and having it live."""
+    """The bug this separation prevents: shipping code and having it live.
+
+    A user is inserted first: with none, the first-run window mounts the
+    baseline on purpose (see `registry.active`, 2026-09-15). This rule is the
+    one that applies once somebody is here.
+    """
+    from sqlalchemy import text
+
+    from db.session import SessionLocal
+
+    with SessionLocal() as s:
+        s.execute(
+            text(
+                "INSERT INTO users (id, subject_id, email, display_name, role,"
+                " created_at) VALUES ('u1','local:u1','u@x.edu','U','user',"
+                "CURRENT_TIMESTAMP)"
+            )
+        )
+        s.commit()
     assert Module.IRB_REVIEW in discover()
     assert Module.IRB_REVIEW not in active()
 
