@@ -11,6 +11,7 @@
     GET    /api/admin/kb/documents/{id}/conflicts → where the policy contradicts the regs
     POST   .../conflicts/{cid}/confirm            → keep the notice in retrieval
     POST   .../conflicts/{cid}/dismiss  {reason}  → not a conflict; say why
+    POST   /api/admin/kb/documents/{id}/check-conflicts → 202, run the check now
 
 That last route matters more than its size suggests. An admin can type a
 question and see the verbatim block a check would be given — which is the
@@ -59,6 +60,7 @@ from db.models import (
 )
 from db.session import get_session
 from ingest.storage import read_bytes, read_text, write_kb_original
+from kb.conflicts import check_document_conflicts
 from kb.embed import EMBEDDING_MODEL_NAME, embedding_capability
 from kb.index import invalidate_index
 from kb.ingest import ingest_kb_document, reindex_all
@@ -545,6 +547,27 @@ def dismiss_conflict(
     )
 
 
+@router.post("/documents/{document_id}/check-conflicts", status_code=202)
+def check_conflicts(
+    document_id: str,
+    background: BackgroundTasks,
+    session: Annotated[Session, Depends(get_session)],
+) -> dict:
+    """Run the regulation-conflict check on one document, now.
+
+    The check runs on its own at the end of ingest and after a bundle import,
+    and each of those leaves a status that says why it stopped. This is the
+    way back from every one of them: install the embedding pack after an
+    ``unavailable``, raise the cap after a ``capped``, or simply re-run a
+    ``failed``. Re-checking is cheap — the gateway serves a passage it has
+    already seen from its recorded answer — and never re-opens a conflict an
+    administrator has decided.
+    """
+    _require(session, document_id)
+    background.add_task(check_document_conflicts, document_id)
+    return {"status": "queued"}
+
+
 @router.post("/reindex", status_code=202)
 def reindex(background: BackgroundTasks) -> dict:
     """Embed every chunk still missing a vector — e.g. after installing the pack."""
@@ -990,11 +1013,23 @@ def export_bundle(
 
 @router.post("/documents/import", status_code=201, response_model=KBBundleImported)
 def import_bundle(
+    background: BackgroundTasks,
     session: Annotated[Session, Depends(get_session)],
     user: Annotated[AuthUser, Depends(get_current_user)],
     file: Annotated[UploadFile, File()],
 ) -> KBBundleImported:
-    """Restore a bundle produced by ``GET .../bundle``. No re-ingest."""
+    """Restore a bundle produced by ``GET .../bundle``. No re-ingest.
+
+    No re-ingest is not no check. A bundle carries the parse, the
+    de-identification and the vectors — the finished work that is expensive
+    to redo — but whether this institution's policy contradicts the
+    regulation is asked of every document that enters the knowledge base,
+    and an import is one way in. The check is queued the way ingest is
+    (functional test W3, 2026-09-15: it was never queued, and the document
+    said ``pending`` for a check that was never going to run). With no
+    embedding pack it lands on ``unavailable`` with the reason, and
+    ``POST .../check-conflicts`` runs it once the pack is installed.
+    """
     raw = file.file.read()
     if not raw:
         raise HTTPException(status_code=422, detail="empty upload")
@@ -1131,6 +1166,7 @@ def import_bundle(
     # New vectors are in play; the cached index would otherwise miss them.
     invalidate_index()
     session.refresh(doc)
+    background.add_task(check_document_conflicts, doc.id)
     return KBBundleImported(
         id=doc.id,
         title=doc.title,

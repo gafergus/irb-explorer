@@ -46,13 +46,21 @@ const STATUS_COPY: Record<string, string> = {
 export function ConflictCheckStatus({
   status,
   detail,
+  onRun,
+  running = false,
 }: {
   status: string;
   detail: string | null;
+  /** Run the check now. Offered from every stopped state — `pending` after
+   *  an import that predates the check, `unavailable` once the embedding
+   *  pack is installed, `capped` after raising the cap, `failed` to retry. */
+  onRun?: () => void;
+  running?: boolean;
 }) {
   if (status === "done") return null;
   const copy = STATUS_COPY[status] ?? `Regulation check: ${status}.`;
   const attention = ["unavailable", "capped", "failed"].includes(status);
+  const canRun = onRun !== undefined && status !== "running";
   return (
     <p
       role={attention ? "alert" : undefined}
@@ -63,6 +71,19 @@ export function ConflictCheckStatus({
     >
       {copy}
       {attention && detail ? ` ${detail}` : ""}
+      {canRun && (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="underline underline-offset-4 hover:no-underline disabled:opacity-50"
+            disabled={running}
+            onClick={onRun}
+          >
+            {running ? "Queued…" : "Run the regulation check now"}
+          </button>
+        </>
+      )}
     </p>
   );
 }

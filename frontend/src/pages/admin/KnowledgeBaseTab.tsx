@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import {
+  useCheckKBConflicts,
   useDeleteKBDocument,
   useKBCapability,
   useKBDocuments,
@@ -439,6 +440,7 @@ function UploadForm() {
 
 function DocumentRow({ doc }: { doc: KBDocumentOut }) {
   const remove = useDeleteKBDocument();
+  const checkConflicts = useCheckKBConflicts();
   const [showConflicts, setShowConflicts] = useState(false);
   const summary = conflictSummary(doc);
   const decided = doc.confirmed_conflict_count + doc.dismissed_conflict_count;
@@ -464,6 +466,8 @@ function DocumentRow({ doc }: { doc: KBDocumentOut }) {
         <ConflictCheckStatus
           status={doc.conflict_check_status}
           detail={doc.conflict_check_detail ?? null}
+          running={checkConflicts.isPending}
+          onRun={() => checkConflicts.mutate(doc.id)}
         />
         {/* Surfaced on the row itself, not behind a click: the SME asked for
             conflicts to be called out during onboarding, and a count nobody

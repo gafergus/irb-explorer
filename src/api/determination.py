@@ -63,12 +63,14 @@ from determination.workflow import (
     DeterminationError,
     ReviewNotCompleteError,
     RevisionError,
+    StudyClosedError,
     all_stipulations_adequate,
     finalize_after_revision,
     latest_revision,
     mark_stipulation_adequacy,
     record_decision,
     record_revision,
+    require_open_study,
     run_determination,
 )
 from ingest.upload import attach_document
@@ -516,6 +518,14 @@ def set_stipulations(
         session=session,
     )
     session.commit()
+    # The response must be the list that was just written, and
+    # `det.stipulations` is not: it was loaded above to delete the old rows,
+    # `session.delete` does not take a row out of a collection it is already
+    # in, `session.add` does not put a new one in, and the session's
+    # `expire_on_commit=False` means the commit did not expire it either.
+    # `build_state` reads that collection, so unexpired it returned the
+    # PREVIOUS list -- functional test W4, three calls, three stale bodies.
+    session.refresh(det)
     return build_state(session, submission_id)
 
 
@@ -595,7 +605,7 @@ def submit_revision(
     _require_submission(session, submission_id)
     try:
         record_revision(session, submission_id, pi_response=body.pi_response, user_id=user.email)
-    except RevisionError as exc:
+    except (RevisionError, StudyClosedError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
     return build_state(session, submission_id)
@@ -605,6 +615,16 @@ _PROCESSING = {
     "parse": (ParseStatus.PENDING.value, ParseStatus.PARSING.value),
     "deid": (DeidStatus.PENDING.value, DeidStatus.RUNNING.value),
 }
+
+
+def _refuse_closed_study(session: Session, submission_id: str) -> None:
+    """409 on a closed study, for the routes that queue work rather than
+    call a workflow function that would refuse for them. Functional test W6:
+    a closed study is done, and there is no reopen."""
+    try:
+        require_open_study(session, submission_id)
+    except StudyClosedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _require_confirmed_letter(session: Session, det: Determination | None) -> None:
@@ -641,6 +661,7 @@ async def record_pi_response(
     determination the Board has not issued.
     """
     _require_submission(session, submission_id)
+    _refuse_closed_study(session, submission_id)
     det = session.query(Determination).filter_by(submission_id=submission_id).one_or_none()
     _require_confirmed_letter(session, det)
     if not files:
@@ -671,7 +692,7 @@ async def record_pi_response(
             kind=RevisionKind.PI_RESPONSE.value,
             user_id=user.email,
         )
-    except RevisionError as exc:
+    except (RevisionError, StudyClosedError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     revision = cast(Revision, latest_revision(det))
     submission = cast(Submission, session.get(Submission, submission_id))
@@ -726,6 +747,7 @@ def review_revision(
     with at least one readable, and no re-review may already be running.
     """
     _require_submission(session, submission_id)
+    _refuse_closed_study(session, submission_id)
     det = session.query(Determination).filter_by(submission_id=submission_id).one_or_none()
     revision = session.get(Revision, revision_id)
     if det is None or revision is None or revision.determination_id != det.id:
@@ -811,7 +833,7 @@ def finalize(
             user_id=user.email,
             user_id_fk=user.id,
         )
-    except RevisionError as exc:
+    except (RevisionError, StudyClosedError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
     return build_state(session, submission_id)

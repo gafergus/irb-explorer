@@ -98,7 +98,7 @@ def test_no_undeclared_tokens_in_body() -> None:
 #: rendering blank. Each entry is a promise about build_tokens — if that
 #: function stops setting one, this list is wrong and the letter grows a hole.
 ALWAYS_POPULATED_OPTIONAL_TOKENS = {
-    "irb_number",  # build_tokens: f"IRB-{sub.id[:8]}"
+    "irb_number",  # build_tokens: irb_number() -- protocol_number, else f"IRB-{sub.id[:8]}"
     "approved_documents",  # build_tokens: "the submitted study materials"
 }
 
