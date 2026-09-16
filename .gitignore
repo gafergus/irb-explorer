@@ -70,3 +70,7 @@ data/demo-storage/
 
 # Generated: scripts/render_md_pdf.py SME_ASKS.md
 SME_ASKS.pdf
+
+# Recorded real provider responses for the head-to-head eval (replay.py).
+# Kept local for now; committing them would un-skip that eval permanently.
+evals/head_to_head/fixtures/calls/
