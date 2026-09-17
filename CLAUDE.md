@@ -585,6 +585,17 @@ disagreement would make agreement invisible. The fresh answer then becomes the
 recorded one, so determinism resumes from it — otherwise the next ordinary
 call would silently undo the override.
 
+**Two identical calls in flight at once get one answer.** Found on the built
+bundle 2026-09-16: two identical documents uploaded in the same second both
+missed the lookup — neither was recorded yet — and the model answered the
+same `input_hash` two different ways at temperature 0 (one contained "Wait,
+let me reconsider"). Both landed under one key; a later study replayed
+whichever wrote last. `call()` now holds a per-hash lock from lookup through
+record (`_IN_FLIGHT`), so the second caller waits and replays: one provider
+call, identical answers. In-process, which is the whole story while stages are
+BackgroundTasks in one uvicorn; at R8 this becomes a database claim, the way
+`run_progress.begin()` is.
+
 A steered re-run needs none of this: the steer is in the prompt, so the hash
 differs already. Same for the `strict=True` retry each runner makes on a
 malformed response — a different rendering is a different key, which is why

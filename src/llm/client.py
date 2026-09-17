@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -117,6 +118,32 @@ _TRUNCATION_ESCALATION = 4
 _ESCALATION_CEILING = 32_000
 
 
+
+#: One lock per in-flight prompt. Two identical calls arriving together both
+#: miss the recorded-answer lookup -- neither has been written yet -- so both
+#: reach the provider, which is free to answer the SAME input two different
+#: ways at temperature 0 (found on the built bundle 2026-09-16: one answer
+#: contained "Wait, let me reconsider"). Both then land under one key and a
+#: later caller replays whichever wrote last. That is the determinism
+#: guarantee failing exactly when it matters, since a batch of uploads is how
+#: identical text arrives. The second caller now waits for the first to
+#: record, then replays it: one provider call, identical answers.
+#:
+#: In-process, which is the whole story while stages run as BackgroundTasks
+#: in one uvicorn. When the pipeline moves to Arq workers (R8) this becomes
+#: a claim on the database instead, the way `run_progress.begin()` is.
+_IN_FLIGHT: dict[str, threading.Lock] = {}
+_IN_FLIGHT_GUARD = threading.Lock()
+
+
+def _lock_for(input_hash: str) -> threading.Lock:
+    with _IN_FLIGHT_GUARD:
+        lock = _IN_FLIGHT.get(input_hash)
+        if lock is None:
+            lock = _IN_FLIGHT[input_hash] = threading.Lock()
+        return lock
+
+
 def _recorded_answer(
     session: Any, *, input_hash: str, provider: str, model: str
 ) -> LLMCall | None:
@@ -197,183 +224,187 @@ def call(
     input_blob = _serialize_messages(messages, system)
     input_hash = write_llm_blob(input_blob)
 
-    started = time.perf_counter()
-    api_error: Exception | None = None
-    response_text = ""
-    output_hash: str | None = None
-    input_tokens: int | None = None
-    output_tokens: int | None = None
-    status = LLMCallStatus.OK
+    # Everything from lookup to record runs under the prompt's lock, so an
+    # identical caller arriving mid-flight waits and replays rather than
+    # asking again. See `_IN_FLIGHT`.
+    with _lock_for(input_hash):
+        started = time.perf_counter()
+        api_error: Exception | None = None
+        response_text = ""
+        output_hash: str | None = None
+        input_tokens: int | None = None
+        output_tokens: int | None = None
+        status = LLMCallStatus.OK
 
-    # Has this exact prompt been answered before? Read the recorded answer
-    # whether or not it will be served: on a bypass it is what the fresh
-    # answer gets compared against.
-    cache_status = CacheStatus.MISS
-    escalated = False
-    source_call_id: str | None = None
-    previous_output_hash: str | None = None
-    recorded_text: str | None = None
-    with SessionLocal() as session:
-        recorded = _recorded_answer(
-            session, input_hash=input_hash, provider=provider, model=model
-        )
-        if recorded is not None:
-            candidate_text = _read_recorded_output(recorded)
-            if candidate_text is not None:
-                # Point at the call that actually ASKED the model, not at
-                # whichever replay happened to be most recent. A `hit` never
-                # paid for its answer, so its own source is the origin; a
-                # `miss` or a `bypass` made a real request and is one. Without
-                # this the column is hop-by-hop -- run 3 pointing at run 2's
-                # replay -- and answering "which call produced this answer?"
-                # means walking a chain of arbitrary length.
-                source_call_id = (
-                    recorded.cache_source_call_id
-                    if recorded.cache_status == CacheStatus.HIT
-                    else recorded.id
-                )
-                previous_output_hash = recorded.output_hash
-                recorded_text = candidate_text
-                cache_status = (
-                    CacheStatus.BYPASS if bypass_cache else CacheStatus.HIT
-                )
-
-    if cache_status is CacheStatus.HIT:
-        # No provider request, no tokens, no cost. Token columns stay NULL
-        # rather than zero: a reader totalling spend must be able to tell
-        # "nothing was spent" from "we did not record it".
-        response_text = recorded_text or ""
-        output_hash = previous_output_hash
-    else:
-        try:
-            result = adapter.send(
-                system=system,
-                messages=messages,
-                model=model,
-                max_tokens=max_tokens,
+        # Has this exact prompt been answered before? Read the recorded answer
+        # whether or not it will be served: on a bypass it is what the fresh
+        # answer gets compared against.
+        cache_status = CacheStatus.MISS
+        escalated = False
+        source_call_id: str | None = None
+        previous_output_hash: str | None = None
+        recorded_text: str | None = None
+        with SessionLocal() as session:
+            recorded = _recorded_answer(
+                session, input_hash=input_hash, provider=provider, model=model
             )
-            # A cut-off answer is not a badly-written one, and the two used to
-            # be indistinguishable: truncated text is not valid JSON, so every
-            # caller's malformed-output path handled it by re-rendering a
-            # STRICTER prompt -- which adds no room. More budget is the remedy
-            # that matches the diagnosis.
-            if result.truncated:
-                roomier = min(max_tokens * _TRUNCATION_ESCALATION, _ESCALATION_CEILING)
-                if roomier > max_tokens:
-                    log.warning(
-                        "%s was cut off at %s output tokens; asking again with "
-                        "%s. Consider raising the budget at the call site.",
-                        prompt_id,
-                        max_tokens,
-                        roomier,
+            if recorded is not None:
+                candidate_text = _read_recorded_output(recorded)
+                if candidate_text is not None:
+                    # Point at the call that actually ASKED the model, not at
+                    # whichever replay happened to be most recent. A `hit` never
+                    # paid for its answer, so its own source is the origin; a
+                    # `miss` or a `bypass` made a real request and is one. Without
+                    # this the column is hop-by-hop -- run 3 pointing at run 2's
+                    # replay -- and answering "which call produced this answer?"
+                    # means walking a chain of arbitrary length.
+                    source_call_id = (
+                        recorded.cache_source_call_id
+                        if recorded.cache_status == CacheStatus.HIT
+                        else recorded.id
                     )
-                    result = adapter.send(
-                        system=system,
-                        messages=messages,
-                        model=model,
-                        max_tokens=roomier,
+                    previous_output_hash = recorded.output_hash
+                    recorded_text = candidate_text
+                    cache_status = (
+                        CacheStatus.BYPASS if bypass_cache else CacheStatus.HIT
                     )
-                    escalated = True
-            response_text = result.text
-            output_hash = write_llm_blob(response_text)
-            input_tokens = result.input_tokens
-            output_tokens = result.output_tokens
-        except Exception as exc:
-            api_error = exc
-            status = LLMCallStatus.API_ERROR
 
-    latency_ms = int((time.perf_counter() - started) * 1000)
+        if cache_status is CacheStatus.HIT:
+            # No provider request, no tokens, no cost. Token columns stay NULL
+            # rather than zero: a reader totalling spend must be able to tell
+            # "nothing was spent" from "we did not record it".
+            response_text = recorded_text or ""
+            output_hash = previous_output_hash
+        else:
+            try:
+                result = adapter.send(
+                    system=system,
+                    messages=messages,
+                    model=model,
+                    max_tokens=max_tokens,
+                )
+                # A cut-off answer is not a badly-written one, and the two used to
+                # be indistinguishable: truncated text is not valid JSON, so every
+                # caller's malformed-output path handled it by re-rendering a
+                # STRICTER prompt -- which adds no room. More budget is the remedy
+                # that matches the diagnosis.
+                if result.truncated:
+                    roomier = min(max_tokens * _TRUNCATION_ESCALATION, _ESCALATION_CEILING)
+                    if roomier > max_tokens:
+                        log.warning(
+                            "%s was cut off at %s output tokens; asking again with "
+                            "%s. Consider raising the budget at the call site.",
+                            prompt_id,
+                            max_tokens,
+                            roomier,
+                        )
+                        result = adapter.send(
+                            system=system,
+                            messages=messages,
+                            model=model,
+                            max_tokens=roomier,
+                        )
+                        escalated = True
+                response_text = result.text
+                output_hash = write_llm_blob(response_text)
+                input_tokens = result.input_tokens
+                output_tokens = result.output_tokens
+            except Exception as exc:
+                api_error = exc
+                status = LLMCallStatus.API_ERROR
 
-    with SessionLocal() as session:
-        row = LLMCall(
-            submission_id=submission_id,
-            prompt_id=prompt_id,
-            prompt_version=prompt_version,
-            model=model,
-            provider=provider,
-            input_hash=input_hash,
-            output_hash=output_hash,
-            sections_referenced=sections_referenced,
-            latency_ms=latency_ms,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            status=status,
-            error_message=str(api_error)[:1000] if api_error else None,
-            kb_chunks_referenced=ctx.kb_chunks_referenced,
-            kb_retrieval_outcome=ctx.kb_retrieval_outcome,
-            steer_hash=ctx.steer_hash,
-            steer_round=ctx.steer_round,
-            example_set_version=ctx.example_set_version,
-            example_set_hash=ctx.example_set_hash,
-            house_style_version=ctx.house_style_version,
-            cache_status=cache_status,
-            cache_source_call_id=source_call_id,
-            max_tokens_escalated=escalated,
-        )
-        session.add(row)
-        session.flush()
-        record_event(
-            event_type="llm.call",
-            submission_id=submission_id,
-            payload={
-                "prompt_id": prompt_id,
-                "prompt_version": prompt_version,
-                "provider": provider,
-                "model": model,
-                "status": status,
-                "latency_ms": latency_ms,
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "llm_call_id": row.id,
-                "cache_status": cache_status,
-                "kb_retrieval_outcome": ctx.kb_retrieval_outcome,
-                "max_tokens_escalated": escalated,
-            },
-            session=session,
-        )
-        if cache_status is CacheStatus.BYPASS:
-            # A person deliberately overrode a recorded answer. That is the
-            # only thing in this product that can change what a given text
-            # reviews to, so it is news whether or not the answer moved --
-            # "we re-asked and got the same thing" is the more reassuring
-            # result and it must be equally visible.
+        latency_ms = int((time.perf_counter() - started) * 1000)
+
+        with SessionLocal() as session:
+            row = LLMCall(
+                submission_id=submission_id,
+                prompt_id=prompt_id,
+                prompt_version=prompt_version,
+                model=model,
+                provider=provider,
+                input_hash=input_hash,
+                output_hash=output_hash,
+                sections_referenced=sections_referenced,
+                latency_ms=latency_ms,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                status=status,
+                error_message=str(api_error)[:1000] if api_error else None,
+                kb_chunks_referenced=ctx.kb_chunks_referenced,
+                kb_retrieval_outcome=ctx.kb_retrieval_outcome,
+                steer_hash=ctx.steer_hash,
+                steer_round=ctx.steer_round,
+                example_set_version=ctx.example_set_version,
+                example_set_hash=ctx.example_set_hash,
+                house_style_version=ctx.house_style_version,
+                cache_status=cache_status,
+                cache_source_call_id=source_call_id,
+                max_tokens_escalated=escalated,
+            )
+            session.add(row)
+            session.flush()
             record_event(
-                event_type="llm.cache_bypassed",
+                event_type="llm.call",
                 submission_id=submission_id,
                 payload={
                     "prompt_id": prompt_id,
                     "prompt_version": prompt_version,
                     "provider": provider,
                     "model": model,
-                    "input_hash": input_hash,
-                    "superseded_call_id": source_call_id,
-                    "superseded_output_hash": previous_output_hash,
-                    "llm_call_id": row.id,
-                    "output_hash": output_hash,
-                    "answer_changed": output_hash != previous_output_hash,
                     "status": status,
+                    "latency_ms": latency_ms,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "llm_call_id": row.id,
+                    "cache_status": cache_status,
+                    "kb_retrieval_outcome": ctx.kb_retrieval_outcome,
+                    "max_tokens_escalated": escalated,
                 },
                 session=session,
             )
-        session.commit()
-        llm_call_id = row.id
+            if cache_status is CacheStatus.BYPASS:
+                # A person deliberately overrode a recorded answer. That is the
+                # only thing in this product that can change what a given text
+                # reviews to, so it is news whether or not the answer moved --
+                # "we re-asked and got the same thing" is the more reassuring
+                # result and it must be equally visible.
+                record_event(
+                    event_type="llm.cache_bypassed",
+                    submission_id=submission_id,
+                    payload={
+                        "prompt_id": prompt_id,
+                        "prompt_version": prompt_version,
+                        "provider": provider,
+                        "model": model,
+                        "input_hash": input_hash,
+                        "superseded_call_id": source_call_id,
+                        "superseded_output_hash": previous_output_hash,
+                        "llm_call_id": row.id,
+                        "output_hash": output_hash,
+                        "answer_changed": output_hash != previous_output_hash,
+                        "status": status,
+                    },
+                    session=session,
+                )
+            session.commit()
+            llm_call_id = row.id
 
-    if api_error is not None:
-        raise api_error
+        if api_error is not None:
+            raise api_error
 
-    return LLMResult(
-        text=response_text,
-        model=model,
-        provider=provider,
-        prompt_id=prompt_id,
-        prompt_version=prompt_version,
-        input_hash=input_hash,
-        output_hash=output_hash or "",
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        latency_ms=latency_ms,
-        llm_call_id=llm_call_id,
-    )
+        return LLMResult(
+            text=response_text,
+            model=model,
+            provider=provider,
+            prompt_id=prompt_id,
+            prompt_version=prompt_version,
+            input_hash=input_hash,
+            output_hash=output_hash or "",
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            llm_call_id=llm_call_id,
+        )
 
 
 def call_vision(

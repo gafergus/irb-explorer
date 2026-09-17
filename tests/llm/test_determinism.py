@@ -293,3 +293,63 @@ def test_a_replay_of_a_bypass_names_the_bypass(provider) -> None:
         ).first()
         assert latest.cache_status == CacheStatus.HIT
         assert latest.cache_source_call_id == override.llm_call_id
+
+
+# --- concurrent identical calls ---------------------------------------------
+
+
+def test_two_identical_calls_in_flight_at_once_get_one_answer() -> None:
+    """Found on the built bundle 2026-09-16: two identical documents uploaded
+    in the same second both missed the cache -- neither was recorded yet --
+    and the model answered the SAME input_hash two different ways (it wrote
+    "Wait, let me reconsider" in one). Both were recorded under one key, and a
+    later study replayed whichever landed last. The guarantee is "the same
+    text returns the same answer"; a race that records two answers for one
+    text is that guarantee failing at the moment it matters most, since
+    concurrent uploads are exactly how a batch arrives.
+
+    The second identical caller now waits for the first to record, then
+    replays it. One provider call, two identical results.
+    """
+    import threading
+    import time
+
+    class _SlowAndDifferent:
+        """Answers differently on each call, slowly enough that two callers
+        overlap -- so a second provider call would be visible as a
+        different answer."""
+
+        def __init__(self) -> None:
+            self.calls = 0
+            self.lock = threading.Lock()
+
+        def send(self, **_: Any) -> ProviderResult:
+            with self.lock:
+                self.calls += 1
+                n = self.calls
+            time.sleep(0.3)
+            return ProviderResult(text=f"answer {n}", input_tokens=1, output_tokens=1)
+
+    provider = _SlowAndDifferent()
+    results: list[str] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            results.append(_call(provider, text="same document").text)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not errors, errors
+    assert provider.calls == 1, f"the model was asked {provider.calls} times for one text"
+    assert results == ["answer 1", "answer 1"]
+
+    with SessionLocal() as session:
+        rows = session.scalars(select(LLMCall).order_by(LLMCall.timestamp)).all()
+        assert [r.cache_status for r in rows] == [CacheStatus.MISS, CacheStatus.HIT]
