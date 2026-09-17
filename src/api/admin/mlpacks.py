@@ -8,7 +8,6 @@ Mounted under ``/api/admin`` (admin-only). Two install paths:
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Annotated
@@ -27,6 +26,7 @@ from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user, require_system_admin
 from db.session import SessionLocal, get_session
 from mlpacks.catalog import get_spec
+from mlpacks.limits import MAX_ML_PACK_BYTES
 from mlpacks.models import PackState
 from mlpacks.store import (
     PackError,
@@ -36,6 +36,7 @@ from mlpacks.store import (
     remove,
     state_for,
 )
+from uploads import UploadRejectedError, copy_capped
 
 router = APIRouter(
     tags=["admin-mlpacks"],
@@ -108,9 +109,9 @@ async def install_file(
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".tar.gz") as tmp:
             tmp_path = Path(tmp.name)
-            shutil.copyfileobj(file.file, tmp)
+            copy_capped(file.file, tmp, MAX_ML_PACK_BYTES, label="ML pack")
         install_from_file(spec, tmp_path)
-    except PackError as exc:
+    except (PackError, UploadRejectedError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
         if tmp_path and tmp_path.exists():

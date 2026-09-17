@@ -61,7 +61,6 @@ from audit.log import record_event
 from db.models import AuditEvent, SuperAdminGrant, SystemAdmin, UserModuleRole
 from db.session import SessionLocal
 
-
 #: The 409's `detail` text, `.format(module=...)`-ready. Pulled out to a
 #: named constant — rather than left inline in the `raise` below — because
 #: it is no longer only an exception message: `src/api/admin/users.py`

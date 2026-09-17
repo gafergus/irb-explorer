@@ -7,12 +7,15 @@ so it works unpackaged and inside the frozen desktop bundle.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from auth.dependency import get_current_user
 from resources import resource_root
 
-router = APIRouter(prefix="/api/docs", tags=["docs"])
+router = APIRouter(
+    prefix="/api/docs", tags=["docs"], dependencies=[Depends(get_current_user)]
+)
 
 # slug → (title, repo-relative filename). Order defines the sidebar order.
 #

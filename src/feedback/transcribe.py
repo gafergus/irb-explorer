@@ -72,6 +72,7 @@ from mlpacks.catalog import get_spec, platform_matches
 from mlpacks.models import PackSpec
 from mlpacks.paths import complete_marker, pack_dir
 from submission_text import assemble_submission_text
+from upload_limits import MAX_AUDIO_BYTES
 
 log = logging.getLogger(__name__)
 
@@ -85,10 +86,6 @@ ASR_PACK_ID = "whisper-small-en"
 #: redirected, but a bare name would still attempt a network fetch, and this
 #: must never touch the network.
 MODEL_RELPATH = "models/small.en"
-
-#: Refuse absurd uploads before writing anything to disk. Feedback dictation is
-#: seconds of speech, not a meeting recording.
-MAX_AUDIO_BYTES = 25 * 1024 * 1024
 
 #: Vocabulary the decoder is biased toward, in priority order.
 #:
@@ -252,7 +249,7 @@ class TranscriptionError(RuntimeError):
     """Transcription was attempted and failed."""
 
 
-class TranscriptionUnavailable(TranscriptionError):
+class TranscriptionUnavailable(TranscriptionError):  # noqa: N818 - public API name
     """Dictation is not available — no pack, wrong platform, or disabled."""
 
 

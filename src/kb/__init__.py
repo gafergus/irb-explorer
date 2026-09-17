@@ -40,7 +40,7 @@ Three consequences, all enforced in code rather than by discipline:
 from __future__ import annotations
 
 from kb.chunking import chunk_sections
-from kb.embed import EmbeddingUnavailable, embedding_capability, embed_texts
+from kb.embed import EmbeddingUnavailable, embed_texts, embedding_capability
 from kb.index import KBIndex, invalidate_index
 from kb.retrieve import RetrievedChunk, render_kb_block, retrieve_for_check
 

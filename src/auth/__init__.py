@@ -33,8 +33,8 @@ from .dependency import (
     require_super_admin,
     require_system_admin,
 )
-from .roles import Module, ModuleRole
 from .oidc import AuthError, validate_token
+from .roles import Module, ModuleRole
 
 __all__ = [
     "AuthError",

@@ -13,7 +13,7 @@ settings machinery — no redundant toggle endpoint is added here).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -82,7 +82,7 @@ def post_consent(
     cfg = get_group(SettingsGroup.TELEMETRY)
     assert isinstance(cfg, TelemetrySettings)
 
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
 
     # Write the audit record FIRST so a storage failure cannot produce a
     # consent-without-audit-record state.

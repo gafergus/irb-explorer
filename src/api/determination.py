@@ -23,7 +23,6 @@ from typing import Annotated, Literal, cast
 from fastapi import (
     APIRouter,
     BackgroundTasks,
-    Body,
     Depends,
     File,
     Form,
@@ -78,11 +77,15 @@ from letters.generator import LetterError, confirm_letter, generate_letter
 from pipeline import parse_and_deidentify
 from review.revision_runner import (
     PROGRESS_STAGE as REVISION_REVIEW_STAGE,
+)
+from review.revision_runner import (
     run_revision_review_and_release,
 )
 from settings.models import StyleSettings
 from settings.store import SettingsGroup, get_group
 from style.api import LintFlagOut, lint_field
+from upload_limits import MAX_DOCUMENT_BYTES
+from uploads import UploadRejectedError, read_capped, safe_filename
 
 router = APIRouter(
     prefix="/api/submissions",
@@ -678,10 +681,13 @@ async def record_pi_response(
     for upload, kind in zip(files, kind_enums, strict=True):
         if upload.filename is None:
             raise HTTPException(status_code=400, detail="filename required")
-        data = await upload.read()
+        try:
+            data = read_capped(upload.file, MAX_DOCUMENT_BYTES, label="document")
+        except UploadRejectedError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
         if not data:
             raise HTTPException(status_code=400, detail=f"empty upload: {upload.filename}")
-        payloads.append((upload.filename, kind, data))
+        payloads.append((safe_filename(upload.filename), kind, data))
 
     text = summary.strip() or f"PI response: {len(payloads)} document(s) attached."
     try:

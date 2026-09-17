@@ -11,6 +11,9 @@ import cost. Real use is from src/branding/pipeline.py.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from outbound_urls import UnsafeOutboundURLError, validate_public_http_url
 
 #: What Playwright says when the pinned browser build was never downloaded.
 #: Matched on the exception text because it is the one signal that comes
@@ -64,7 +67,7 @@ def _says_executable_missing(exc: BaseException | None) -> bool:
     return False
 
 
-class BrandingBrowserUnavailable(RuntimeError):
+class BrandingBrowserUnavailable(RuntimeError):  # noqa: N818 - public API name
     """The Playwright browser/driver could not launch.
 
     Distinct from a page-navigation error (a bad URL): this means the extraction
@@ -104,7 +107,33 @@ def render_page(
         except Exception as exc:  # noqa: BLE001 - no browser binary / launch failed
             raise BrandingBrowserUnavailable(_browser_msg(exc)) from exc
         try:
-            context = browser.new_context(viewport={"width": 1280, "height": 800})
+            # Validate before the first navigation, then validate every
+            # subresource and redirect through the context route below. An
+            # administrator-controlled URL must not become a browser-shaped
+            # tunnel into localhost, cloud metadata, or private services.
+            url = validate_public_http_url(url)
+            context = browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                service_workers="block",
+            )
+
+            def _guard_request(route) -> None:
+                if urlsplit(route.request.url).scheme in {"blob", "data"}:
+                    route.continue_()
+                    return
+                try:
+                    validate_public_http_url(route.request.url)
+                except UnsafeOutboundURLError:
+                    route.abort("blockedbyclient")
+                else:
+                    route.continue_()
+
+            context.route("**/*", _guard_request)
+            if hasattr(context, "route_web_socket"):
+                # The extraction flow has no reason to open WebSockets. They
+                # are not covered by HTTP request routing and would otherwise
+                # be a second SSRF path into private services.
+                context.route_web_socket("**/*", lambda socket: socket.close())
             page = context.new_page()
             page.goto(url, wait_until="load", timeout=timeout_ms)
             # Wait for the network to settle, but never fail on it. A brand
@@ -121,7 +150,7 @@ def render_page(
                 pass
             html = page.content()
             png = page.screenshot(full_page=False, type="png")
-            final_url = page.url
+            final_url = validate_public_http_url(page.url)
         finally:
             browser.close()
     finally:

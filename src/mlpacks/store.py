@@ -29,6 +29,7 @@ import urllib.request
 from pathlib import Path
 
 from archives import (
+    ML_PACK_LIMITS,
     ArchiveError,
     IntegrityError,
     flatten_single_wrapper,
@@ -126,6 +127,7 @@ def _install_archive(spec: PackSpec, archive: Path) -> None:
         pack_dir(spec),
         sha256=spec.sha256,
         validate=lambda staging: _verify_layout(spec, staging),
+        limits=ML_PACK_LIMITS,
     )
     complete_marker(spec).write_text("ok")
     _clear_error(spec)

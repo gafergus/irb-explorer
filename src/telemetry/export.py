@@ -17,7 +17,7 @@ month-level date buckets.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -186,7 +186,7 @@ def build_export_bundle(session: Session) -> ExportBundle:
                     reason_code_counts[sid][code] += 1
 
     # Determine period bounds.
-    today = datetime.now(tz=timezone.utc).date()
+    today = datetime.now(tz=UTC).date()
     if event_dates:
         period_start = _month_start(min(event_dates))
         period_end = _month_end(max(event_dates))

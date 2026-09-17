@@ -178,6 +178,24 @@ def resolve_spacy_model() -> str:
     )
 
 
+def _configure_tldextract_offline() -> None:
+    """Make email validation deterministic and network-free.
+
+    Presidio's email recognizer calls tldextract, whose process-global default
+    otherwise downloads the public suffix list and writes a user cache on the
+    first document. The library already ships a PSL snapshot; use it directly
+    so de-identification never makes an undeclared outbound request or fails on
+    a read-only desktop/container home directory.
+    """
+    import tldextract.tldextract as tldextract_module
+
+    tldextract_module.TLD_EXTRACTOR = tldextract_module.TLDExtract(
+        cache_dir=None,
+        suffix_list_urls=(),
+        fallback_to_snapshot=True,
+    )
+
+
 @lru_cache(maxsize=1)
 def get_analyzer() -> AnalyzerEngine:
     """Build a Presidio AnalyzerEngine with custom recognizers attached.
@@ -185,6 +203,7 @@ def get_analyzer() -> AnalyzerEngine:
     Cached — building the analyzer (and the spaCy NLP engine behind it) is
     expensive enough that we want exactly one per process.
     """
+    _configure_tldextract_offline()
     model = resolve_spacy_model()
     if model != SPACY_MODEL_PREFERENCE[0]:
         logger.warning(

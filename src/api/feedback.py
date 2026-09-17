@@ -12,7 +12,7 @@ review and determination routers use.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,6 +33,8 @@ from feedback.transcribe import (
     dictation_capability,
     transcribe_audio,
 )
+from upload_limits import MAX_AUDIO_BYTES
+from uploads import UploadRejectedError, read_capped, safe_filename
 
 router = APIRouter(prefix="/api", tags=["feedback"], dependencies=[Depends(get_current_user)])
 
@@ -286,13 +288,16 @@ def post_transcribe(
     """
     _require_submission(session, submission_id)
     try:
+        data = read_capped(audio.file, MAX_AUDIO_BYTES, label="audio upload")
         result = transcribe_audio(
-            audio.file.read(),
-            filename=audio.filename or "audio.webm",
+            data,
+            filename=safe_filename(audio.filename, fallback="audio.webm"),
             submission_id=submission_id,
             user_id=user.email,
             session=session,
         )
+    except UploadRejectedError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except TranscriptionUnavailable as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except TranscriptionError as exc:

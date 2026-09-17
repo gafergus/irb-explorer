@@ -51,7 +51,6 @@ from auth.dependency import AuthUser, get_current_user, require_module_admin
 from auth.roles import Module
 from db.models import (
     CandidateKind,
-    CandidateStatus,
     ElementType,
     ExampleCandidate,
     ExampleSet,

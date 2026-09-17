@@ -35,6 +35,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
+import run_progress as progress
 from api.schemas import JurisdictionalCheckOut, JurisdictionalState
 from auth.dependency import AuthUser, get_current_user
 from db.models import (
@@ -56,7 +57,6 @@ from jurisdictional.decisions import (
     decide_gate,
 )
 from jurisdictional.runner import GATE_ORDER, PROGRESS_STAGE, run_gates
-import run_progress as progress
 
 router = APIRouter(
     prefix="/api",

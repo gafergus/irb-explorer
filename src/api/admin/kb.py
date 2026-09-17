@@ -22,14 +22,16 @@ does". Trust in retrieval comes from being able to look at it.
 from __future__ import annotations
 
 import base64
+import binascii
 import gzip
 import hashlib
+import io
 import json
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -45,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from api.downloads import attachment_disposition
 from attribution import actor_display_name, attributed_name
 from audit.log import record_event
 from auth.dependency import AuthUser, get_current_user, require_module_admin
@@ -53,20 +56,31 @@ from corpus.loader import SectionNotFound, citation_label
 from db.models import (
     INGESTIBLE_KB_KINDS,
     ConflictDisposition,
+    DeidStatus,
     KBChunk,
     KBDocument,
     KBDocumentKind,
     KBPolicyConflict,
+    ParseStatus,
 )
 from db.session import get_session
 from ingest.storage import read_bytes, read_text, write_kb_original
 from kb.conflicts import check_document_conflicts
-from kb.embed import EMBEDDING_MODEL_NAME, embedding_capability
+from kb.embed import EMBEDDING_DIM, EMBEDDING_MODEL_NAME, embedding_capability
 from kb.index import invalidate_index
 from kb.ingest import ingest_kb_document, reindex_all
 from kb.retrieve import render_kb_block, retrieve
+from upload_limits import (
+    MAX_DOCUMENT_BYTES,
+    MAX_KB_BUNDLE_BYTES,
+    MAX_KB_BUNDLE_EXPANDED_BYTES,
+)
+from uploads import UploadRejectedError, read_capped, safe_filename
 
 log = logging.getLogger(__name__)
+
+MAX_KB_BUNDLE_CHUNKS = 100_000
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 router = APIRouter(
     prefix="/kb",
@@ -360,20 +374,31 @@ def upload_document(
                 "knowledge of prior determinations."
             ),
         )
-    data = file.file.read()
+    try:
+        data = read_capped(file.file, MAX_DOCUMENT_BYTES, label="knowledge-base document")
+    except UploadRejectedError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     if not data:
         raise HTTPException(status_code=422, detail="empty upload")
 
+    title = title.strip()
+    if not title or len(title) > 255:
+        raise HTTPException(status_code=422, detail="title must be 1 to 255 characters")
+    try:
+        parsed_effective_date = (
+            datetime.fromisoformat(effective_date) if effective_date else None
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="invalid effective date") from exc
+
     doc = KBDocument(
-        title=title.strip(),
+        title=title,
         kind=kind.value,
-        filename=file.filename or "document",
+        filename=safe_filename(file.filename),
         original_path="",
         uploaded_by=user.id,
         uploaded_by_name=actor_display_name(session, user.id),
-        effective_date=(
-            datetime.fromisoformat(effective_date) if effective_date else None
-        ),
+        effective_date=parsed_effective_date,
     )
     session.add(doc)
     session.flush()
@@ -864,14 +889,7 @@ def download_document(
     return Response(
         content=body,
         media_type=media_type,
-        headers={
-            # RFC 6266: the plain filename for old clients, filename* for
-            # anything non-ASCII (institution names are not all Latin-1).
-            "Content-Disposition": (
-                f'attachment; filename="{filename}"; '
-                f"filename*=UTF-8''{quote(filename)}"
-            )
-        },
+        headers={"Content-Disposition": attachment_disposition(filename)},
     )
 
 
@@ -901,6 +919,41 @@ def download_document(
 
 #: Bundle format version. Bump when the on-disk shape changes incompatibly.
 KB_BUNDLE_VERSION = 1
+
+
+def _decode_bundle_bytes(value: object, *, label: str, limit: int) -> bytes:
+    if not isinstance(value, str):
+        raise HTTPException(status_code=422, detail=f"{label} must be base64 text")
+    # Four encoded bytes represent at most three decoded bytes. Check before
+    # decoding so an oversized field never gets a second large allocation.
+    if len(value) > ((limit + 2) // 3) * 4 + 4:
+        raise HTTPException(status_code=413, detail=f"{label} is too large")
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"{label} is not valid base64") from exc
+    if len(decoded) > limit:
+        raise HTTPException(status_code=413, detail=f"{label} is too large")
+    return decoded
+
+
+def _expand_bundle(raw: bytes) -> bytes:
+    if raw[:2] != b"\x1f\x8b":
+        return raw
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
+            return read_capped(
+                compressed,
+                MAX_KB_BUNDLE_EXPANDED_BYTES,
+                label="expanded knowledge-base bundle",
+            )
+    except UploadRejectedError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except (OSError, EOFError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"this file looks gzipped but could not be opened: {exc}",
+        ) from exc
 
 
 class KBBundleImported(BaseModel):
@@ -1002,12 +1055,7 @@ def export_bundle(
     return Response(
         content=body,
         media_type="application/gzip",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="{filename}"; '
-                f"filename*=UTF-8''{quote(filename)}"
-            )
-        },
+        headers={"Content-Disposition": attachment_disposition(filename)},
     )
 
 
@@ -1030,7 +1078,10 @@ def import_bundle(
     embedding pack it lands on ``unavailable`` with the reason, and
     ``POST .../check-conflicts`` runs it once the pack is installed.
     """
-    raw = file.file.read()
+    try:
+        raw = read_capped(file.file, MAX_KB_BUNDLE_BYTES, label="knowledge-base bundle")
+    except UploadRejectedError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     if not raw:
         raise HTTPException(status_code=422, detail="empty upload")
 
@@ -1043,14 +1094,7 @@ def import_bundle(
     # compression was never earning much either: 4.7 MB against 7.2 MB on the
     # Tulane manual, because the bulk of a bundle is base64 and base64 does not
     # compress.
-    if raw[:2] == b"\x1f\x8b":  # gzip magic number
-        try:
-            raw = gzip.decompress(raw)
-        except (OSError, EOFError) as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=f"this file looks gzipped but could not be opened: {exc}",
-            ) from exc
+    raw = _expand_bundle(raw)
     try:
         payload = json.loads(raw)
     except ValueError as exc:
@@ -1065,6 +1109,8 @@ def import_bundle(
             ),
         ) from exc
 
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="bundle root must be a JSON object")
     if payload.get("bundle_version") != KB_BUNDLE_VERSION:
         raise HTTPException(
             status_code=422,
@@ -1087,17 +1133,40 @@ def import_bundle(
         )
 
     meta = payload.get("document") or {}
+    if not isinstance(meta, dict):
+        raise HTTPException(status_code=422, detail="bundle document must be an object")
     kind = meta.get("kind", KBDocumentKind.SOP.value)
-    if kind not in INGESTIBLE_KB_KINDS:
+    if not isinstance(kind, str) or kind not in INGESTIBLE_KB_KINDS:
         raise HTTPException(
             status_code=422, detail=f"kind {kind!r} may not be imported"
         )
 
     chunks = payload.get("chunks") or []
+    if not isinstance(chunks, list):
+        raise HTTPException(status_code=422, detail="bundle chunks must be a list")
+    if len(chunks) > MAX_KB_BUNDLE_CHUNKS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"bundle contains more than {MAX_KB_BUNDLE_CHUNKS} chunks",
+        )
+    validated_chunks: list[tuple[dict, bytes | None]] = []
+    seen_sequences: set[int] = set()
     for c in chunks:
-        text = c.get("text") or ""
+        if not isinstance(c, dict):
+            raise HTTPException(status_code=422, detail="each bundle chunk must be an object")
+        seq = c.get("seq")
+        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+            raise HTTPException(status_code=422, detail="chunk seq must be a non-negative integer")
+        if seq in seen_sequences:
+            raise HTTPException(status_code=422, detail=f"duplicate chunk seq {seq}")
+        seen_sequences.add(seq)
+        text = c.get("text", "")
+        if not isinstance(text, str):
+            raise HTTPException(status_code=422, detail=f"chunk {seq} text must be a string")
         expected = c.get("content_sha256")
-        if expected and hashlib.sha256(text.encode("utf-8")).hexdigest() != expected:
+        if not isinstance(expected, str) or _SHA256_RE.fullmatch(expected) is None:
+            raise HTTPException(status_code=422, detail=f"chunk {seq} has an invalid content hash")
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() != expected:
             raise HTTPException(
                 status_code=422,
                 detail=(
@@ -1106,33 +1175,95 @@ def import_bundle(
                     "cannot be shown"
                 ),
             )
+        heading = c.get("heading")
+        if heading is not None and (not isinstance(heading, str) or len(heading) > 512):
+            raise HTTPException(
+                status_code=422,
+                detail=f"chunk {seq} heading must be at most 512 characters",
+            )
+        page = c.get("page")
+        if page is not None and (
+            isinstance(page, bool) or not isinstance(page, int) or page < 0
+        ):
+            raise HTTPException(
+                status_code=422, detail=f"chunk {seq} page must be a non-negative integer"
+            )
+        model_version = c.get("embedding_model_version")
+        if model_version is not None and (
+            not isinstance(model_version, str) or len(model_version) > 32
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"chunk {seq} embedding model version is invalid",
+            )
+        blob = None
+        if c.get("embedding") is not None:
+            blob = _decode_bundle_bytes(
+                c["embedding"], label=f"chunk {seq} embedding", limit=EMBEDDING_DIM * 4
+            )
+            if c.get("embedding_dim") != EMBEDDING_DIM or len(blob) != EMBEDDING_DIM * 4:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"chunk {seq} embedding has the wrong dimension",
+                )
+            if c.get("embedding_model") != EMBEDDING_MODEL_NAME:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"chunk {seq} embedding model does not match this install",
+                )
+        elif c.get("embedding_dim") is not None or c.get("embedding_model") is not None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"chunk {seq} has embedding metadata without an embedding",
+            )
+        validated_chunks.append((c, blob))
 
-    doc = KBDocument(
-        title=(meta.get("title") or "Imported document").strip(),
-        kind=kind,
-        filename=meta.get("filename") or "document",
-        original_path="",
-        uploaded_by=user.id,
-        uploaded_by_name=actor_display_name(session, user.id),
-        effective_date=(
+    original = b""
+    if payload.get("original_b64"):
+        original = _decode_bundle_bytes(
+            payload["original_b64"], label="bundle original", limit=MAX_DOCUMENT_BYTES
+        )
+
+    title = meta.get("title") or "Imported document"
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 255:
+        raise HTTPException(status_code=422, detail="bundle title must be 1 to 255 characters")
+    parse_status = meta.get("parse_status") or ParseStatus.DONE.value
+    deid_status = meta.get("deid_status") or DeidStatus.DONE.value
+    if parse_status != ParseStatus.DONE.value:
+        raise HTTPException(status_code=422, detail="bundle parse status must be done")
+    if deid_status not in {
+        DeidStatus.DONE.value,
+        DeidStatus.NEEDS_HUMAN_REVIEW.value,
+    }:
+        raise HTTPException(status_code=422, detail="bundle de-identification is not finished")
+    try:
+        parsed_effective_date = (
             datetime.fromisoformat(meta["effective_date"])
             if meta.get("effective_date")
             else None
-        ),
-        parse_status=meta.get("parse_status") or "done",
-        deid_status=meta.get("deid_status") or "done",
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="bundle effective date is invalid") from exc
+
+    doc = KBDocument(
+        title=title.strip(),
+        kind=kind,
+        filename=safe_filename(meta.get("filename") if isinstance(meta.get("filename"), str) else None),
+        original_path="",
+        uploaded_by=user.id,
+        uploaded_by_name=actor_display_name(session, user.id),
+        effective_date=parsed_effective_date,
+        parse_status=parse_status,
+        deid_status=deid_status,
     )
     session.add(doc)
     session.flush()
 
-    if payload.get("original_b64"):
-        doc.original_path = write_kb_original(
-            doc.id, doc.filename, base64.b64decode(payload["original_b64"])
-        )
+    if original:
+        doc.original_path = write_kb_original(doc.id, doc.filename, original)
 
     embedded = 0
-    for c in chunks:
-        blob = base64.b64decode(c["embedding"]) if c.get("embedding") else None
+    for c, blob in validated_chunks:
         if blob:
             embedded += 1
         session.add(
@@ -1143,7 +1274,7 @@ def import_bundle(
                 page=c.get("page"),
                 text=c.get("text") or "",
                 content_sha256=c.get("content_sha256") or "",
-                char_count=c.get("char_count") or len(c.get("text") or ""),
+                char_count=len(c.get("text") or ""),
                 embedding=blob,
                 embedding_dim=c.get("embedding_dim"),
                 embedding_model=c.get("embedding_model"),

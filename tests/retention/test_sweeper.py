@@ -274,11 +274,11 @@ def test_sweep_handles_missing_blob_gracefully():
         doc.original_path = "/tmp/never-existed-blob.bin"
         s.commit()
 
-    # LocalFsBackend.delete uses Path.unlink(missing_ok=True), so the
-    # locator pointing nowhere is a no-op success rather than a failure.
+    # The document is tombstoned, but a locator outside the configured storage
+    # root is never followed or deleted. Record that refusal for the operator.
     report = run_retention_sweep()
     assert report.documents_purged == 1
-    assert report.blob_delete_failures == 0
+    assert report.blob_delete_failures == 1
 
 
 # ---------------------------------------------------------------------------

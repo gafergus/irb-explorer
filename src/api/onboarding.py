@@ -18,7 +18,7 @@ you something is missing without saying where to go is a complaint, not help.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel

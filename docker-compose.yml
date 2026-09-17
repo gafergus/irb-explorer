@@ -42,6 +42,15 @@ services:
       APP_HOSTNAME: ${APP_HOSTNAME}
       AUTH_ENABLED: "True"
       SERVE_FRONTEND: "True"
+      # Caddy terminates TLS and forwards plain HTTP with X-Forwarded-Proto.
+      # uvicorn only honours that header from addresses it is told to trust
+      # (default: loopback), and the CSRF check in `api/security.py` compares
+      # the request's Origin scheme against the scheme uvicorn believes it is
+      # serving. Without this, uvicorn sees "http", every browser sends
+      # "https", and every cookie-authenticated write behind Caddy is a 403.
+      # "*" is safe here because port 8000 is not published; only Caddy, on
+      # the compose network, can reach it. Found by security review 2026-09-16.
+      FORWARDED_ALLOW_IPS: "*"
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       AWS_REGION: ${AWS_REGION:-}

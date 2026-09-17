@@ -25,8 +25,10 @@ from starlette.testclient import TestClient
 from api.body_limit import (
     MAX_REQUEST_BODY_BYTES,
     BodySizeLimitMiddleware,
+    request_body_limit,
 )
 from modules.pack import MAX_PACK_BYTES
+from upload_limits import MAX_DEFAULT_BODY_BYTES, MAX_DOCUMENT_BYTES, MULTIPART_ALLOWANCE_BYTES
 
 CAP = 4096
 CHUNK = b"x" * 1024
@@ -228,7 +230,17 @@ def test_the_app_actually_installs_the_cap():
         m for m in create_app().user_middleware if m.cls is BodySizeLimitMiddleware
     ]
     assert len(installed) == 1
-    assert installed[0].kwargs["max_bytes"] == MAX_REQUEST_BODY_BYTES
+    assert installed[0].kwargs == {}
+
+
+def test_route_specific_limits_do_not_give_json_the_pack_ceiling():
+    ordinary = _scope(None)
+    ordinary["path"] = "/api/auth/local/login"
+    document = _scope(None)
+    document["path"] = "/api/admin/kb/documents"
+
+    assert request_body_limit(ordinary) == MAX_DEFAULT_BODY_BYTES
+    assert request_body_limit(document) == MAX_DOCUMENT_BYTES + MULTIPART_ALLOWANCE_BYTES
 
 
 def test_the_transport_cap_is_looser_than_the_pack_cap():

@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from db.models import AuditEvent, Document, ParseStatus
 from db.session import SessionLocal
+from ingest.storage import write_original
 from parsing.docling_parser import ParsedDocument
 
 
@@ -29,10 +30,17 @@ def seeded_document_id(tmp_path) -> str:
             submission_id=submission.id,
             kind=DocumentKind.PROTOCOL,
             filename="protocol.pdf",
-            original_path=str(source),
+            original_path="",
             parse_status=ParseStatus.PENDING,
         )
         session.add(document)
+        session.flush()
+        document.original_path = write_original(
+            submission.id,
+            document.id,
+            document.filename,
+            source.read_bytes(),
+        )
         session.commit()
         return document.id
 

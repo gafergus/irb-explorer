@@ -11,7 +11,7 @@ import csv
 import io
 import json
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from xml.sax.saxutils import escape
 
 from sqlalchemy.orm import Session
@@ -71,7 +71,7 @@ def build_manifest(
         "chain_ok": report.ok,
         "chain_rows_checked": report.rows_checked,
         "chain_first_divergent_id": report.first_divergent_id,
-        "exported_at": datetime.now(tz=timezone.utc).isoformat(),
+        "exported_at": datetime.now(tz=UTC).isoformat(),
         "redaction": redaction,
         "row_count": row_count,
         "filter": redact_filter(filter_dump) if redaction == "redacted" else filter_dump,

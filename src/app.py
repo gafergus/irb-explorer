@@ -1,20 +1,21 @@
 import logging
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from api.admin import router as admin_router
 from api.admin import any_admin_router as admin_any_admin_router
+from api.admin import router as admin_router
 from api.auth import router as auth_router
-from api.body_limit import MAX_REQUEST_BODY_BYTES, BodySizeLimitMiddleware
+from api.body_limit import BodySizeLimitMiddleware
 from api.desktop import router as desktop_router
 from api.desktop import setup_router
 from api.docs import router as docs_router
 from api.health import router as health_router
 from api.modules import router as modules_router
 from api.onboarding import router as onboarding_router
+from api.security import SecurityMiddleware
 from config import get_settings
 from resources import resource_root
 from web.routes import router as web_router
@@ -149,7 +150,27 @@ def create_app() -> FastAPI:
     # installer WRITES, which is a different question and cannot answer this
     # one: by the time a route body runs, the whole request has already been
     # read. See api/body_limit.py.
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
+    app.add_middleware(BodySizeLimitMiddleware)
+
+    # Cookie-authenticated writes are same-origin only, and every response gets
+    # a restrictive browser policy. HSTS is enabled for real hosted installs,
+    # never for the loopback-only desktop app or auth-disabled development.
+    hsts = (
+        settings.resolved_auth_mode == "oidc"
+        and settings.app_hostname.strip().lower()
+        not in {"", "localhost", "127.0.0.1", "::1", "[::1]"}
+    )
+    app.add_middleware(SecurityMiddleware, hsts=hsts)
+
+    # Host-header poisoning can otherwise flow into redirects and absolute URL
+    # construction. TestClient and loopback probes remain explicitly allowed.
+    configured_host = settings.app_hostname.strip().split(":", 1)[0]
+    allowed_hosts = [
+        host
+        for host in {configured_host, "localhost", "127.0.0.1", "[::1]", "testserver"}
+        if host
+    ]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     static_dir = WEB_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)

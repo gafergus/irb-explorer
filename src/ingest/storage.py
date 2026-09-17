@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Protocol
 
 from config import get_settings
+from uploads import safe_filename
 
 
 class StorageBackend(Protocol):
@@ -70,6 +71,14 @@ class LocalFsBackend:
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
+    def _locator_path(self, locator: str) -> Path:
+        """Resolve a stored locator without allowing the DB to name any file
+        outside this backend's root."""
+        target = Path(locator).expanduser().resolve()
+        if not target.is_relative_to(self._root):
+            raise ValueError("local storage locator escapes the configured root")
+        return target
+
     def put_bytes(self, prefix: str, key: str, data: bytes) -> str:
         p = self._path(prefix, key)
         p.write_bytes(data)
@@ -81,13 +90,13 @@ class LocalFsBackend:
         return str(p)
 
     def get_bytes(self, locator: str) -> bytes:
-        return Path(locator).read_bytes()
+        return self._locator_path(locator).read_bytes()
 
     def get_text(self, locator: str) -> str:
-        return Path(locator).read_text()
+        return self._locator_path(locator).read_text()
 
     def exists(self, locator: str) -> bool:
-        return Path(locator).exists()
+        return self._locator_path(locator).exists()
 
     def exists_at(self, prefix: str, key: str) -> bool:
         return self._path(prefix, key).exists()
@@ -96,11 +105,11 @@ class LocalFsBackend:
         return str(self._path(prefix, key))
 
     def delete(self, locator: str) -> None:
-        Path(locator).unlink(missing_ok=True)
+        self._locator_path(locator).unlink(missing_ok=True)
 
     @contextlib.contextmanager
     def open_local_copy(self, locator: str) -> Iterator[Path]:
-        yield Path(locator)
+        yield self._locator_path(locator)
 
 
 class S3Backend:
@@ -132,14 +141,15 @@ class S3Backend:
             client_kwargs["aws_secret_access_key"] = secret_access_key
         self._client = boto3.client("s3", **client_kwargs)
 
-    @staticmethod
-    def _parse(locator: str) -> tuple[str, str]:
+    def _parse(self, locator: str) -> tuple[str, str]:
         if not locator.startswith("s3://"):
             raise ValueError(f"Not an s3 locator: {locator!r}")
         rest = locator[len("s3://") :]
         bucket, _, key = rest.partition("/")
         if not bucket or not key:
             raise ValueError(f"Malformed s3 locator: {locator!r}")
+        if bucket != self._bucket:
+            raise ValueError("s3 locator names a bucket outside this backend")
         return bucket, key
 
     def _full_key(self, prefix: str, key: str) -> str:
@@ -269,7 +279,7 @@ def write_original(
     them. The filename stays as the leaf so a download still carries it.
     """
     return get_storage_backend().put_bytes(
-        f"originals/{submission_id}/{document_id}", filename, data
+        f"originals/{submission_id}/{document_id}", safe_filename(filename), data
     )
 
 
@@ -296,7 +306,9 @@ def write_kb_original(kb_document_id: str, filename: str, data: bytes) -> str:
     they belong to the institution, not to a submission — `Document.
     submission_id` is NOT NULL and every helper above keys on it.
     """
-    return get_storage_backend().put_bytes(f"kb/{kb_document_id}", filename, data)
+    return get_storage_backend().put_bytes(
+        f"kb/{kb_document_id}", safe_filename(filename), data
+    )
 
 
 def write_kb_parsed(kb_document_id: str, json_str: str) -> str:

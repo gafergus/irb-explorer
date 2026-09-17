@@ -42,7 +42,6 @@ from db.session import SessionLocal
 from llm import client as llm_client
 from llm.prompts import brand_extract
 
-
 #: The vision model. Hardcoded, and it bypasses `LLMSettings` — every other
 #: LLM call in the product picks its provider and model from the settings
 #: store, and this one does not. It resolves today, so it is left alone here;
@@ -221,16 +220,19 @@ def extract_and_score(
         s.add(version)
         s.flush()
 
-        # Fetch the SVG logo (preferred) and favicon if present.
+        # Fetch the SVG logo (preferred) and favicon if present.  Try the next
+        # candidate when an icon is unsafe or unavailable rather than silently
+        # losing the brand because the first link was rejected.
         svg_icons = [i for i in candidates["icons"] if i.get("type") == "image/svg+xml"]
-        any_icons = svg_icons or candidates["icons"]
-        if any_icons:
+        any_icons = svg_icons + [i for i in candidates["icons"] if i not in svg_icons]
+        for icon in any_icons[:10]:
             asset = fetch_and_store_asset(
-                s, version_id=version.id, url=any_icons[0]["href"], kind="logo"
+                s, version_id=version.id, url=icon["href"], kind="logo"
             )
             if asset is not None:
                 applied = applied.model_copy(update={"logo_asset_id": asset.id})
                 version.applied_kit = applied.model_dump(mode="json")
+                break
         s.commit()
         version_id = version.id
 

@@ -201,7 +201,7 @@ hiddenimports += [
 
 excludes = [
     "torch", "torchvision", "docling", "docling_core", "docling_parse",
-    "transformers", "cv2", "rapidocr", "rapidocr_onnxruntime", "onnxruntime",
+    "transformers", "accelerate", "cv2", "rapidocr", "rapidocr_onnxruntime", "onnxruntime",
     "sympy", "moto", "pytest", "mypy", "ruff", "black", "faker", "ecfr_mcp",
     "federal_register_mcp",
     "matplotlib", "notebook", "IPython", "tkinter", "tk", "tcl",

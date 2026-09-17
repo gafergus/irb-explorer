@@ -94,7 +94,7 @@ if ! arch -x86_64 "$VENV/bin/pip" --version >/dev/null 2>&1; then
   exit 1
 fi
 
-arch -x86_64 "$VENV/bin/pip" install --upgrade pip \
+arch -x86_64 "$VENV/bin/pip" install --upgrade "pip==26.2" \
   || { echo "ERROR: pip self-upgrade failed" >&2; exit 1; }
 arch -x86_64 "$VENV/bin/pip" install --no-deps -r "$LOCK" \
   || { echo "ERROR: locked dependency install failed" >&2; exit 1; }

@@ -15,10 +15,14 @@ It is not a standing unauthenticated admin-creation endpoint.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, Request
+import secrets
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from auth import local as local_auth
+from auth.dependency import AuthUser, get_current_user
 from db.session import SessionLocal
 from desktop import config_store
 
@@ -43,13 +47,19 @@ def _has_valid_session(request: Request) -> bool:
 
 @router.get("/status")
 def status(request: Request) -> dict:
-    return {
+    has_session = _has_valid_session(request)
+    result = {
         "configured": config_store.is_configured(),
         "admin_exists": config_store.admin_exists(),
-        "offline": config_store.is_offline(),
-        "has_key": config_store.load_api_key() is not None,
-        "has_session": _has_valid_session(request),
+        "has_session": has_session,
     }
+    # Before sign-in the setup gate only needs to know which screen to show.
+    # Do not disclose whether this account uses a cloud key or offline mode to
+    # any local process that can reach the desktop port.
+    if has_session:
+        result["offline"] = config_store.is_offline()
+        result["has_key"] = config_store.load_api_key() is not None
+    return result
 
 
 @router.post("/setup-admin")
@@ -75,7 +85,10 @@ def setup_admin(payload: dict = Body(...)) -> JSONResponse:
 
 
 @router.post("/configure")
-def configure(payload: dict = Body(...)) -> JSONResponse:
+def configure(
+    _user: Annotated[AuthUser, Depends(get_current_user)],
+    payload: dict = Body(...),
+) -> JSONResponse:
     mode = payload.get("mode")
     if mode == "offline":
         config_store.set_offline()
@@ -208,7 +221,7 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
         not your only chance.</div>
     </div>
   </div>
-<script>
+<script nonce="__CSP_NONCE__">
   const steps = {
     admin: document.getElementById('step-admin'),
     login: document.getElementById('step-login'),
@@ -300,4 +313,15 @@ _SETUP_HTML = """<!doctype html><html><head><meta charset="utf-8">
 
 @setup_router.get("/setup", response_class=HTMLResponse, include_in_schema=False)
 def setup_page() -> HTMLResponse:
-    return HTMLResponse(_SETUP_HTML)
+    nonce = secrets.token_urlsafe(24)
+    html = _SETUP_HTML.replace("__CSP_NONCE__", nonce)
+    return HTMLResponse(
+        html,
+        headers={
+            "Content-Security-Policy": (
+                "default-src 'self'; base-uri 'none'; object-src 'none'; "
+                "frame-ancestors 'none'; form-action 'self'; "
+                f"script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'"
+            )
+        },
+    )

@@ -9,11 +9,11 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
 
+from api.downloads import attachment_disposition
 from api.schemas import (
     DocumentOut,
     DocumentRemoveIn,
@@ -45,6 +45,8 @@ from db.session import get_session
 from ingest.storage import read_bytes, read_text
 from ingest.upload import attach_document
 from pipeline import parse_and_deidentify
+from upload_limits import MAX_DOCUMENT_BYTES
+from uploads import UploadRejectedError, read_capped, safe_filename
 
 router = APIRouter(
     prefix="/api/studies",
@@ -316,9 +318,13 @@ async def attach_document_to_study(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"invalid kind: {kind}") from exc
 
-    data = await file.read()
+    try:
+        data = read_capped(file.file, MAX_DOCUMENT_BYTES, label="document")
+    except UploadRejectedError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     if not data:
         raise HTTPException(status_code=400, detail="empty upload")
+    filename = safe_filename(file.filename)
 
     # Pick the open submission — initial while drafting.
     submission = next(
@@ -330,7 +336,7 @@ async def attach_document_to_study(
         )
 
     document = attach_document(
-        session, submission, kind=kind_enum, filename=file.filename, data=data
+        session, submission, kind=kind_enum, filename=filename, data=data
     )
     record_event(
         event_type="study.document_attached",
@@ -636,9 +642,6 @@ def download_study_document(
         content=body,
         media_type=media_type,
         headers={
-            "Content-Disposition": (
-                f'attachment; filename="{filename}"; '
-                f"filename*=UTF-8''{quote(filename)}"
-            )
+            "Content-Disposition": attachment_disposition(filename)
         },
     )

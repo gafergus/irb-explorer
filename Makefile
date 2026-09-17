@@ -1,6 +1,7 @@
-.PHONY: install dev test fixtures refresh-corpus refresh-fda-corpus refresh-ohrp-guidance verify-corpus-current check-fedreg verify-brand-current verify-mcp db-upgrade db-revision lint clean
+.PHONY: install lock dev test fixtures refresh-corpus refresh-fda-corpus refresh-ohrp-guidance verify-corpus-current check-fedreg verify-brand-current verify-mcp db-upgrade db-revision lint clean
 
 PYTHON ?= python3.12
+UV ?= uv
 VENV ?= .venv
 PIP := $(VENV)/bin/pip
 PY := $(VENV)/bin/python
@@ -8,17 +9,16 @@ UVICORN := $(VENV)/bin/uvicorn
 PYTEST := $(VENV)/bin/pytest
 ALEMBIC := $(VENV)/bin/alembic
 
-# The spaCy model is a real dependency of de-identification, but it is not a
-# pip dependency — it installs via spacy's own downloader. Leaving it out meant
-# a fresh clone failed nine de-id tests with "No spaCy model available", while
-# every machine that had ever run the app looked fine. en_core_web_sm is the
-# floor the shipped app falls back to; en_core_web_lg is the preferred model and
-# is delivered as an optional ML pack, so it is deliberately NOT installed here.
+# ``uv.lock`` is universal: the same versions feed the native arm64 environment,
+# the Intel build's mirrored wheel set, CI and the Linux container. The small
+# spaCy model is a direct locked dependency; the large model remains an optional
+# ML pack.
 install:
-	test -d $(VENV) || $(PYTHON) -m venv $(VENV)
-	$(PIP) install --upgrade pip
-	$(PIP) install -e ".[dev]"
-	$(PY) -m spacy download en_core_web_sm
+	UV_PROJECT_ENVIRONMENT=$(VENV) $(UV) sync --frozen --extra dev --python $(PYTHON)
+	$(PIP) install --upgrade "pip==26.2"
+
+lock:
+	$(UV) lock
 
 dev:
 	AUTH_ENABLED=false BOOTSTRAP_ADMIN_EMAIL=dev@local $(UVICORN) app:create_app --factory --reload --host 127.0.0.1 --port 8000 --app-dir src

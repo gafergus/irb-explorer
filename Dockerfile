@@ -32,47 +32,30 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
-COPY pyproject.toml ./
+COPY pyproject.toml uv.lock ./
 COPY README.md ./
 
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-# Install the project deps via pyproject. We don't install the package
-# itself yet — we want only its declared deps cached; src/ is copied in
-# the runtime stage so a code change doesn't re-resolve dependencies.
-#
-# Render the declared dependencies to a requirements FILE, one per line.
-#
-# This used to be `pip install $(python -c "... ' '.join(deps)")`, which
-# word-splits on whitespace and therefore destroys any dependency carrying
-# an environment marker. `ocrmac>=1.0,<2; sys_platform == 'darwin'` reached
-# pip as four separate arguments —
-#
-#     ocrmac>=1.0,<2;   sys_platform   ==   'darwin'
-#
-# and the build died with `Invalid requirement: '=='`. The marker is also
-# exactly what should have excluded ocrmac (macOS Vision OCR) from this
-# Linux image, so the splat broke the mechanism that made it unnecessary.
-#
-# A requirements file needs no shell quoting and pip evaluates markers
-# itself, so both problems go away and stay away.
-RUN python - <<'PY'
-import pathlib, tomllib
-
-deps = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["dependencies"]
-pathlib.Path("/tmp/requirements.txt").write_text("\n".join(deps) + "\n")
-print(f"wrote {len(deps)} dependencies")
-PY
+# Export the universal lock for this Linux build. ``--frozen`` makes a stale
+# pyproject/lock pair a build failure instead of silently re-resolving newer
+# packages in production.
+RUN pip install --upgrade "pip==26.2" "uv==0.9.8" setuptools wheel \
+    && uv export --frozen --no-dev --no-emit-project --no-hashes \
+        --output-file /tmp/requirements.txt \
+    && grep -E '^(torch|torchvision)==' /tmp/requirements.txt \
+        > /tmp/torch-requirements.txt \
+    && grep -Ev '^(cuda-|nvidia-|triton==)' /tmp/requirements.txt \
+        > /tmp/cpu-requirements.txt
 
 # torch + torchvision are installed FIRST from the CPU-only PyTorch index
 # so that when docling's transitive `torch` dep resolves later, pip finds
 # the CPU build already satisfied and skips the multi-GB CUDA stack
 # (cuda-toolkit, nvidia-cublas, nvidia-cudnn, triton, etc.). The runtime
 # image doesn't need GPU; document parsing runs on CPU.
-RUN pip install --upgrade pip setuptools wheel \
-    && pip install --index-url https://download.pytorch.org/whl/cpu \
-        torch torchvision \
-    && pip install -r /tmp/requirements.txt
+RUN pip install --no-deps --index-url https://download.pytorch.org/whl/cpu \
+        -r /tmp/torch-requirements.txt \
+    && pip install -r /tmp/cpu-requirements.txt
 
 
 # ─── 3. Runtime ────────────────────────────────────────────────────────────

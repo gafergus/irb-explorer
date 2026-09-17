@@ -12,6 +12,7 @@ route.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -23,8 +24,8 @@ from audit.log import record_event
 from auth.dependency import require_system_admin
 from branding.contrast import evaluate_kit_against_surface
 from branding.css import render_css_variables
-from branding.models import BrandKit
 from branding.extractor import BrandingBrowserUnavailable
+from branding.models import BrandKit
 from branding.pipeline import extract_and_score
 from config import get_settings
 from db.models import BrandAsset, BrandKitVersion, InstitutionBrand
@@ -271,6 +272,8 @@ def post_confirm(
 
 @router.get("/api/brand/assets/{sha256}")
 def get_asset(sha256: str):
+    if re.fullmatch(r"[0-9a-f]{64}", sha256) is None:
+        raise HTTPException(status_code=404, detail="asset not found")
     with SessionLocal() as s:
         # sha256 is content-addressed, not unique: re-extracting the same site
         # inserts a fresh BrandAsset row per version pointing at one blob. Any
@@ -281,13 +284,17 @@ def get_asset(sha256: str):
         if asset is None:
             raise HTTPException(status_code=404, detail="asset not found")
     path = get_settings().storage_dir / "brand"
-    match = next(path.glob(f"{sha256}*"), None)
+    match = next(path.glob(f"{sha256}.*"), None)
     if match is None:
         raise HTTPException(status_code=404, detail="blob missing")
     return FileResponse(
         path=match,
         media_type=asset.mime_type,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

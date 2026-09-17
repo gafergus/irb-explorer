@@ -34,6 +34,7 @@ import stat
 import tarfile
 import zipfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 #: What an archive may be, in the words the error messages use.
@@ -66,6 +67,28 @@ class IntegrityError(ArchiveError):
     """The archive's checksum did not match the pinned catalog value."""
 
 
+@dataclass(frozen=True, slots=True)
+class ArchiveLimits:
+    """Resource ceilings checked before any archive member is extracted."""
+
+    max_members: int = 100_000
+    max_uncompressed_bytes: int = 8 * 1024 * 1024 * 1024
+    max_compression_ratio: int = 250
+
+
+DEFAULT_ARCHIVE_LIMITS = ArchiveLimits()
+MODULE_PACK_LIMITS = ArchiveLimits(
+    max_members=50_000,
+    max_uncompressed_bytes=2 * 1024 * 1024 * 1024,
+    max_compression_ratio=200,
+)
+ML_PACK_LIMITS = ArchiveLimits(
+    max_members=500_000,
+    max_uncompressed_bytes=12 * 1024 * 1024 * 1024,
+    max_compression_ratio=250,
+)
+
+
 def sha256_of(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -88,6 +111,8 @@ def _check_zip_member(info: zipfile.ZipInfo, dest: Path) -> None:
             f"refusing to extract {info.filename!r}: only regular files and "
             "directories are allowed in a pack (no symlinks or device nodes)"
         )
+    if info.flag_bits & 0x1:
+        raise ArchiveError(f"refusing to extract encrypted member {info.filename!r}")
     target = (dest / info.filename).resolve()
     if not target.is_relative_to(dest.resolve()):
         raise ArchiveError(
@@ -95,13 +120,38 @@ def _check_zip_member(info: zipfile.ZipInfo, dest: Path) -> None:
         )
 
 
-def _extract_zip(archive: Path, dest: Path) -> None:
+def _check_resource_limits(
+    archive: Path, *, members: int, expanded_bytes: int, limits: ArchiveLimits
+) -> None:
+    if members > limits.max_members:
+        raise ArchiveError(
+            f"archive contains {members} entries; the limit is {limits.max_members}"
+        )
+    if expanded_bytes > limits.max_uncompressed_bytes:
+        raise ArchiveError(
+            f"archive expands to {expanded_bytes} bytes; the limit is "
+            f"{limits.max_uncompressed_bytes}"
+        )
+    compressed_bytes = max(archive.stat().st_size, 1)
+    if expanded_bytes > compressed_bytes * limits.max_compression_ratio:
+        raise ArchiveError(
+            "archive expansion ratio is too high; refusing a possible archive bomb"
+        )
+
+
+def _extract_zip(archive: Path, dest: Path, limits: ArchiveLimits) -> None:
     with zipfile.ZipFile(archive) as zf:
         members = zf.infolist()
         # Validate every member before writing anything, so a hostile archive
         # cannot leave a half-extracted tree behind.
         for info in members:
             _check_zip_member(info, dest)
+        _check_resource_limits(
+            archive,
+            members=len(members),
+            expanded_bytes=sum(info.file_size for info in members if not info.is_dir()),
+            limits=limits,
+        )
         for info in members:
             target = dest / info.filename
             if info.is_dir():
@@ -117,20 +167,39 @@ def _extract_zip(archive: Path, dest: Path) -> None:
                 target.chmod(perms)
 
 
-def extract(archive: Path, dest: Path) -> None:
+def extract(
+    archive: Path, dest: Path, *, limits: ArchiveLimits = DEFAULT_ARCHIVE_LIMITS
+) -> None:
     """Unpack ``archive`` into ``dest``, refusing anything but files and dirs."""
     if tarfile.is_tarfile(archive):
         try:
             with tarfile.open(archive) as tar:
+                members = tar.getmembers()
+                for member in members:
+                    if not (member.isfile() or member.isdir()):
+                        raise ArchiveError(
+                            f"refusing to extract {member.name!r}: only regular files "
+                            "and directories are allowed in a pack"
+                        )
+                    if member.size < 0:
+                        raise ArchiveError(
+                            f"refusing to extract {member.name!r}: invalid member size"
+                        )
+                _check_resource_limits(
+                    archive,
+                    members=len(members),
+                    expanded_bytes=sum(m.size for m in members if m.isfile()),
+                    limits=limits,
+                )
                 # Python 3.12 'data' filter blocks path traversal, absolute
                 # paths, device/special files, and unsafe links.
-                tar.extractall(dest, filter="data")
+                tar.extractall(dest, members=members, filter="data")
         except tarfile.TarError as exc:
             # Surface a rejected member as an ArchiveError like the zip path
             # does, so an upload endpoint answers 422 rather than 500.
             raise ArchiveError(f"unsafe or corrupt tar archive: {exc}") from exc
     elif zipfile.is_zipfile(archive):
-        _extract_zip(archive, dest)
+        _extract_zip(archive, dest, limits)
     else:
         raise ArchiveError(f"unrecognised archive: it must be {ARCHIVE_FORMATS}")
 
@@ -181,6 +250,7 @@ def install_archive(
     *,
     sha256: str = "",
     validate: Callable[[Path], None] | None = None,
+    limits: ArchiveLimits = DEFAULT_ARCHIVE_LIMITS,
 ) -> None:
     """Verify, extract and validate into staging, then swap into ``dest``.
 
@@ -206,7 +276,7 @@ def install_archive(
     staging.parent.mkdir(parents=True, exist_ok=True)
     staging.mkdir(parents=True)
     try:
-        extract(archive, staging)
+        extract(archive, staging, limits=limits)
         prune_mac_cruft(staging)
         if validate is not None:
             validate(staging)
@@ -220,5 +290,12 @@ def install_archive(
     shutil.rmtree(previous, ignore_errors=True)
     if dest.exists():
         dest.rename(previous)
-    staging.rename(dest)
+    try:
+        staging.rename(dest)
+    except Exception:
+        # A filesystem error during the final rename must not turn a failed
+        # upgrade into an uninstall. Restore the known-good tree first.
+        if previous.exists() and not dest.exists():
+            previous.rename(dest)
+        raise
     shutil.rmtree(previous, ignore_errors=True)

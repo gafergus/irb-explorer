@@ -76,7 +76,12 @@ import urllib.request
 from pathlib import Path
 from typing import BinaryIO
 
-from archives import ArchiveError, flatten_single_wrapper, install_archive
+from archives import (
+    MODULE_PACK_LIMITS,
+    ArchiveError,
+    flatten_single_wrapper,
+    install_archive,
+)
 from modules.catalog import ModulePackSpec
 from modules.registry import installed_root
 
@@ -280,6 +285,7 @@ def install_module_pack(spec: ModulePackSpec, *, archive: Path | None = None) ->
             pack_dir(spec.id),
             sha256=spec.sha256,
             validate=verify_module_layout,
+            limits=MODULE_PACK_LIMITS,
         )
     finally:
         if downloaded is not None and downloaded.exists():

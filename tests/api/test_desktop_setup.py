@@ -119,6 +119,16 @@ def test_local_login_rejects_wrong_password(monkeypatch, tmp_path):
 
 def test_configure_key_and_offline_unchanged(monkeypatch, tmp_path):
     client = _local_client(monkeypatch, tmp_path)
+    assert (
+        client.post(
+            "/api/desktop/configure", json={"mode": "key", "api_key": "sk-test-123"}
+        ).status_code
+        == 401
+    )
+    client.post(
+        "/api/desktop/setup-admin",
+        json={"username": "smeadmin", "password": "s3cure-password"},
+    )
     r = client.post("/api/desktop/configure", json={"mode": "key", "api_key": "sk-test-123"})
     assert r.status_code == 200
     assert client.get("/api/desktop/status").json()["has_key"] is True

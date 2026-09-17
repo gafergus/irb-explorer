@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+import run_progress as progress
 from api.schemas import (
     ClarificationLetterOut,
     ClarificationLetterState,
@@ -52,8 +53,8 @@ from api.schemas import (
     ReviewCompletionOut,
     ReviewState,
 )
-from auth.dependency import AuthUser, get_current_user
 from audit.log import record_event
+from auth.dependency import AuthUser, get_current_user
 from db.models import (
     ClarificationLetter,
     Finding,
@@ -66,18 +67,17 @@ from db.models import (
 )
 from db.session import get_session
 from learning import intake as learning_intake
+from letters import clarification
+from letters.generator import LetterError
 from review.constants import REQUIRED_DOCS_CHECK_ID
 from review.decisions import (
-    reopen_finding,
     FindingAlreadyDecidedError,
     FindingDecisionError,
     FindingNotFoundError,
     decide_finding,
+    reopen_finding,
     review_completion_state,
 )
-import run_progress as progress
-from letters import clarification
-from letters.generator import LetterError
 from review.runner import (
     PROGRESS_STAGE,
     ROUTING,

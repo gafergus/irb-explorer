@@ -54,6 +54,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mlpacks.limits import MAX_ML_PACK_BYTES
 from modules.pack import MAX_PACK_BYTES
+from upload_limits import (
+    MAX_AUDIO_BYTES,
+    MAX_DEFAULT_BODY_BYTES,
+    MAX_DOCUMENT_BATCH_BYTES,
+    MAX_DOCUMENT_BYTES,
+    MAX_KB_BUNDLE_BYTES,
+    MULTIPART_ALLOWANCE_BYTES,
+)
 
 #: Room for the multipart envelope around a maximum-size pack: boundaries, part
 #: headers, and any other form field on the request. Enormously more than one
@@ -74,6 +82,36 @@ _ENVELOPE_ALLOWANCE = 1 << 20
 #: A single number rather than a per-path table: a table is a place a new upload
 #: route gets forgotten, and "forgotten" here means unbounded.
 MAX_REQUEST_BODY_BYTES = max(MAX_PACK_BYTES, MAX_ML_PACK_BYTES) + _ENVELOPE_ALLOWANCE
+
+
+def request_body_limit(scope: Scope) -> int:
+    """Return the smallest legitimate ceiling for this request path.
+
+    The previous single 4 GiB ceiling was sized for an optional ML-pack upload
+    and therefore applied 4 GiB to login JSON, audio and ordinary documents too.
+    Route handlers still enforce the file limit; this table prevents the
+    multipart spool from receiving more than that route can ever use.
+    """
+    if scope.get("method", "GET").upper() not in {"POST", "PUT", "PATCH"}:
+        return MAX_DEFAULT_BODY_BYTES
+    path = scope.get("path", "")
+    if path.startswith("/api/admin/mlpacks/") and path.endswith("/install-file"):
+        return MAX_ML_PACK_BYTES + MULTIPART_ALLOWANCE_BYTES
+    if path.startswith("/api/admin/modules/") and path.endswith("/install-file"):
+        return MAX_PACK_BYTES + MULTIPART_ALLOWANCE_BYTES
+    if path == "/api/admin/kb/documents/import":
+        return MAX_KB_BUNDLE_BYTES + MULTIPART_ALLOWANCE_BYTES
+    if path == "/api/admin/kb/documents":
+        return MAX_DOCUMENT_BYTES + MULTIPART_ALLOWANCE_BYTES
+    if path.startswith("/api/studies/") and path.endswith("/documents"):
+        return MAX_DOCUMENT_BYTES + MULTIPART_ALLOWANCE_BYTES
+    if path.startswith("/api/submissions/") and path.endswith(
+        "/determination/revision/pi-response"
+    ):
+        return MAX_DOCUMENT_BATCH_BYTES + MULTIPART_ALLOWANCE_BYTES
+    if path.startswith("/api/submissions/") and path.endswith("/feedback/transcribe"):
+        return MAX_AUDIO_BYTES + MULTIPART_ALLOWANCE_BYTES
+    return MAX_DEFAULT_BODY_BYTES
 
 
 def _detail(limit: int) -> str:
@@ -140,7 +178,7 @@ class BodySizeLimitMiddleware:
     prevented.
     """
 
-    def __init__(self, app: ASGIApp, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> None:
+    def __init__(self, app: ASGIApp, max_bytes: int | None = None) -> None:
         self.app = app
         self.max_bytes = max_bytes
 
@@ -149,9 +187,10 @@ class BodySizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        limit = self.max_bytes if self.max_bytes is not None else request_body_limit(scope)
         declared = _declared_length(scope)
-        if declared is not None and declared > self.max_bytes:
-            await _refuse(send, self.max_bytes)
+        if declared is not None and declared > limit:
+            await _refuse(send, limit)
             return
 
         received = 0
@@ -162,14 +201,14 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message.get("type") == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > limit:
                     # An `HTTPException` on purpose, and it is FastAPI's:
                     # `fastapi/routing.py` re-raises exactly this type out of
                     # body parsing ("If a middleware raises an HTTPException,
                     # it should be raised again") and turns everything else
                     # into a flat 400. The exception handlers below then render
                     # it as the same JSON shape every other refusal uses.
-                    raise BodyTooLarge(self.max_bytes)
+                    raise BodyTooLarge(limit)
             return message
 
         async def watched_send(message: Message) -> None:
@@ -187,4 +226,4 @@ class BodySizeLimitMiddleware:
             # status line is already on the wire and cannot be taken back.
             if started:
                 raise
-            await _refuse(send, self.max_bytes)
+            await _refuse(send, limit)

@@ -260,7 +260,7 @@ def _stage(recipe: Recipe, staging: Path, target: str) -> None:
             ).stdout.strip()
             if f"{sys.platform}-{got}" != target:
                 raise SystemExit(f"staging venv reports {got}, expected {target} — Rosetta build is not taking")
-        _run([*pip, "install", "--quiet", "--upgrade", "pip"])
+        _run([*pip, "install", "--quiet", "--upgrade", "pip==26.2"])
         # One constraints file, passed to every install below, so a bound set
         # for the first call cannot be re-resolved away by the second.
         cons: list[str] = []
@@ -293,7 +293,7 @@ def _stage(recipe: Recipe, staging: Path, target: str) -> None:
         shutil.rmtree(cache, ignore_errors=True)
 
 
-def _ssl_context() -> "ssl.SSLContext":
+def _ssl_context() -> ssl.SSLContext:
     """A verifying SSL context that works on a framework Python.
 
     python.org builds ship without a usable system CA bundle unless someone
