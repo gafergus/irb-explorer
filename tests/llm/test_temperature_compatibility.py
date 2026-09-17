@@ -37,7 +37,7 @@ class _FakeMessages:
 
     def create(self, **kwargs: Any) -> Any:
         self.calls.append(kwargs)
-        if self.rejects and "temperature" in kwargs:
+        if self.rejects and "extra_body" in kwargs:
             raise RuntimeError(
                 "Error code: 400 - {'type': 'error', 'error': {'type': "
                 "'invalid_request_error', 'message': '`temperature` is "
@@ -68,7 +68,7 @@ def test_a_model_that_accepts_temperature_is_sent_it() -> None:
     """Greedy decoding stays the default wherever it can be asked for."""
     provider, messages = _provider(rejects=False)
     provider.send(system="s", messages=[], model="claude-haiku-4-5", max_tokens=8)
-    assert messages.calls[0]["temperature"] == 0
+    assert messages.calls[0]["extra_body"] == {"temperature": 0}
 
 
 def test_a_model_that_rejects_temperature_is_still_callable() -> None:
@@ -77,8 +77,8 @@ def test_a_model_that_rejects_temperature_is_still_callable() -> None:
     provider, messages = _provider(rejects=True)
     result = provider.send(system="s", messages=[], model="claude-opus-5", max_tokens=8)
     assert result.text == "ok"
-    assert "temperature" in messages.calls[0]
-    assert "temperature" not in messages.calls[1]
+    assert "extra_body" in messages.calls[0]
+    assert "extra_body" not in messages.calls[1]
 
 
 def test_the_answer_is_remembered_so_the_cost_is_paid_once() -> None:
@@ -88,7 +88,7 @@ def test_the_answer_is_remembered_so_the_cost_is_paid_once() -> None:
     for _ in range(3):
         provider.send(system="s", messages=[], model="claude-opus-5", max_tokens=8)
     assert len(messages.calls) == 4, [list(c) for c in messages.calls]
-    assert all("temperature" not in c for c in messages.calls[1:])
+    assert all("extra_body" not in c for c in messages.calls[1:])
 
 
 def test_what_is_learned_is_per_model_not_global() -> None:
@@ -98,7 +98,7 @@ def test_what_is_learned_is_per_model_not_global() -> None:
 
     ok_provider, ok_messages = _provider(rejects=False)
     ok_provider.send(system="s", messages=[], model="claude-haiku-4-5", max_tokens=8)
-    assert ok_messages.calls[0]["temperature"] == 0
+    assert ok_messages.calls[0]["extra_body"] == {"temperature": 0}
 
 
 def test_an_unrelated_bad_request_is_not_swallowed() -> None:
@@ -134,3 +134,34 @@ def test_the_check_budget_leaves_room_for_a_real_finding() -> None:
         "too tight for a finding that quotes its evidence; this silently "
         "truncated real reviews"
     )
+
+
+def test_the_adapter_sends_nothing_the_installed_sdk_rejects() -> None:
+    """Every keyword the adapter passes to `messages.create()` must be one the
+    INSTALLED SDK accepts. Structural, no network.
+
+    2026-09-16: the lockfile resolved anthropic 1.6.0, which dropped
+    `temperature` from `create()` at 1.0.0. The adapter still passed it as a
+    keyword, so every call raised a client-side TypeError before any request
+    was made -- and the self-heal, which watches for an HTTP 400, never saw
+    it. The frozen bundle booted, passed its smoke test, and could not review
+    a single document. Every test stubs the provider; this one asks the real
+    SDK what it will take.
+    """
+    import inspect
+
+    from anthropic.resources.messages import Messages
+
+    accepted = set(inspect.signature(Messages.create).parameters)
+    sent = {"model", "max_tokens", "messages", "system", "extra_body"}
+    unknown = sent - accepted
+    assert not unknown, f"adapter passes keywords the SDK rejects: {unknown}"
+
+
+def test_temperature_travels_in_extra_body_not_as_a_keyword() -> None:
+    """The keyword form is exactly what broke; pin the shape."""
+    provider, messages = _provider(rejects=False)
+    provider.send(system="s", messages=[], model="claude-haiku-4-5", max_tokens=8)
+    call = messages.calls[0]
+    assert "temperature" not in call
+    assert call.get("extra_body") == {"temperature": 0}

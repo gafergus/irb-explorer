@@ -30,6 +30,7 @@ from branding.pipeline import extract_and_score
 from config import get_settings
 from db.models import BrandAsset, BrandKitVersion, InstitutionBrand
 from db.session import SessionLocal
+from outbound_urls import UnsafeOutboundURLError
 from urls import ensure_scheme
 
 #: Public: the active theme and its assets, fetched on every page load.
@@ -155,6 +156,13 @@ def post_extract(
         # e.g. the bundled Playwright driver can't start in the frozen desktop
         # app — surface a clear message instead of hanging or a bare 500.
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except UnsafeOutboundURLError as exc:
+        # The SSRF guard refused the URL -- loopback, link-local, a private
+        # range, or a name resolving to one. Correct behaviour, but until
+        # 2026-09-16 it surfaced as a bare 500, which reads as "the feature is
+        # broken" rather than "that address is not allowed". 422: the request
+        # was understood and the URL is the thing that is wrong.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"version_id": version_id}
 
 

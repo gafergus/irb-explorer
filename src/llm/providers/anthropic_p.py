@@ -104,13 +104,21 @@ class AnthropicProvider:
         # close to the answer already recorded. On a model that refuses the
         # parameter, determinism rests on the cache ALONE -- which is worth
         # knowing when reading a bypassed re-run on such a model.
+        # Through `extra_body`, never as a keyword. The SDK removed
+        # `temperature` from `messages.create()` at 1.0.0 -- the lockfile
+        # resolved 1.6.0 on 2026-09-16 and every call died on a client-side
+        # TypeError that never reached the API, so the 400-based self-heal
+        # below never saw it. `extra_body` merges into the request body on
+        # every SDK version this product has shipped with, and the provider
+        # answers exactly as it did before: 200 on a model that accepts the
+        # parameter, 400 on one that has deprecated it.
         if model not in _TEMPERATURE_REFUSED:
-            kwargs["temperature"] = 0
+            kwargs["extra_body"] = {"temperature": 0}
 
         try:
             resp = self._client.messages.create(**kwargs)
         except Exception as exc:
-            if not (kwargs.get("temperature") is not None
+            if not (kwargs.get("extra_body") is not None
                     and _is_temperature_refusal(exc)):
                 raise
             # One wasted round trip per model per process, never per call --
@@ -121,7 +129,7 @@ class AnthropicProvider:
                 model,
             )
             _TEMPERATURE_REFUSED.add(model)
-            kwargs.pop("temperature", None)
+            kwargs.pop("extra_body", None)
             resp = self._client.messages.create(**kwargs)
 
         parts: list[str] = []

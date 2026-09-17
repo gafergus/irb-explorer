@@ -368,6 +368,26 @@ def _selftest_checks(port: int) -> list[str]:
         except Exception:  # noqa: BLE001 -- any transport failure is a failure
             return 0
 
+    # De-identification, in the frozen bundle. The 2026-09-16 failure: the
+    # build was healthy, the product was mounted, and every document died in
+    # presidio because tldextract's suffix list -- a dotfile -- was never
+    # collected. A review pipeline that cannot read a document is not a
+    # product, and nothing before this asked.
+    try:
+        from deidentify.presidio_pass import deidentify_text
+
+        result = deidentify_text("Contact jane.doe@example.edu about MRN 4471822.")
+        kinds = {span.entity_type for span in result.spans}
+        if "EMAIL_ADDRESS" not in kinds:
+            failures.append(
+                f"de-identification ran but found no EMAIL_ADDRESS in a sentence "
+                f"containing one (found {sorted(kinds) or 'nothing'})"
+            )
+        else:
+            print(f"SELFTEST de-identification ok ({len(result.spans)} spans)", flush=True)
+    except Exception as exc:  # noqa: BLE001 -- any failure here is the finding
+        failures.append(f"de-identification raised {type(exc).__name__}: {exc}")
+
     code = status_of("/api/studies", "POST")
     if code == 405:
         failures.append(

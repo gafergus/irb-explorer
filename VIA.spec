@@ -77,6 +77,28 @@ if _SRC not in sys.path:
 # loudly if a wrong-arch binary is collected, instead of shipping a broken app.
 _TARGET_ARCH = os.environ.get("IRB_TARGET_ARCH") or None
 
+def _tldextract_snapshot():
+    """tldextract's bundled public-suffix list, which the frozen app MUST carry.
+
+    `deidentify/presidio_pass.py` runs tldextract offline -- no network fetch
+    of the suffix list, which is right for a product that promises PHI never
+    leaves the machine -- so the only list it can read is the `.tld_set_snapshot`
+    shipped inside the package. It is a dotfile, and PyInstaller collects no
+    dotfile unasked. Found 2026-09-16 by walking the built bundle: every
+    de-identification raised FileNotFoundError, so no document could be read
+    and no review could run, while the same code passed from source. The
+    smoke test now de-identifies a sentence at step 2/6 so this cannot ship
+    again.
+    """
+    import tldextract
+
+    pkg = os.path.dirname(tldextract.__file__)
+    snap = os.path.join(pkg, ".tld_set_snapshot")
+    if not os.path.exists(snap):
+        raise SystemExit(f"tldextract snapshot missing at {snap}; the build must not proceed")
+    return (snap, "tldextract")
+
+
 datas = [
     ("corpus", "corpus"),
     ("frontend/dist", "frontend/dist"),
@@ -136,6 +158,11 @@ for pkg in [
         hiddenimports += h
     except Exception as exc:  # noqa: BLE001 - best-effort collection
         print(f"[spec] collect_all({pkg!r}) skipped: {exc}")
+
+# Appended rather than written into the literal above: `tests/test_pyinstaller_
+# spec.py` reads `datas` with ast.literal_eval to prove `.env` can never be
+# bundled, and a call expression would blind that guard.
+datas.append(_tldextract_snapshot())
 
 # uvicorn loads its protocol/loop impls dynamically; our flat app packages
 # are imported through routers but collect submodules to be safe.

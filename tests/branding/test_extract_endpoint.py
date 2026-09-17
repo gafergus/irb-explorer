@@ -1,11 +1,11 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from llm_stub import _SeqProvider, make_factory
 
 from app import create_app
 from branding.extractor import RenderResult
 from branding.models import BrandKitCandidates
-from llm_stub import _SeqProvider, make_factory
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -83,3 +83,22 @@ def test_extract_endpoint_runs_pipeline(monkeypatch):
     assert body["raw_kit"]["primary_candidates"] == [_VISION_PRIMARY]
     # What the wizard reads to decide whether to show the fallback notice.
     assert body["raw_kit"]["extraction"] == {"status": "ok"}
+
+
+def test_a_refused_url_is_a_readable_422_not_a_500(monkeypatch) -> None:
+    """The SSRF guard doing its job must not look like the feature breaking.
+    Walking the built bundle 2026-09-16: loopback and 169.254.169.254 were
+    correctly refused -- and the route answered a bare 500."""
+    monkeypatch.setenv("BRAND_ADMIN_ENABLED", "true")
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@dev.local")
+    from outbound_urls import UnsafeOutboundURLError
+    from web import brand_routes
+
+    def _refuse(url, **_kw):
+        raise UnsafeOutboundURLError(f"{url} resolves to a private address")
+
+    monkeypatch.setattr(brand_routes, "extract_and_score", _refuse)
+    client = TestClient(create_app())
+    r = client.post("/api/admin/brand/extract", json={"url": "http://169.254.169.254/"})
+    assert r.status_code == 422, r.text
+    assert "private address" in r.json()["detail"]
