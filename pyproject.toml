@@ -90,7 +90,15 @@ dev = [
     # tests/desktop/test_spec_collects_dynamic_imports.py — which checks the
     # spec collects the modules the frozen app imports dynamically — errored
     # out in CI instead of running.
-    "pyinstaller>=6,<7",
+    # <6.22.3, not <7. PyInstaller 6.22.3's arm64 bootloader refuses
+    # `codesign --remove` on macOS 26 ("Operation not permitted"), which is the
+    # step PyInstaller runs before appending the archive -- so the Apple
+    # Silicon build dies at EXE assembly while Intel (.venv-x86, still on
+    # 6.22.1) succeeds. Isolated 2026-09-16 by thinning both bootloaders to
+    # arm64 by hand: 6.22.1 strips, 6.22.3 does not; macOS unchanged since
+    # August. Before raising this ceiling, run `ARCHES=arm64 make release-dmgs`
+    # and check step 1/6 completes -- that is the whole test.
+    "pyinstaller>=6,<6.22.3",
     "ecfr-mcp",  # invoked via `uvx ecfr-mcp`; pinned in dev deps for refresh
     "federal-register-mcp",  # invoked via `uvx federal-register-mcp`; comparison-only
 ]
