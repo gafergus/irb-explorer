@@ -165,11 +165,17 @@ release_arch() {
   # x86_64 runs under Rosetta on an Apple Silicon build host; arm64 runs native.
   if [ "$arch" = x86_64 ]; then
     (cd / && IRB_DATA_DIR="/tmp/irb-smoke-$arch" IRB_SELFTEST=1 \
-      arch -x86_64 "$abs_app/Contents/MacOS/VIA") | tail -1
+      arch -x86_64 "$abs_app/Contents/MacOS/VIA") | grep -E "^SELFTEST"
   else
     (cd / && IRB_DATA_DIR="/tmp/irb-smoke-$arch" IRB_SELFTEST=1 \
-      "$abs_app/Contents/MacOS/VIA") | tail -1
+      "$abs_app/Contents/MacOS/VIA") | grep -E "^SELFTEST"
   fi
+  # EVERY SELFTEST line, not `tail -1`. The checks print one line each and the
+  # summary prints last, so tailing one line showed "OK" on success and, on
+  # failure, whichever unrelated line the app happened to print last — the
+  # release log said only "smoke-test failed (rc=1)" and the reason had to be
+  # reproduced by hand. `PIPESTATUS[0]` is still the app's own exit code, so a
+  # grep that matches nothing does not mask a failure.
   local rc=${PIPESTATUS[0]}
   [ "$rc" = 0 ] || { echo "[$label] ERROR: smoke-test failed (rc=$rc)" >&2; return 1; }
 

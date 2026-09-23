@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -367,6 +368,26 @@ def _reset_admin(data_dir: Path) -> int:
 
 
 
+def _running_translated() -> bool:
+    """True when this process is x86_64 running under Rosetta on Apple Silicon.
+
+    `platform.machine()` cannot answer it — it reports the process's
+    architecture, which is x86_64 either way. `sysctl.proc_translated` is the
+    kernel's own answer and is absent on a real Intel Mac, where the failure to
+    read it is itself the answer.
+    """
+    try:
+        out = subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except Exception:  # noqa: BLE001 - absent or unreadable means not translated
+        return False
+    return out.stdout.strip() == "1"
+
+
 def _selftest_checks(port: int) -> list[str]:
     """What a built bundle has to prove before anyone ships it.
 
@@ -457,6 +478,26 @@ def _selftest_checks(port: int) -> list[str]:
                     failures.append(
                         "the staged branding browser did not expand: "
                         f"{expanded.detail if expanded else 'nothing staged'}"
+                    )
+                elif _running_translated():
+                    # An Intel bundle under Rosetta on Apple Silicon. Playwright
+                    # picks its browser from the CPU MODEL, not the process
+                    # architecture — `os.cpus()` reporting "Apple" is the whole
+                    # test — so it asks for the arm64 build this bundle
+                    # correctly does not carry. On the hardware this .dmg is
+                    # for, the same code asks for the x64 build and finds it.
+                    #
+                    # Everything that can be checked here has been: the archive
+                    # is staged, it expands, and `ensure_browser_from_bundle`
+                    # only reports ok when the expanded build is the one this
+                    # Playwright wants. Launching is the one step that needs
+                    # matching hardware, and claiming to have done it would be
+                    # a lie in the release log.
+                    print(
+                        f"SELFTEST branding browser staged and expanded "
+                        f"({archive.stem}); launch not attempted — an Intel "
+                        "build cannot run its browser on Apple Silicon",
+                        flush=True,
                     )
                 else:
                     with sync_playwright() as pw:
