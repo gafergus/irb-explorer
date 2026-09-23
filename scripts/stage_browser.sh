@@ -30,10 +30,21 @@ APP="${APP_PATH:?APP_PATH is required}"
 VENV="${VENV:-.venv}"
 ARCH="${ARCH:-$(uname -m)}"
 
-# x86_64 python must run under Rosetta or Playwright downloads arm64 binaries
-# into the Intel build — which launches fine on this machine and on no
-# customer's.
+# Rosetta is not enough, and finding that out is what the arch check below is
+# for. Playwright decides which build to download inside its NODE driver, and
+# `arch -x86_64` on the python process does not reach that child — so the
+# Intel build downloaded an arm64 shell, which launches on this machine and on
+# no customer's. `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE` is the driver's own way to
+# say "fetch for that platform, not this one". Rosetta stays, because the venv
+# is x86_64 and its python will not start otherwise.
 run() { if [ "$ARCH" = x86_64 ]; then arch -x86_64 "$@"; else "$@"; fi; }
+
+case "$ARCH" in
+  arm64)  host_platform="mac-arm64"; want="chrome-headless-shell-mac-arm64" ;;
+  x86_64) host_platform="mac-x64";   want="chrome-headless-shell-mac-x64" ;;
+  *) echo "[browser] ERROR: unsupported arch $ARCH" >&2; exit 1 ;;
+esac
+export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$host_platform"
 
 revision="$(run "$VENV/bin/python" - <<'PY'
 import json, pathlib, playwright, sys
@@ -62,14 +73,17 @@ fi
 
 # The shell binary must be for the architecture we are building, or branding
 # fails only on the customer's machine. Playwright names the directory after
-# the platform it downloaded for, which is the cheapest thing to check.
-case "$ARCH" in
-  arm64)  want="chrome-headless-shell-mac-arm64" ;;
-  x86_64) want="chrome-headless-shell-mac-x64" ;;
-  *) echo "[browser] ERROR: unsupported arch $ARCH" >&2; exit 1 ;;
-esac
+# the platform it downloaded for, so this is the cheapest thing to check — and
+# it is the check that caught the override being necessary in the first place.
 [ -d "$cache/$dir_name/$want" ] || {
-  echo "[browser] ERROR: $dir_name holds $(ls "$cache/$dir_name") — expected $want for $ARCH" >&2
+  echo "[browser] ERROR: $dir_name holds [$(ls "$cache/$dir_name" | tr '\n' ' ')]" \
+       "— expected $want for $ARCH" >&2
+  exit 1
+}
+# Belt and braces: the directory name is Playwright's claim, `file` is the fact.
+file "$cache/$dir_name/$want/chrome-headless-shell" | grep -q "$ARCH" || {
+  echo "[browser] ERROR: staged shell is not $ARCH:" \
+       "$(file "$cache/$dir_name/$want/chrome-headless-shell")" >&2
   exit 1
 }
 

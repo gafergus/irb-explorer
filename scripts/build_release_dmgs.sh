@@ -99,12 +99,42 @@ release_arch() {
       .venv/bin/pyinstaller "VIA.spec" --clean --noconfirm \
         --distpath dist --workpath build
     else
-      bash scripts/build_intel_app.sh
+      # Explicit, not `set -e`. A failing build script used to leave the
+      # PREVIOUS .app in place and the rest of this function signed, notarized
+      # and shipped it — see the staleness check below for what that cost.
+      bash scripts/build_intel_app.sh \
+        || { echo "[$label] ERROR: build_intel_app.sh failed" >&2; return 1; }
     fi
   else
     echo "[$label] reusing existing $app (REUSE_BUILD)"
   fi
   [ -d "$app" ] || { echo "[$label] ERROR: $app not produced" >&2; return 1; }
+
+  # The .app must be built from the commit we are standing on.
+  #
+  # This is the check that was missing. `build_intel_app.sh` exited 1 when
+  # cryptography stopped publishing an x86_64 macOS wheel, this function
+  # carried on with the .app already in `dist-x86/`, and the Intel DMG was
+  # re-signed and re-notarized from 15 September code for a week — missing,
+  # among twelve other commits, the fix for a fresh install failing on the
+  # first click. Everything downstream looked perfect: it signed, it
+  # notarized, it stapled, it verified.
+  #
+  # Nothing in "is there an .app here" could have caught that, because there
+  # was. `_build_version()` in VIA.spec stamps the git SHA into
+  # CFBundleVersion at build time, so the bundle carries the answer and this
+  # is one string comparison. REUSE_BUILD is exempt — reusing a build is the
+  # one case where saying so is the whole point.
+  if [ -z "${REUSE_BUILD:-}" ]; then
+    local want; want="$(git rev-parse --short=12 HEAD)"
+    local got; got="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' \
+      "$app/Contents/Info.plist" 2>/dev/null || echo unknown)"
+    case "$got" in
+      *"$want"*) echo "[$label] built from $want" ;;
+      *) echo "[$label] ERROR: $app is stamped '$got' but HEAD is $want — the" \
+              "build did not produce a new .app" >&2; return 1 ;;
+    esac
+  fi
 
   # Staged after PyInstaller and before the smoke test, so the self-test can
   # LAUNCH the browser it just staged, and before signing, so the shell and
@@ -114,7 +144,8 @@ release_arch() {
   # mismatch this is here to prevent.
   echo "[$label] 1b/6 stage branding browser"
   local venv; [ "$arch" = arm64 ] && venv=".venv" || venv=".venv-x86"
-  APP_PATH="$app" VENV="$venv" ARCH="$arch" bash scripts/stage_browser.sh
+  APP_PATH="$app" VENV="$venv" ARCH="$arch" bash scripts/stage_browser.sh \
+    || { echo "[$label] ERROR: stage_browser.sh failed" >&2; return 1; }
 
   echo "[$label] 2/6 smoke-test (frozen, self-test)"
   rm -rf "/tmp/irb-smoke-$arch"

@@ -422,7 +422,11 @@ def _selftest_checks(port: int) -> list[str]:
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch()
                     browser.close()
-                print(f"SELFTEST branding browser ok ({staged.name})", flush=True)
+                builds = sorted(d.name for d in staged.iterdir() if d.is_dir())
+                print(
+                    f"SELFTEST branding browser ok ({', '.join(builds)})",
+                    flush=True,
+                )
         except Exception as exc:  # noqa: BLE001 -- any failure here is the finding
             failures.append(
                 f"the bundled branding browser did not launch: "
