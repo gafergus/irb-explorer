@@ -124,6 +124,47 @@ file "$cache/$dir_name/$want/chrome-headless-shell" | grep -q "$ARCH" || {
 # `ditto -c -k --sequesterRsrc --keepParent` because the executable bit has to
 # survive the round trip. Without it `chrome-headless-shell` arrives unrunnable
 # and the failure reads as a missing browser.
+# Sign the browser's own Mach-O files, BEFORE archiving them.
+#
+# A zip does not hide anything from Apple. The notary service unpacks it and
+# checks every binary inside, so an archive of Playwright's ad-hoc (linker-
+# signed) downloads is rejected exactly as a loose directory would be:
+#
+#     .../chromium_headless_shell-1243.zip/.../libEGL.dylib
+#     The binary is not signed with a valid Developer ID certificate.
+#
+# What the archive buys is not concealment, it is that the ZIP seals as an
+# ordinary resource of our bundle instead of being nested code our bundle has
+# to express — which is the part codesign refuses. The binaries inside still
+# have to be ours.
+#
+# It is also what makes them RUNNABLE. They are expanded at first launch into
+# a directory the app writes, and a properly signed binary launches where an
+# ad-hoc one is at the mercy of Gatekeeper policy.
+#
+# Entitlements are the app's own, for the reason `sign_app.sh` documents about
+# the node driver: V8 cannot allocate executable memory without
+# `com.apple.security.cs.allow-jit`, and a nested executable inherits nothing
+# from the app that spawns it. Signed in the cache, so a re-run of this script
+# does not re-download and `codesign --force` makes it idempotent.
+if [ -z "${SKIP_SIGN:-}" ]; then
+  ID="${SIGN_IDENTITY:-Developer ID Application: GLEN ALLEN FERGUSON (HP43XW323F)}"
+  ENT="${ENTITLEMENTS:-entitlements.plist}"
+  echo "[browser] signing the shell and its libraries"
+  find "$cache/$dir_name" -type f \( -perm +111 -o -name "*.dylib" \) -print0 \
+    | while IFS= read -r -d '' f; do
+        file "$f" | grep -q "Mach-O" || continue
+        codesign --force --timestamp --options runtime \
+          --entitlements "$ENT" -s "$ID" "$f" \
+          || { echo "[browser] ERROR: failed to sign $f" >&2; exit 1; }
+      done || exit 1
+  # Verify one, rather than trusting that the loop ran at all.
+  codesign --verify --strict "$cache/$dir_name/$want/chrome-headless-shell" \
+    || { echo "[browser] ERROR: the shell did not verify after signing" >&2; exit 1; }
+else
+  echo "[browser] signing SKIPPED (SKIP_SIGN) — this archive will not notarize"
+fi
+
 #
 # Into `Contents/Resources`, symlinked from `Contents/Frameworks` — which is
 # not a detail, it is the layout Apple enforces and the one PyInstaller

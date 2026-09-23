@@ -34,8 +34,32 @@ PY_UNIVERSAL="${X86_PYTHON:-/usr/local/bin/python3.12}"
 ARM_VENV="${ARM_VENV:-.venv}"
 LOCK=".venv-x86-lock.txt"
 # Packages with no installable x86_64 macOS artifact (no wheel, or a C++/Rust
-# sdist that won't build here). All are in the bundle's `excludes` list.
+# sdist that won't build here). All are in the bundle's `excludes` list, so
+# dropping them costs the frozen app nothing.
 DENY_RE='^(torch|torchvision|docling-parse)=='
+
+# Packages the Intel build needs but CANNOT take at the arm64 version, held at
+# the newest release that still publishes an x86_64 macOS wheel.
+#
+# The lock below is not a lock. It is regenerated from the arm64 venv's
+# `pip freeze` on every build, so it mirrors whatever arm64 resolved — and the
+# moment a dependency stops shipping Intel wheels, the mirror becomes
+# uninstallable. Dropping it is not an option here the way it is for the ML
+# stack: these are used by the app.
+#
+# This is what had been breaking the Intel build since 15 September.
+# cryptography stopped publishing x86_64 macOS wheels at 49.0.0; the mirror
+# asked for 50.0.1, pip fell back to a Rust source build under Rosetta, and
+# maturin died on a Cargo lock-file version this machine's cargo cannot read.
+# The release script did not check, so it signed and notarized the previous
+# .app for a week.
+#
+# Before adding one, confirm the version actually resolves:
+#   arch -x86_64 .venv-x86/bin/pip download --no-deps --only-binary=:all: \
+#     -d /tmp/probe <name>==<version>
+X86_PINS=(
+  "cryptography==48.0.1"
+)
 
 echo "== 1/4  sanity =="
 if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
@@ -75,7 +99,16 @@ fi
   | grep -viE '^irb[-_]explorer==' \
   | grep -viE "$DENY_RE" \
   > "$LOCK"
+# Apply the Intel-only version holds over the mirrored versions.
+for pin in "${X86_PINS[@]}"; do
+  name="${pin%%==*}"
+  if grep -qiE "^${name}==" "$LOCK"; then
+    /usr/bin/sed -i '' -E "s/^${name}==.*/${pin}/I" "$LOCK"
+    echo "  held $pin (no x86_64 macOS wheel at the arm64 version)"
+  fi
+done
 echo "locked $(wc -l < "$LOCK" | tr -d ' ') packages (dropped: torch/torchvision/docling-parse)"
+
 
 # Prove pip is actually runnable BEFORE trusting anything it reports.
 #
@@ -96,6 +129,24 @@ fi
 
 arch -x86_64 "$VENV/bin/pip" install --upgrade "pip==26.2" \
   || { echo "ERROR: pip self-upgrade failed" >&2; exit 1; }
+# Prove the whole set is installable as WHEELS before installing any of it.
+#
+# Without this, the first package with no Intel wheel takes the build down
+# inside a compiler, thousands of lines deep, naming a Cargo error rather than
+# the dependency that moved. This names it, and it is the check that turns the
+# next occurrence into a one-line diagnosis instead of a week of silently
+# shipping an old build.
+echo "== 3a/4  verify every locked package has an x86_64 wheel =="
+if ! arch -x86_64 "$VENV/bin/pip" install --no-deps --only-binary=:all: \
+     --dry-run -r "$LOCK" > /tmp/x86-lock-check.txt 2>&1; then
+  echo "ERROR: the mirrored lock is not installable as wheels on x86_64." >&2
+  grep -iE "No matching distribution|Could not find" /tmp/x86-lock-check.txt >&2 \
+    || tail -20 /tmp/x86-lock-check.txt >&2
+  echo "Add the offending package to X86_PINS at the top of this script," >&2
+  echo "held at the newest version that still publishes an x86_64 macOS wheel." >&2
+  exit 1
+fi
+
 arch -x86_64 "$VENV/bin/pip" install --no-deps -r "$LOCK" \
   || { echo "ERROR: locked dependency install failed" >&2; exit 1; }
 # The de-id spaCy model is pinned by direct URL (not name==version), so it's not
