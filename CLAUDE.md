@@ -596,6 +596,25 @@ call, identical answers. In-process, which is the whole story while stages are
 BackgroundTasks in one uvicorn; at R8 this becomes a database claim, the way
 `run_progress.begin()` is.
 
+**Nothing that is merely an accident of how a submission was assembled may be
+in the prompt.** The hash is only as good as what goes into it, and twice now
+something with no bearing on the review has been in there. First the FILENAME,
+in every document header, so a rename re-asked the model (fixed 2026-09-13).
+Then the ORDER — `submission_text.py` concatenated documents by `created_at`,
+so the same protocol and consent form attached the other way round produced a
+different prompt, a different `input_hash` and a second set of model calls;
+found 2026-09-22 by diffing the prompts of two submissions built from the same
+files (identical length, identical token count, four reordered blocks, and the
+verdicts agreed — which is exactly why it had to be fixed rather than
+tolerated: the answers were the same and the product could not tell they would
+be). `_reading_order` now sorts on revision cycle, then document kind in the
+`DocumentKind` enum's own order, then **the de-identified text itself**.
+Deliberately not the id (a per-install uuid), the filename (not de-identified,
+and kept out of the prompt for that reason) or `created_at` (upload order
+again) — the tie-break has to be a fact about the documents, so that two
+installs holding the same consent form and assent assemble the same prompt.
+`tests/test_submission_text_identity.py` is where both live.
+
 A steered re-run needs none of this: the steer is in the prompt, so the hash
 differs already. Same for the `strict=True` retry each runner makes on a
 malformed response — a different rendering is a different key, which is why
@@ -1015,6 +1034,33 @@ nothing to fall back to, and the route's 503 carries a message that, when
 the headless browser is the cause, names the install step
 (`extractor._browser_msg`, which now believes Playwright's own "Executable
 doesn't exist" over the directory scan).
+
+**The browser ships inside the .app (2026-09-22).** It used to download on
+first use, which is a defensible trade for a setup-time feature and the wrong
+one on a machine somebody is being shown the product on — a fresh install
+answered "needs a headless browser" instead of extracting anything, and a
+Playwright bump moved the pinned revision so a machine that *had* downloaded
+one no longer had the right one. `scripts/stage_browser.sh` runs between
+PyInstaller and the smoke test (so the self-test can launch what it staged)
+and before signing (so the shell and its four dylibs are sealed with the
+bundle); `sign_app.sh` already gives every nested Mach-O executable the
+app's entitlements, which is what lets V8 allocate executable memory.
+
+Three things about it are deliberate. **Only `chrome-headless-shell` is
+staged** — since Playwright 1.49 a headless launch opens the shell, not full
+Chromium, and `render_page` never launches headed; that is `_LAUNCHED_BROWSER`
+in `browser_install.py`, it is what `browser_is_installed` requires, and if
+anything ever launches headed both it and the staging script have to change
+together. **The revision is read from the building venv's own `browsers.json`,
+never pinned in the script**, because the two builds resolve different
+Playwright versions (arm64 1.63 → build 1243, Intel held at 1.62 → 1234) and
+the cache is per-architecture, since the same revision number names different
+binaries. **The download path stays.** `resolve_browsers_path` is the one
+place that chooses: the bundled copy when it is the build this Playwright
+wants, the writable per-user directory otherwise — so the next Playwright
+bump degrades to the old behaviour instead of shipping a browser that cannot
+launch. `tests/branding/test_browser_is_bundled.py` is the joint between the
+three files that have to agree and do not import each other.
 
 Both pre-existing "vision succeeds" tests had been passing *through* that
 silent fallback: their stubs used a `client_factory=` kwarg the gateway no

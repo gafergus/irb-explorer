@@ -106,6 +106,16 @@ release_arch() {
   fi
   [ -d "$app" ] || { echo "[$label] ERROR: $app not produced" >&2; return 1; }
 
+  # Staged after PyInstaller and before the smoke test, so the self-test can
+  # LAUNCH the browser it just staged, and before signing, so the shell and
+  # its dylibs are sealed with the rest of the bundle. Re-staged even under
+  # REUSE_BUILD: it is a copy, it is cheap after the first download, and a
+  # reused .app carrying a browser from a different Playwright is exactly the
+  # mismatch this is here to prevent.
+  echo "[$label] 1b/6 stage branding browser"
+  local venv; [ "$arch" = arm64 ] && venv=".venv" || venv=".venv-x86"
+  APP_PATH="$app" VENV="$venv" ARCH="$arch" bash scripts/stage_browser.sh
+
   echo "[$label] 2/6 smoke-test (frozen, self-test)"
   rm -rf "/tmp/irb-smoke-$arch"
   # RUN FROM OUTSIDE THE REPO. This is not incidental.

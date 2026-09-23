@@ -106,3 +106,61 @@ def test_two_studies_with_the_same_documents_hash_identically() -> None:
 
     assert key(same_a) == key(same_b), "a rename must not re-ask the model"
     assert key(same_a) != key(different), "changed content must re-ask the model"
+
+
+def test_the_order_documents_were_uploaded_in_does_not_change_the_prompt() -> None:
+    """The same documents, attached in a different order, are the same study.
+
+    Found on the built 2026-09-21 bundle: `assemble_submission_text` ordered by
+    `created_at`, so uploading the protocol before the consent form and
+    uploading it after produced two different prompts for the same set of
+    documents -- different hash, cache miss, the model asked a second time. The
+    verdicts agreed, which is the point: the answers were the same and the
+    product could not tell they would be, so it paid to find out.
+
+    Upload order is an accident of how an analyst dragged files into a browser.
+    It is not a fact about the submission, and it must not be in the prompt --
+    the same reason the filename is not (see the module docstring).
+    """
+    forwards = seed_submission(
+        [
+            (DocumentKind.PROTOCOL, "p.pdf", "The protocol body."),
+            (DocumentKind.CONSENT, "c.pdf", "The consent body."),
+        ]
+    )
+    backwards = seed_submission(
+        [
+            (DocumentKind.CONSENT, "c.pdf", "The consent body."),
+            (DocumentKind.PROTOCOL, "p.pdf", "The protocol body."),
+        ]
+    )
+    assert _text(forwards) == _text(backwards), (
+        "the order files were attached in must not decide what the model is asked"
+    )
+
+
+def test_two_documents_of_one_kind_are_ordered_by_their_own_text() -> None:
+    """Within a kind there is no meaningful order, so the tie is broken on the
+    only thing that is a fact about the documents: the text the model reads.
+
+    Not the id (a per-install uuid), not the filename (not de-identified, and
+    already kept out of the prompt), not `created_at` (upload order). Two
+    installs holding the same adult consent and paediatric assent produce the
+    same prompt, whichever was attached first.
+    """
+    a = seed_submission(
+        [
+            (DocumentKind.CONSENT, "adult.pdf", "Adult consent body."),
+            (DocumentKind.CONSENT, "assent.pdf", "Assent body."),
+        ]
+    )
+    b = seed_submission(
+        [
+            (DocumentKind.CONSENT, "assent.pdf", "Assent body."),
+            (DocumentKind.CONSENT, "adult.pdf", "Adult consent body."),
+        ]
+    )
+    assert _text(a) == _text(b)
+    # And the "1 of 2" labels have to follow the same order, or the two studies
+    # agree on the bodies and disagree on which one is first.
+    assert _text(a).index("Adult consent body.") < _text(a).index("Assent body.")

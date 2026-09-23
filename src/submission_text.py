@@ -18,7 +18,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from db.models import DeidStatus, Document, Revision
+from db.models import DeidStatus, Document, DocumentKind, Revision
 from ingest.storage import read_text
 
 log = logging.getLogger(__name__)
@@ -32,6 +32,47 @@ MAX_SUBMISSION_TEXT_CHARS = 400_000
 #: `failed` and `running` because there is no redacted blob, and
 #: `needs_human_review` because the redaction is not trusted yet.
 READABLE_DEID_STATUS = DeidStatus.DONE.value
+
+
+#: Canonical reading order for document kinds, taken from the `DocumentKind`
+#: enum's own declaration order — application, then protocol, then consent, and
+#: so on down to `other`. A kind the enum does not name sorts after all of them
+#: by name, so an unrecognised value is still ordered deterministically.
+_KIND_ORDER: dict[str, int] = {
+    kind.value: i for i, kind in enumerate(DocumentKind)
+}
+
+
+def _reading_order(item: tuple[Document, str], cycles: dict[str, int]) -> tuple:
+    """Sort key for the documents in the assembled prompt.
+
+    **Upload order is not a fact about the submission.** Until 2026-09-22 this
+    module ordered by `created_at`, so the same protocol and consent form
+    attached in the other order produced a different prompt — a different
+    `input_hash`, a cache miss, and the model asked a second time about
+    documents it had already read. Found by diffing the prompts of two
+    submissions built from the same files: identical length, identical token
+    count, four reordered blocks. The verdicts agreed, which is exactly why it
+    had to be fixed rather than tolerated: the answers were the same and the
+    product could not tell they would be.
+
+    So the key is built only from things that are true of the documents
+    themselves:
+
+    * **Revision cycle**, so the originals are read before the PI's response to
+      them and each later cycle after the one it answers. Zero for a document
+      that arrived with the submission.
+    * **Kind**, in the enum's reading order.
+    * **The de-identified text**, which is the tie-break within a kind and
+      cycle. Deliberately not the id (a per-install uuid), the filename (not
+      de-identified, and kept out of the prompt for that reason) or
+      `created_at` (upload order again). Two installs holding the same adult
+      consent and paediatric assent assemble the same prompt.
+    """
+    doc, redacted_text = item
+    cycle = cycles.get(doc.revision_id or "", 0)
+    rank = _KIND_ORDER.get(doc.kind, len(_KIND_ORDER))
+    return (cycle, rank, doc.kind, redacted_text)
 
 
 def readable_document_kinds(session: Session, submission_id: str) -> list[str]:
@@ -82,6 +123,44 @@ def _revision_cycles(session: Session, documents: list[Document]) -> dict[str, i
     }
 
 
+def _read_deidentified(
+    documents: list[Document], submission_id: str
+) -> tuple[list[tuple[Document, str]], int]:
+    """`(document, redacted_text)` for each document whose blob could be read,
+    plus how many were skipped for having no blob to read.
+
+    Every blob is read BEFORE any of them is ordered, because the de-identified
+    text is part of the sort key — see `_reading_order`. Nothing goes to the
+    model until the whole set is in hand and in a fixed order.
+
+    A missing `deidentified_path` on a `done` document is a warning and a skip:
+    the row says the text exists and it does not, which is a state to notice
+    rather than a reason to refuse the whole submission. An unreadable blob is
+    the opposite — the text exists, we cannot read it, and assembling without
+    it would hand the model a submission quietly missing a document.
+    """
+    readable: list[tuple[Document, str]] = []
+    skipped_pathless = 0
+    for doc in documents:
+        if not doc.deidentified_path:
+            log.warning(
+                "document %s on submission %s has deid_status=done but no "
+                "deidentified_path — skipping",
+                doc.id,
+                submission_id,
+            )
+            skipped_pathless += 1
+            continue
+        try:
+            blob = json.loads(read_text(doc.deidentified_path))
+        except Exception as exc:
+            raise SubmissionTextError(
+                f"de-identified blob unreadable for document {doc.id}: {exc}"
+            ) from exc
+        readable.append((doc, blob["redacted_text"]))
+    return readable, skipped_pathless
+
+
 def assemble_submission_text(session: Session, submission_id: str) -> str:
     """Concatenate the de-identified text of every `deid_status == done`
     document on the submission, with document-kind headers.
@@ -100,35 +179,24 @@ def assemble_submission_text(session: Session, submission_id: str) -> str:
         # review could report a document as present while the model could not
         # see a word of it.
         .filter(Document.removed_at.is_(None))
-        .order_by(Document.created_at, Document.id)
         .all()
     )
-    # How many documents of each kind, so a header can say "1 of 2" only where
-    # there is a second one to distinguish it from.
-    kind_totals: dict[str, int] = {}
-    for doc in documents:
-        kind_totals[doc.kind] = kind_totals.get(doc.kind, 0) + 1
-    kind_seen: dict[str, int] = {}
     revision_cycles = _revision_cycles(session, documents)
 
+    readable, skipped_pathless = _read_deidentified(documents, submission_id)
+    readable.sort(key=lambda item: _reading_order(item, revision_cycles))
+
+    # How many documents of each kind, so a header says "1 of 2" only where
+    # there is a second one to distinguish it from. Counted over what is
+    # actually rendered, never over what was queried: a skipped pathless
+    # document must not make the one that WAS read say "1 of 2" alone.
+    kind_totals: dict[str, int] = {}
+    for doc, _ in readable:
+        kind_totals[doc.kind] = kind_totals.get(doc.kind, 0) + 1
+    kind_seen: dict[str, int] = {}
+
     parts: list[str] = []
-    skipped_pathless = 0
-    for doc in documents:
-        if not doc.deidentified_path:
-            log.warning(
-                "document %s on submission %s has deid_status=done but no "
-                "deidentified_path — skipping",
-                doc.id,
-                submission_id,
-            )
-            skipped_pathless += 1
-            continue
-        try:
-            blob = json.loads(read_text(doc.deidentified_path))
-        except Exception as exc:
-            raise SubmissionTextError(
-                f"de-identified blob unreadable for document {doc.id}: {exc}"
-            ) from exc
+    for doc, redacted_text in readable:
         # The KIND, never the filename.
         #
         # A filename is not de-identified anywhere -- it is whatever the
@@ -156,7 +224,7 @@ def assemble_submission_text(session: Session, submission_id: str) -> str:
         # response text hash differently per install.
         if doc.revision_id in revision_cycles:
             label = f"{label} — PI response, cycle {revision_cycles[doc.revision_id]}"
-        parts.append(f"=== {label} ===\n\n{blob['redacted_text']}")
+        parts.append(f"=== {label} ===\n\n{redacted_text}")
     if not parts:
         if skipped_pathless:
             # All deid_status=done docs were pathless — give a specific message.

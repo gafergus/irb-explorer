@@ -179,12 +179,20 @@ def configure_environment() -> Path:
     os.environ["SERVE_FRONTEND"] = "true"
     os.environ.setdefault("BRAND_ADMIN_ENABLED", "true")
     # Writable caches under the per-user data dir (never inside the bundle):
-    # Docling downloads its layout models to HF_HOME on first parse; the
-    # branding wizard downloads its headless browser here on first use.
+    # Docling downloads its layout models to HF_HOME on first parse.
     os.environ.setdefault("HF_HOME", str(data_dir / "hf-cache"))
     os.environ.setdefault("MLPACKS_DIR", str(data_dir / "ml-packs"))
+    # The branding browser ships INSIDE the bundle as of 2026-09-22, so this
+    # normally points at read-only bundle content. The writable per-user
+    # directory is the fallback, and it has to stay: a Playwright upgrade
+    # moves the pinned build, and a bundle staged against the old one leaves
+    # the wizard's download as the only way to get a browser that launches.
+    # `resolve_browsers_path` is the one place that decides between them.
+    from branding.browser_install import resolve_browsers_path
+
     os.environ.setdefault(
-        "PLAYWRIGHT_BROWSERS_PATH", str(data_dir / "playwright-browsers")
+        "PLAYWRIGHT_BROWSERS_PATH",
+        str(resolve_browsers_path(data_dir / "playwright-browsers")),
     )
 
     # Apply the SME's stored choice: a saved Anthropic key enables the LLM
@@ -387,6 +395,39 @@ def _selftest_checks(port: int) -> list[str]:
             print(f"SELFTEST de-identification ok ({len(result.spans)} spans)", flush=True)
     except Exception as exc:  # noqa: BLE001 -- any failure here is the finding
         failures.append(f"de-identification raised {type(exc).__name__}: {exc}")
+
+    # The branding browser, in the frozen bundle, by launching it.
+    #
+    # A directory check is what `browser_is_installed` does and it is not
+    # enough here: `ditto` preserving the executable bit, the signature the
+    # next build step applies, and the entitlements that let V8 allocate
+    # executable memory are all things that can be wrong while the files are
+    # all present. The 2026-09-21 build shipped with no browser at all and the
+    # wizard answered "needs a headless browser" on a demonstration machine.
+    #
+    # Local, free, about a second. Nothing is fetched and no page is loaded.
+    if getattr(sys, "frozen", False):
+        try:
+            from branding.browser_install import bundled_browsers_dir
+            from playwright.sync_api import sync_playwright
+
+            staged = bundled_browsers_dir()
+            if staged is None:
+                failures.append(
+                    "no bundled branding browser for this Playwright build — "
+                    "scripts/stage_browser.sh did not run, or staged the wrong "
+                    "revision"
+                )
+            else:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    browser.close()
+                print(f"SELFTEST branding browser ok ({staged.name})", flush=True)
+        except Exception as exc:  # noqa: BLE001 -- any failure here is the finding
+            failures.append(
+                f"the bundled branding browser did not launch: "
+                f"{type(exc).__name__}: {exc}"
+            )
 
     code = status_of("/api/studies", "POST")
     if code == 405:

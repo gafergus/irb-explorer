@@ -1,11 +1,23 @@
-"""Fetch the headless browser the branding wizard needs, on first use.
+"""Find the headless browser the branding wizard needs, and fetch it if absent.
 
-The desktop app bundles Playwright's Python package and its node driver, but
-NOT a browser binary — Chromium is ~92 MB compressed and would roughly double
-the .dmg for a feature most installations use once, during setup.
-``desktop/main.py`` has always pointed ``PLAYWRIGHT_BROWSERS_PATH`` at a
-writable per-user directory with the comment "the branding wizard downloads
-its headless browser here on first use". Nothing did. This is that.
+**The browser ships inside the .app as of 2026-09-22, and this is the fallback
+for when the bundled one is not the right build.** It did not always: Chromium
+is ~90 MB compressed and bundling it for a feature most installations use once
+during setup looked like the wrong trade. It was the wrong trade in the other
+direction. A fresh install answered "needs a headless browser" instead of
+extracting anything, and a Playwright bump moved the pinned revision so that
+even a machine which had downloaded a browser no longer had the right one —
+reported both ways, the second time on a demonstration machine.
+
+So `scripts/stage_browser.sh` stages `chrome-headless-shell` into the bundle at
+build time and `resolve_browsers_path` points Playwright at it. The download
+below stays, because a future Playwright upgrade will move the pin again and a
+bundle staged against the old build is a browser this package cannot launch;
+`bundled_browsers_dir` returns None there and the wizard can still fetch one
+into a writable directory. ``desktop/main.py`` had always pointed
+``PLAYWRIGHT_BROWSERS_PATH`` at that directory with the comment "the branding
+wizard downloads its headless browser here on first use". Nothing did. This is
+that, and now it is rarely needed.
 
 **Why the wizard could not simply say "run `playwright install chromium`".**
 That is the message it used to show, and it was unactionable: the analyst
@@ -34,9 +46,23 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-#: Chromium's headless shell is what `chromium.launch()` uses and is roughly
-#: half the size of full Chromium. `render_page` never needs a headed browser.
+#: What to ASK the driver to install. `chromium` fetches full Chromium and the
+#: headless shell together, which is the safe thing to request over a network
+#: we do not control.
 _BROWSER = "chromium"
+
+#: What `pw.chromium.launch()` actually opens, and therefore the only build
+#: whose absence stops branding working. Since Playwright 1.49 a headless
+#: launch runs the separate headless shell, not full Chromium; `render_page`
+#: never launches headed, so full Chromium is never opened. Verified by
+#: launching against a browsers directory holding only this build.
+#:
+#: This is what the bundled copy contains and what `browser_is_installed`
+#: requires. **If anything ever launches headed** — `channel="chromium"`, a
+#: screenshot needing the full renderer — full Chromium becomes load-bearing
+#: again and both this constant and what the build stages have to change
+#: together, or the feature fails only in the packaged app.
+_LAUNCHED_BROWSER = "chromium-headless-shell"
 
 #: Generous: this is a ~92 MB download over an unknown connection, and the
 #: alternative to waiting is a feature that does not work.
@@ -78,7 +104,7 @@ def _expected_browser_dirs() -> set[str] | None:
     dirs = {
         f"{entry['name'].replace('-', '_')}-{entry['revision']}"
         for entry in data.get("browsers", [])
-        if entry.get("installByDefault") and str(entry.get("name", "")).startswith(_BROWSER)
+        if entry.get("installByDefault") and entry.get("name") == _LAUNCHED_BROWSER
     }
     return dirs or None
 
@@ -106,6 +132,57 @@ def browser_is_installed() -> bool:
     if expected is not None:
         return expected <= present
     return any(name.startswith("chromium") for name in present)
+
+
+#: Where the build stages the headless shell inside the .app, relative to the
+#: resource root. Read-only: it is inside a signed bundle.
+BUNDLED_BROWSERS_SUBDIR = "ms-playwright"
+
+
+def bundled_browsers_dir() -> Path | None:
+    """The browser directory shipped inside the app, if it holds the right build.
+
+    Returns None — meaning "fall back to the writable per-user directory and
+    let the wizard download" — when there is no bundled copy, or when the
+    bundled build is not the one this Playwright wants. That second case is
+    the one worth stating: a Playwright upgrade moves the pinned revision, and
+    a bundle staged against the old one is not a browser this package can
+    launch. Pointing at it anyway would produce a launch failure the wizard
+    could not fix, because the bundle is read-only and the download would have
+    nowhere to go.
+    """
+    from resources import resource_root
+
+    root = resource_root() / BUNDLED_BROWSERS_SUBDIR
+    if not root.is_dir():
+        return None
+    expected = _expected_browser_dirs()
+    if not expected:
+        return None
+    present = {child.name for child in root.iterdir() if child.is_dir()}
+    return root if expected <= present else None
+
+
+def resolve_browsers_path(writable_fallback: Path) -> Path:
+    """Where to point ``PLAYWRIGHT_BROWSERS_PATH``.
+
+    The bundled copy when it is usable, the writable per-user directory
+    otherwise. One function, because the two halves have to agree: whichever
+    directory Playwright is told to search is the one
+    ``browser_is_installed()`` reports on and the one ``install_browser()``
+    would write into, and a build that searched one and downloaded into
+    another would offer a download that changed nothing.
+
+    Until 2026-09-22 nothing was bundled and this was always the fallback. The
+    branding wizard then needed a ~90 MB download before it worked once, which
+    on a demonstration machine is a feature that looks broken — the reported
+    symptom was "needs a headless browser" on a freshly installed build.
+    """
+    bundled = bundled_browsers_dir()
+    if bundled is not None:
+        log.info("using the bundled branding browser at %s", bundled)
+        return bundled
+    return writable_fallback
 
 
 def _driver_command() -> list[str] | None:
@@ -197,6 +274,8 @@ def install_hint() -> str:
 
 __all__ = [
     "InstallResult",
+    "bundled_browsers_dir",
+    "resolve_browsers_path",
     "browser_is_installed",
     "browsers_dir",
     "install_browser",

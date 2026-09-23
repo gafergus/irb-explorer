@@ -85,7 +85,7 @@ def test_the_pin_is_read_from_the_driver_not_hardcoded():
     """
     expected = browser_install._expected_browser_dirs()
     assert expected is not None, "the bundled driver ships browsers.json"
-    assert any(name.startswith("chromium-") for name in expected)
+    assert any(name.startswith("chromium_headless_shell-") for name in expected)
 
     import playwright
 
@@ -97,8 +97,27 @@ def test_the_pin_is_read_from_the_driver_not_hardcoded():
     revisions = {
         entry["revision"]
         for entry in manifest["browsers"]
-        if entry["name"] == "chromium"
+        if entry["name"] == "chromium-headless-shell"
     }
-    assert expected == {
-        f"chromium-{rev}" for rev in revisions
-    } | {f"chromium_headless_shell-{rev}" for rev in revisions}
+    assert expected == {f"chromium_headless_shell-{rev}" for rev in revisions}
+
+
+def test_only_the_build_that_is_launched_is_required() -> None:
+    """Full Chromium being absent is not a missing browser.
+
+    `pw.chromium.launch()` opens the headless shell — Playwright has shipped
+    them as separate downloads since 1.49 and `render_page` never launches
+    headed. Requiring full Chromium too would push a demonstration machine
+    through a download for a binary nothing opens, and — since 2026-09-22,
+    when the shell started shipping inside the .app — would report the
+    bundled browser as missing.
+
+    Verified against a real browsers directory holding only the shell: the
+    launch succeeds. If that ever stops being true, this test is where the
+    answer changes, not `browser_is_installed`.
+    """
+    expected = browser_install._expected_browser_dirs()
+    assert expected is not None
+    assert not any(
+        name.startswith("chromium-") for name in expected
+    ), f"full Chromium is not launched and must not be required: {expected}"
