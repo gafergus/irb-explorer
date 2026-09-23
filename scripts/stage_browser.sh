@@ -39,12 +39,24 @@ ARCH="${ARCH:-$(uname -m)}"
 # is x86_64 and its python will not start otherwise.
 run() { if [ "$ARCH" = x86_64 ]; then arch -x86_64 "$@"; else "$@"; fi; }
 
+#
+# The override is set for the Intel build ONLY. Playwright's host-platform
+# tokens are OS-versioned — `mac26-arm64`, `mac26` — and the bare `mac-arm64`
+# it also knows is a legacy value its download table no longer carries
+# ("Playwright does not support chromium-headless-shell on mac-arm64"). On
+# arm64 the driver computes the right token by itself and is left to; on
+# x86_64 the same token minus the arch suffix is what an Intel Mac reports.
 case "$ARCH" in
-  arm64)  host_platform="mac-arm64"; want="chrome-headless-shell-mac-arm64" ;;
-  x86_64) host_platform="mac-x64";   want="chrome-headless-shell-mac-x64" ;;
+  arm64)
+    want="chrome-headless-shell-mac-arm64"
+    ;;
+  x86_64)
+    want="chrome-headless-shell-mac-x64"
+    export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="mac$(sw_vers -productVersion | cut -d. -f1)"
+    echo "[browser] host platform override: $PLAYWRIGHT_HOST_PLATFORM_OVERRIDE"
+    ;;
   *) echo "[browser] ERROR: unsupported arch $ARCH" >&2; exit 1 ;;
 esac
-export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$host_platform"
 
 revision="$(run "$VENV/bin/python" - <<'PY'
 import json, pathlib, playwright, sys
@@ -87,16 +99,61 @@ file "$cache/$dir_name/$want/chrome-headless-shell" | grep -q "$ARCH" || {
   exit 1
 }
 
-# Into Frameworks, which is `_MEIPASS` and therefore what `resource_root()`
-# returns; `Contents/Resources` is PyInstaller's symlink farm onto it. `ditto`
-# rather than `cp -R` because it preserves the executable bit — without it
-# `chrome-headless-shell` arrives unrunnable and the failure looks like a
-# missing browser.
+# Staged as an ARCHIVE, not as a directory tree, and this is not a size
+# optimisation — it is the only layout that signs.
+#
+# `codesign` treats a directory inside a bundle that contains Mach-O binaries
+# as nested code, and nested code has to be a proper bundle: a .framework, a
+# .app, a dylib. Chrome's headless shell is none of those, it is a loose
+# directory of one executable, four dylibs and a dozen data files. Sealing the
+# app over it fails on whichever plain file codesign reaches first:
+#
+#     dist/VIA.app/Contents/MacOS/VIA: code object is not signed at all
+#     In subcomponent: .../chrome-headless-shell-mac-arm64/headless_lib_data.pak
+#
+# Signing the Mach-O files individually does not help; the enclosing directory
+# is still not a code object anything can express. Electron solves this by
+# shipping Chromium AS a framework, which is not a shape Playwright's download
+# comes in.
+#
+# A zip is inert data. It seals as an ordinary resource, notarizes without
+# comment, and halves what the .dmg carries. `ensure_browser_from_bundle()`
+# expands it into the writable per-user directory on first run — once, in a
+# few seconds, with nothing fetched.
+#
+# `ditto -c -k --sequesterRsrc --keepParent` because the executable bit has to
+# survive the round trip. Without it `chrome-headless-shell` arrives unrunnable
+# and the failure reads as a missing browser.
+#
+# Into `Contents/Resources`, symlinked from `Contents/Frameworks` — which is
+# not a detail, it is the layout Apple enforces and the one PyInstaller
+# already follows for every data tree it bundles (`corpus`, `alembic`,
+# `frontend/dist` are all real directories under Resources with a symlink in
+# Frameworks; only Mach-O code is real in Frameworks). Data placed directly
+# in Frameworks is treated as nested code that must carry its own signature,
+# and codesign refuses the whole bundle over it:
+#
+#     dist/VIA.app/Contents/MacOS/VIA: code object is not signed at all
+#     In subcomponent: .../ms-playwright/chromium_headless_shell-1243.zip
+#
+# `resource_root()` returns `_MEIPASS`, which IS `Contents/Frameworks`, so it
+# reaches the archive through the symlink and nothing in the app has to know
+# any of this.
+res="$APP/Contents/Resources/ms-playwright"
 dest="$APP/Contents/Frameworks/ms-playwright"
-rm -rf "$dest"
-mkdir -p "$dest"
-ditto "$cache/$dir_name" "$dest/$dir_name"
-[ -x "$dest/$dir_name/$want/chrome-headless-shell" ] || {
-  echo "[browser] ERROR: staged shell is not executable" >&2; exit 1; }
+rm -rf "$res" "$dest"
+mkdir -p "$res"
+ditto -c -k --sequesterRsrc --keepParent "$cache/$dir_name" "$res/$dir_name.zip"
+ln -sfn "../Resources/ms-playwright" "$dest"
 
-echo "[browser] staged $dir_name ($(du -sh "$dest" | cut -f1)) into $dest"
+# Prove the round trip here, where the build can still fail, rather than on a
+# customer's machine. An archive that expands without the executable bit is
+# indistinguishable from a working one until something tries to launch it.
+probe="$(mktemp -d)"
+ditto -x -k "$res/$dir_name.zip" "$probe"
+[ -x "$probe/$dir_name/$want/chrome-headless-shell" ] || {
+  echo "[browser] ERROR: the staged archive expands without an executable shell" >&2
+  rm -rf "$probe"; exit 1; }
+rm -rf "$probe"
+
+echo "[browser] staged $dir_name.zip ($(du -sh "$res/$dir_name.zip" | cut -f1)) into $res"

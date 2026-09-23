@@ -68,6 +68,10 @@ _LAUNCHED_BROWSER = "chromium-headless-shell"
 #: alternative to waiting is a feature that does not work.
 _INSTALL_TIMEOUT_S = 600
 
+#: Expanding ~195 MB from a local archive. Seconds on any machine; the timeout
+#: is here so a wedged `ditto` cannot hang the wizard forever.
+_EXPAND_TIMEOUT_S = 180
+
 
 @dataclass(frozen=True, slots=True)
 class InstallResult:
@@ -139,50 +143,80 @@ def browser_is_installed() -> bool:
 BUNDLED_BROWSERS_SUBDIR = "ms-playwright"
 
 
-def bundled_browsers_dir() -> Path | None:
-    """The browser directory shipped inside the app, if it holds the right build.
+def bundled_archive() -> Path | None:
+    """The staged browser archive inside the app, if it is the right build.
 
-    Returns None — meaning "fall back to the writable per-user directory and
-    let the wizard download" — when there is no bundled copy, or when the
-    bundled build is not the one this Playwright wants. That second case is
-    the one worth stating: a Playwright upgrade moves the pinned revision, and
-    a bundle staged against the old one is not a browser this package can
-    launch. Pointing at it anyway would produce a launch failure the wizard
-    could not fix, because the bundle is read-only and the download would have
-    nowhere to go.
+    Returns None — meaning "there is nothing bundled for this Playwright, fall
+    back to downloading" — when no archive is staged, or when the staged one
+    is not the build this Playwright wants. That second case is the one worth
+    stating: a Playwright upgrade moves the pinned revision, and a bundle
+    staged against the old one holds a browser this package cannot launch.
+
+    The browser ships as an ARCHIVE rather than a directory because `codesign`
+    will not seal a loose directory of Mach-O binaries inside a bundle —
+    nested code has to be a framework, an app or a dylib, and Chrome's
+    headless shell is a directory of one executable, four dylibs and a dozen
+    data files. See `scripts/stage_browser.sh`.
     """
     from resources import resource_root
 
     root = resource_root() / BUNDLED_BROWSERS_SUBDIR
-    if not root.is_dir():
-        return None
     expected = _expected_browser_dirs()
-    if not expected:
+    if not root.is_dir() or not expected:
         return None
-    present = {child.name for child in root.iterdir() if child.is_dir()}
-    return root if expected <= present else None
+    for name in expected:
+        archive = root / f"{name}.zip"
+        if archive.is_file():
+            return archive
+    return None
 
 
-def resolve_browsers_path(writable_fallback: Path) -> Path:
-    """Where to point ``PLAYWRIGHT_BROWSERS_PATH``.
+def ensure_browser_from_bundle() -> InstallResult | None:
+    """Expand the staged archive into the browsers directory, once.
 
-    The bundled copy when it is usable, the writable per-user directory
-    otherwise. One function, because the two halves have to agree: whichever
-    directory Playwright is told to search is the one
-    ``browser_is_installed()`` reports on and the one ``install_browser()``
-    would write into, and a build that searched one and downloaded into
-    another would offer a download that changed nothing.
+    Returns None when there is nothing staged for this Playwright — the caller
+    then falls through to the network. Idempotent: a browsers directory that
+    already holds the right build is left alone, so this is safe to call on
+    every launch.
 
-    Until 2026-09-22 nothing was bundled and this was always the fallback. The
-    branding wizard then needed a ~90 MB download before it worked once, which
-    on a demonstration machine is a feature that looks broken — the reported
-    symptom was "needs a headless browser" on a freshly installed build.
+    Expanded rather than launched in place because the destination has to be
+    WRITABLE. Playwright writes its own validation markers beside the binary,
+    and the bundle is read-only and signed.
+
+    `ditto -x -k` rather than `zipfile`, because the executable bit has to
+    survive: Python's `ZipFile.extractall` drops permissions, and a shell
+    without `+x` fails in a way that reads as a missing browser.
     """
-    bundled = bundled_browsers_dir()
-    if bundled is not None:
-        log.info("using the bundled branding browser at %s", bundled)
-        return bundled
-    return writable_fallback
+    if browser_is_installed():
+        return InstallResult(True, "The headless browser is already installed.")
+    archive = bundled_archive()
+    if archive is None:
+        return None
+
+    target = browsers_dir()
+    target.mkdir(parents=True, exist_ok=True)
+    log.info("expanding the bundled branding browser into %s", target)
+    try:
+        proc = subprocess.run(
+            ["/usr/bin/ditto", "-x", "-k", str(archive), str(target)],
+            capture_output=True,
+            text=True,
+            timeout=_EXPAND_TIMEOUT_S,
+        )
+    except Exception as exc:  # noqa: BLE001 - ditto missing or killed
+        return InstallResult(False, f"The bundled browser could not be expanded: {exc}")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip() or f"exit {proc.returncode}"
+        return InstallResult(False, f"The bundled browser could not be expanded: {detail}")
+    if not browser_is_installed():
+        # Staged the wrong build, or expanded somewhere unexpected. Saying so
+        # is better than falling through to a download that would succeed and
+        # hide that the bundle is wrong.
+        return InstallResult(
+            False,
+            f"The bundled browser expanded but no usable build is present in {target}.",
+        )
+    return InstallResult(True, "The headless browser is ready.")
 
 
 def _driver_command() -> list[str] | None:
@@ -206,6 +240,14 @@ def install_browser(*, timeout_s: int = _INSTALL_TIMEOUT_S) -> InstallResult:
     """
     if browser_is_installed():
         return InstallResult(True, "The headless browser is already installed.")
+
+    # The bundled archive first. Same button, same one-time setup, except it
+    # takes seconds and needs no network — and an institution whose analysts
+    # cannot reach cdn.playwright.dev now has a branding wizard that works.
+    # Only a bundle staged for a DIFFERENT Playwright build falls through.
+    from_bundle = ensure_browser_from_bundle()
+    if from_bundle is not None:
+        return from_bundle
 
     command = _driver_command()
     if command is None:
@@ -260,6 +302,13 @@ def install_hint() -> str:
     developer instruction is the actionable one.
     """
     if getattr(sys, "frozen", False):
+        if bundled_archive() is not None:
+            return (
+                "Branding extraction needs a headless browser, which has not "
+                "been set up yet. Use “Download browser” in the branding "
+                "wizard — it ships inside the app, so this takes a few seconds "
+                "and needs no network."
+            )
         return (
             "Branding extraction needs a headless browser, which is not "
             "installed yet. Use “Download browser” in the branding wizard — "
@@ -274,8 +323,8 @@ def install_hint() -> str:
 
 __all__ = [
     "InstallResult",
-    "bundled_browsers_dir",
-    "resolve_browsers_path",
+    "bundled_archive",
+    "ensure_browser_from_bundle",
     "browser_is_installed",
     "browsers_dir",
     "install_browser",

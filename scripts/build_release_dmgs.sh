@@ -175,7 +175,12 @@ release_arch() {
 
   if [ -z "${SKIP_SIGN:-}" ]; then
     echo "[$label] 3/6 codesign (inside-out)"
-    APP_PATH="$app" bash scripts/sign_app.sh >/dev/null
+    # Checked, because it has failed silently twice. `sign_app.sh` runs under
+    # `set -e` and dies partway on a codesign error, leaving the bundle
+    # ad-hoc signed — which builds a .dmg, uploads, and comes back from Apple
+    # as "the signature of the binary is invalid" forty minutes later.
+    APP_PATH="$app" bash scripts/sign_app.sh >/dev/null \
+      || { echo "[$label] ERROR: sign_app.sh failed" >&2; return 1; }
   else
     echo "[$label] 3/6 codesign SKIPPED (SKIP_SIGN)"
   fi

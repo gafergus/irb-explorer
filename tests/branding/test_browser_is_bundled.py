@@ -40,9 +40,31 @@ def test_the_build_stages_the_browser_the_code_launches() -> None:
 def test_the_staged_directory_is_where_the_app_looks() -> None:
     """`resource_root()/ms-playwright`, said in both places."""
     assert (
-        f'ms-playwright"' in STAGE.read_text()
-    ), "stage_browser.sh must stage into the directory bundled_browsers_dir reads"
+        'ms-playwright"' in STAGE.read_text()
+    ), "stage_browser.sh must stage into the directory bundled_archive reads"
     assert browser_install.BUNDLED_BROWSERS_SUBDIR == "ms-playwright"
+
+
+def test_the_browser_is_staged_as_an_archive_not_a_tree() -> None:
+    """`codesign` will not seal a loose directory of Mach-O binaries inside a
+    bundle — nested code has to be a framework, an app or a dylib, and Chrome's
+    headless shell is none of those. Staged as a tree, signing failed on
+    whichever plain file codesign reached first and the .app went to Apple
+    ad-hoc signed. A zip is inert data: it seals as an ordinary resource.
+
+    `ditto` on both ends, never `zipfile`, because Python's `extractall` drops
+    the executable bit and a shell without `+x` fails as a missing browser.
+    """
+    import inspect
+
+    script = STAGE.read_text()
+    assert "ditto -c -k" in script, "the archive must be built with ditto"
+    assert '.zip"' in script, "the browser must be staged as an archive"
+
+    body = inspect.getsource(browser_install.ensure_browser_from_bundle)
+    body = body.split('"""')[-1]  # the code, not the docstring explaining it
+    assert "/usr/bin/ditto" in body, "expansion must shell out to ditto"
+    assert "zipfile" not in body, "ZipFile.extractall drops the executable bit"
 
 
 def test_the_release_script_runs_the_staging_step() -> None:
@@ -90,16 +112,22 @@ def test_the_download_path_survives_bundling() -> None:
     """The wizard's download must keep working.
 
     A Playwright upgrade moves the pinned build, and a bundle staged against
-    the old one holds a browser this package cannot launch. `bundled_
-    browsers_dir` returns None there, so the app falls back to the writable
-    per-user directory and the wizard can still fetch one. Removing that
-    fallback would make every Playwright bump a broken release.
+    the old one holds a browser this package cannot launch. `bundled_archive`
+    returns None there and `ensure_browser_from_bundle` returns None rather
+    than a failure, so `install_browser` falls through to the network exactly
+    as it did before. Removing that fallback would make every Playwright bump
+    a broken release.
     """
-    fallback = Path("/tmp/via-writable-browsers")
-    assert browser_install.resolve_browsers_path(fallback) in {
-        fallback,
-        browser_install.bundled_browsers_dir(),
-    }
-    # Unfrozen, there is no bundle, so it must be the fallback.
-    assert browser_install.bundled_browsers_dir() is None
-    assert browser_install.resolve_browsers_path(fallback) == fallback
+    import inspect
+
+    source = inspect.getsource(browser_install.install_browser)
+    assert "ensure_browser_from_bundle" in source, "the bundle is tried first"
+    assert "_driver_command" in source, "and the download is still reachable"
+    # Unfrozen there is no bundle at all, so both report nothing staged.
+    assert browser_install.bundled_archive() is None
+    assert browser_install.ensure_browser_from_bundle() in (
+        None,
+        browser_install.InstallResult(
+            True, "The headless browser is already installed."
+        ),
+    )

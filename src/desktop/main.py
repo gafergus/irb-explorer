@@ -17,12 +17,15 @@ Run with ``--reset-admin`` to clear the local admin account and all sessions
 
 from __future__ import annotations
 
+import logging
 import os
 import socket
 import sys
 import threading
 import time
 import urllib.request
+
+log = logging.getLogger(__name__)
 from pathlib import Path
 
 from data_dir import CURRENT_DATA_DIR_NAME, resolve_data_dir
@@ -182,17 +185,13 @@ def configure_environment() -> Path:
     # Docling downloads its layout models to HF_HOME on first parse.
     os.environ.setdefault("HF_HOME", str(data_dir / "hf-cache"))
     os.environ.setdefault("MLPACKS_DIR", str(data_dir / "ml-packs"))
-    # The branding browser ships INSIDE the bundle as of 2026-09-22, so this
-    # normally points at read-only bundle content. The writable per-user
-    # directory is the fallback, and it has to stay: a Playwright upgrade
-    # moves the pinned build, and a bundle staged against the old one leaves
-    # the wizard's download as the only way to get a browser that launches.
-    # `resolve_browsers_path` is the one place that decides between them.
-    from branding.browser_install import resolve_browsers_path
-
+    # The branding browser ships inside the bundle as of 2026-09-22, but it
+    # still LIVES here: it is staged as an archive (codesign will not seal a
+    # loose directory of Mach-O binaries) and expanded into this writable
+    # directory on first run, because Playwright writes validation markers
+    # beside the binary and the bundle is read-only and signed.
     os.environ.setdefault(
-        "PLAYWRIGHT_BROWSERS_PATH",
-        str(resolve_browsers_path(data_dir / "playwright-browsers")),
+        "PLAYWRIGHT_BROWSERS_PATH", str(data_dir / "playwright-browsers")
     )
 
     # Apply the SME's stored choice: a saved Anthropic key enables the LLM
@@ -272,7 +271,38 @@ def _start_server(port: int):
     server.install_signal_handlers = lambda: None  # not on main thread
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
+    _expand_branding_browser_in_background()
     return server
+
+
+def _expand_branding_browser_in_background() -> None:
+    """Unpack the staged headless browser while the window is opening.
+
+    The archive has to be expanded into a writable directory before branding
+    can launch it, and doing that lazily would put a ten-second pause in front
+    of whoever first opens the wizard — which is how the feature came to look
+    broken in the first place. Doing it on the main thread would put the same
+    pause in front of the window.
+
+    Idempotent and quiet: a browsers directory that already holds the right
+    build returns immediately, and a failure is a log line, never a startup
+    error. The wizard's own button still calls the same function, so a machine
+    where this could not run has a way to try again and a message saying why.
+    """
+
+    def run() -> None:
+        try:
+            from branding.browser_install import ensure_browser_from_bundle
+
+            result = ensure_browser_from_bundle()
+            if result is None:
+                log.info("no branding browser staged for this Playwright build")
+            elif not result.ok:
+                log.warning("branding browser not ready: %s", result.detail)
+        except Exception:  # noqa: BLE001 - never let this affect startup
+            log.warning("could not prepare the branding browser", exc_info=True)
+
+    threading.Thread(target=run, daemon=True, name="branding-browser").start()
 
 
 def _reset_admin(data_dir: Path) -> int:
@@ -408,25 +438,32 @@ def _selftest_checks(port: int) -> list[str]:
     # Local, free, about a second. Nothing is fetched and no page is loaded.
     if getattr(sys, "frozen", False):
         try:
-            from branding.browser_install import bundled_browsers_dir
+            from branding.browser_install import (
+                bundled_archive,
+                ensure_browser_from_bundle,
+            )
             from playwright.sync_api import sync_playwright
 
-            staged = bundled_browsers_dir()
-            if staged is None:
+            archive = bundled_archive()
+            if archive is None:
                 failures.append(
-                    "no bundled branding browser for this Playwright build — "
+                    "no branding browser is staged for this Playwright build — "
                     "scripts/stage_browser.sh did not run, or staged the wrong "
                     "revision"
                 )
             else:
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch()
-                    browser.close()
-                builds = sorted(d.name for d in staged.iterdir() if d.is_dir())
-                print(
-                    f"SELFTEST branding browser ok ({', '.join(builds)})",
-                    flush=True,
-                )
+                expanded = ensure_browser_from_bundle()
+                if expanded is None or not expanded.ok:
+                    failures.append(
+                        "the staged branding browser did not expand: "
+                        f"{expanded.detail if expanded else 'nothing staged'}"
+                    )
+                else:
+                    with sync_playwright() as pw:
+                        pw.chromium.launch().close()
+                    print(
+                        f"SELFTEST branding browser ok ({archive.stem})", flush=True
+                    )
         except Exception as exc:  # noqa: BLE001 -- any failure here is the finding
             failures.append(
                 f"the bundled branding browser did not launch: "

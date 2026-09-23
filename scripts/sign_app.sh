@@ -35,14 +35,33 @@ find "$APP/Contents" -type f \( -name "*.dylib" -o -name "*.so" \) -print0 \
 #
 # which surfaced to the analyst as "install a working browser". Nothing was
 # wrong with the browser; node could not start to look for one.
+#
+# `-path` EXCLUDES the bundle's own main executable, and that is not tidiness.
+# Handing `codesign` a path of the form `Foo.app/Contents/MacOS/Foo` does not
+# sign one file — it signs THE BUNDLE, which requires every nested code object
+# to be signed already. Doing that here, before the loop has finished, seals
+# the app against a half-signed tree; the main executable is step 3's job,
+# after everything below it.
+#
+# It was always wrong and it always passed, because `find` happened to reach
+# the only other nested executable (`node`) first. Staging the headless
+# browser added five more Mach-O files and the ordering luck ran out:
+#
+#     dist/VIA.app/Contents/MacOS/VIA: code object is not signed at all
+#     In subcomponent: .../chrome-headless-shell-mac-arm64/v8_context_snapshot.arm64.bin
+#
+# `set -e` then killed the script mid-pass, the release script did not check,
+# and an ad-hoc-signed .app went to Apple and came back Invalid.
 echo "signing nested Mach-O executables (with entitlements)…"
-find "$APP/Contents" -type f -perm +111 ! -name "*.dylib" ! -name "*.so" -print0 \
+find "$APP/Contents" -type f -perm +111 ! -name "*.dylib" ! -name "*.so" \
+     ! -path "$APP/Contents/MacOS/*" -print0 \
   | while IFS= read -r -d '' f; do
       if file "$f" | grep -q "Mach-O"; then
         codesign --force --timestamp --options runtime \
-          --entitlements "$ENT" -s "$ID" "$f"
+          --entitlements "$ENT" -s "$ID" "$f" \
+          || { echo "FAILED to sign nested executable: $f" >&2; exit 1; }
       fi
-    done
+    done || exit 1
 
 echo "signing main executable + bundle (with entitlements)…"
 codesign --force --timestamp --options runtime --entitlements "$ENT" -s "$ID" \
