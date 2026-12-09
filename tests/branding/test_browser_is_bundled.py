@@ -98,11 +98,14 @@ def test_each_architecture_stages_from_its_own_venv() -> None:
 def test_the_revision_is_read_from_the_venv_not_pinned_in_the_script() -> None:
     """Same rule as `_expected_browser_dirs`: a constant in our source drifts
     silently on the next Playwright upgrade, and the symptom is a browser that
-    is present and cannot be launched."""
-    script = STAGE.read_text()
-    assert "browsers.json" in script
+    is present and cannot be launched.
+
+    Only code counts. The script's comments quote Apple's notarization and
+    codesign output verbatim, and those name the build that was rejected."""
+    code = "\n".join(line for line in STAGE.read_text().splitlines() if not line.lstrip().startswith("#"))
+    assert "browsers.json" in code
     for stale in ("1243", "1234"):
-        assert f"chromium_headless_shell-{stale}" not in script, (
+        assert f"chromium_headless_shell-{stale}" not in code, (
             f"revision {stale} is pinned in stage_browser.sh; read it from the "
             "building venv's browsers.json instead"
         )
