@@ -70,7 +70,7 @@ UI from the confirmed kit.
 | **Head-to-head evals** (Wave 5) | Measured comparison vs raw Claude / raw ChatGPT, replay-by-default | ✅ shipped |
 | **Console redesign** (Wave F) | Token layer, dark mode, splash + sign-in, citation margin rule, type scale | ✅ shipped |
 
-**1303 Python tests passing** and **41 frontend tests**. One test skips
+**2632 Python tests** and **41 frontend tests**. One test skips
 by design: the head-to-head eval has no recorded competitor responses,
 and nothing in this repo fabricates what another vendor's model said —
 run `--mode=record` with real API keys to produce them. The suite runs
@@ -181,7 +181,7 @@ BRAND_ADMIN_ENABLED=true make dev
 Run tests:
 
 ```bash
-make test                                     # backend on SQLite (1304 tests)
+make test                                     # backend on SQLite (2632 tests)
 make test-pg-docker                           # same suite on Postgres (starts a container)
 make test-both                                # both backends, sequentially
 cd frontend && npm run typecheck              # frontend types
@@ -518,7 +518,7 @@ alembic/              DB migrations (0001 init → 0023_example_sets). Recent:
                       0018_audit_chain, 0019_llm_call_context, 0020_element_feedback,
                       0021_institution_kb, 0022_widen_review_outcome, 0023_example_sets
 
-tests/                Pytest suite + fixtures (1304 tests; PDF binaries gitignored)
+tests/                Pytest suite + fixtures (2632 tests; PDF binaries gitignored)
   api/                JSON API shape tests + admin/
   audit/              hash chain, redaction classification, export, concurrency
   auth/               OIDC + session lifecycle
@@ -1021,7 +1021,7 @@ Added by the recent work:
 ## Testing
 
 ```bash
-make test                                          # full suite (~3.5 min; 1303 tests)
+make test                                          # full suite (2632 tests)
 make test-both                                     # SQLite, then Postgres
 PYTHONPATH=src .venv/bin/pytest tests/api          # JSON API + auth + admin shape
 PYTHONPATH=src .venv/bin/pytest tests/audit        # hash chain + redaction + export
