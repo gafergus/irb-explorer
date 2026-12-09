@@ -649,14 +649,44 @@ flips the pointer back. Logos/fonts stored content-addressed in
 Every API route except `/api/healthz` requires a session. Until the
 institution's IdP is wired, the bundled Authentik broker is the default;
 configured via the admin panel → Auth tab. The user record carries
-`subject_id` (OIDC `sub`), `email`, `display_name`, `institution`, and
-`role ∈ {user, admin}`. Admin role is required for `/api/admin/*`
-and `/admin/brand`.
+`subject_id` (OIDC `sub`), `email`, `display_name`, and `institution`.
+It no longer carries a role that decides anything: `users.role` survives
+only as a legacy column read by bootstrap, and live authorization is
+`src/auth/roles.py`.
+
+**A role is held in a module, not in the system.** Three tiers:
+
+| Tier | Table | Scope |
+|---|---|---|
+| Module role | `user_module_roles` | `admin` or `analyst` in **one** module (`irb_review`, `consent`); one row per person per module, so re-granting is how a role changes |
+| System admin | `system_admins` | the whole install, waterfalling through every module gate. Granted, never derived: `irb_review:admin` + `consent:admin` is still not a system admin |
+| Vendor super-admin | `super_admin_grants` | a separate axis, not a higher rung: time-limited (`expires_at` is NOT NULL), install setup and diagnostics, never subject data; checked per request, so revocation lands on the next call |
+
+Access is gated at the **router**, not the route, by five factories in
+`src/auth/dependency.py`: `require_module_member(M)`,
+`require_module_admin(M)`, `require_any_module_admin()`,
+`require_system_admin()`, `require_super_admin()`. Install-wide surfaces
+(settings, retention, components, environment, vendor grants,
+`system-admins`, the brand wizard) take the system tier; IRB Review's own
+content (knowledge base, learning loop, removed documents, the queue)
+takes `require_module_admin(irb_review)`; the Users screen and the audit
+trail take any module admin and filter per caller once inside.
+
+**Lockout guards.** `grant_module_role` / `revoke_module_role` are the
+only writers of `user_module_roles`, and they refuse (409) any change that
+would leave a module with no administrator; the system tier has the same
+guard for the install. The guard lives in the role functions rather than
+the API because federated login also calls them with whatever the IdP's
+groups map to, so a directory edit is a second way to demote someone. A
+refused change is audited (`auth.module_role_lockout_refused`), and the
+`idp` path logs and carries on rather than failing the sign-in.
 
 ### Admin panel — 11 tabs
 
-`/admin` (admin-role only) exposes runtime configuration through a
-Fernet-encrypted settings store:
+`/admin` exposes runtime configuration through a Fernet-encrypted
+settings store. Tabs are gated per the tiers above: install-wide tabs
+need the system tier, IRB Review content tabs need `irb_review:admin`,
+and Users and Audit open to any module admin:
 
 1. **Authentication** — OIDC issuer, client id, secret (sealed), mode toggle.
 2. **Storage** — local vs S3-compatible backend, bucket, credentials.
@@ -664,7 +694,7 @@ Fernet-encrypted settings store:
    jurisdictional, review, etc.).
 4. **Environment** — runtime environment configuration.
 5. **Retention** — sweep cadence + per-kind retention windows.
-6. **Users** — list, role updates.
+6. **Users** — list, per-module grants and revokes, system-admin grants.
 7. **Signal** — consent recording + content-free export of the
    cross-institutional signal stream (v0.5).
 8. **Components** — install optional ML packs from a catalog URL or a
@@ -835,9 +865,12 @@ chain froze its hashing: if the renderer changes, an old
 `example_set_hash` no longer corresponds to reproducible text and the
 audit claim quietly breaks.
 
-Gated on the `admin` role for now — `UserRole` has no SME reviewer, and
-"subject-matter reviewer" and "system administrator" are not the same
-person at an IRB. Filed as an open ask.
+Gated on `require_module_admin(irb_review)`. The separate `reviewer`
+role was retired on 2026-09-03 (existing reviewers mapped upward to
+`irb_review:admin`), so the institution's module admin now controls what
+the model is taught. If that ownership belongs back with the SMEs, it
+returns as a decision to revisit; `tests/auth/test_reviewer_role_retired.py`
+records the choice.
 
 ### Head-to-head evaluation (`evals/head_to_head/`)
 
@@ -885,7 +918,7 @@ admin panel (encrypted settings table).
 | `OPENAI_API_KEY` | _(required if any `openai_*` provider is selected)_ | OpenAI / Azure OpenAI key. |
 | `PHI_LLM_VERIFICATION_ENABLED` | `True` | Set to `False` to ship Presidio-only. |
 | `PHI_VERIFICATION_MODEL` | `claude-sonnet-4-6` | Default model for the de-id verification pass. |
-| `BRAND_ADMIN_ENABLED` | `False` | Temporary gate on the `/admin/brand` wizard until admin-role check supplants it (OPEN-B1). |
+| `BRAND_ADMIN_ENABLED` | `False` | Temporary gate on the `/admin/brand` wizard; the wizard itself requires the system-admin tier (OPEN-B1). |
 | `SERVE_FRONTEND` | `False` | If `True`, FastAPI serves `frontend/dist/` at `/`. |
 | `SETTINGS_ENCRYPTION_KEY` | _(required when settings store is used)_ | Base64 Fernet key for the encrypted settings table. `make dev` does **not** set this — leaving it unset is fine until you need a feature that reads/writes settings, e.g. **redacted** audit export (Admin → Audit), which persists its HMAC salt there and returns 503 without it. Full-mode export needs no key. |
 
@@ -950,7 +983,10 @@ admin panel (encrypted settings table).
 | **Admin** | | |
 | `GET / PUT` | `/api/admin/settings/{auth,storage,llm,retention}` | Encrypted runtime config |
 | `GET` | `/api/admin/users` | List users |
-| `PATCH` | `/api/admin/users/{id}/role` | Promote / demote |
+| `PATCH` | `/api/admin/users/{id}/role` | Refuses (501): `users.role` no longer grants anything |
+| `PUT / DELETE` | `/api/admin/users/{id}/modules/{module}` | Grant / revoke a module role; 409 if it would leave the module without an admin |
+| `GET / PUT / DELETE` | `/api/admin/system-admins[/{id}]` | The install tier; 409 on removing the last one |
+| `POST / GET` | `/api/admin/vendor/grant`, `/vendor/grants`, `/vendor/revoke/{grant_id}` | Time-limited vendor super-admin grants |
 | `POST` | `/api/admin/retention/sweep` | Run retention sweep on demand |
 | `*` | `/api/admin/signal/*` | Consent recording + content-free signal export (v0.5) |
 | `GET` | `/api/admin/llm-calls/{id}/context` | Resolve pinned sections + KB chunks back to text |
