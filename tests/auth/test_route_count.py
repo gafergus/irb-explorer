@@ -84,12 +84,9 @@ def test_the_naive_pattern_really_does_undercount():
     )
 
 
-def test_both_documents_state_the_same_number():
-    """design.md and CLAUDE.md are two copies of one fact. A change that
-    updates only one of them is how the figure went wrong before."""
-    design = (ROOT / "design.md").read_text()
+def test_claude_md_states_the_documented_number():
+    """CLAUDE.md states the figure. design.md (local-only since 2026-12-09,
+    not in the repo) states it too; keep it in step by hand."""
     claude = (ROOT / "CLAUDE.md").read_text()
     n = str(DOCUMENTED_ADMIN_ROUTES)
-    assert f"**{n}** route decorators, replacing" in design
-    assert f"now cover **{n}** route decorators between them" in design
     assert f"3 router declarations now cover {n}" in claude

@@ -122,11 +122,11 @@ datas = [
     # `_DOCS` in src/api/docs.py — a file listed there but not bundled here
     # silently vanishes from the viewer in the packaged app, and one bundled
     # here but not listed there is dead weight. The three SME documents were
-    # removed on 2026-08-15 when that review cycle closed.
+    # removed on 2026-08-15 when that review cycle closed. DEMO.md and
+    # design.md were removed on 2026-12-09: they carry SME material and are
+    # local-only (gitignored), so a local copy must never be bundled.
     ("README.md", "."),
-    ("DEMO.md", "."),
     ("DICTATION.md", "."),
-    ("design.md", "."),
 ]
 binaries = []
 hiddenimports = []

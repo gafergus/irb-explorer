@@ -74,3 +74,12 @@ SME_ASKS.pdf
 # Recorded real provider responses for the head-to-head eval (replay.py).
 # Kept local for now; committing them would un-skip that eval permanently.
 evals/head_to_head/fixtures/calls/
+
+# SME-supplied and SME-facing documents: kept locally, never committed
+# (purged from history 2026-12-09).
+design.md
+DEMO.md
+SME_ASKS.md
+SME_REVIEW.md
+SME_ROADMAP.md
+corpus/document requirments.xlsx

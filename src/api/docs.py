@@ -29,11 +29,12 @@ router = APIRouter(
 # `list_docs` skips any entry whose file is absent, so a stale slug here is
 # harmless; they are removed anyway, because a sidebar that quietly omits
 # things is harder to reason about than one that lists what exists.
+#
+# DEMO.md and design.md were removed on 2026-12-09. Both carry SME material,
+# are kept locally only (gitignored), and must not ship in the bundle.
 _DOCS: list[tuple[str, str, str]] = [
     ("overview", "Overview & Usage", "README.md"),
-    ("walkthrough", "Walkthrough & Demo", "DEMO.md"),
     ("dictation", "Turning on dictation", "DICTATION.md"),
-    ("architecture", "Architecture (design.md)", "design.md"),
 ]
 _BY_SLUG = {slug: (title, fname) for slug, title, fname in _DOCS}
 
