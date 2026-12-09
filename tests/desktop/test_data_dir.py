@@ -13,6 +13,7 @@ have real data under "VIA". Both populations exist and both have to work.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,15 @@ from data_dir import CURRENT_DATA_DIR_NAME, LEGACY_DATA_DIR_NAMES, resolve_data_
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A macOS home with nothing in it yet.
+
+    The rename only ever happened on macOS, and `resolve_data_dir` searches
+    `~/Library/Application Support` only there. Everywhere else it returns
+    `STORAGE_DIR`, which the session fixture points at a temp directory --
+    so without pinning the platform these tests pass on a Mac and fail on the
+    Linux CI runner for a reason that has nothing to do with the rename.
+    """
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.delenv("IRB_DATA_DIR", raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
     support = tmp_path / "Library" / "Application Support"
@@ -102,3 +112,12 @@ def test_resolving_creates_nothing(home: Path) -> None:
     resolve_data_dir()
     assert not (home / CURRENT_DATA_DIR_NAME).exists()
     assert not (home / LEGACY_DATA_DIR_NAMES[0]).exists()
+
+
+def test_other_platforms_use_the_explicit_storage_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The container and the Linux CI runner never had a rename to recover
+    from: there the data dir is `STORAGE_DIR`, and nothing is searched for."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("IRB_DATA_DIR", raising=False)
+    monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "storage"))
+    assert resolve_data_dir() == tmp_path / "storage"
