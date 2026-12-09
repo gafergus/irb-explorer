@@ -42,7 +42,7 @@ depends_on = None
 BACKFILL_SQL = """
 INSERT INTO module_entitlements
     (module, enabled, enabled_by, enabled_by_name, enabled_at, updated_at)
-SELECT 'irb_review', 1, NULL,
+SELECT 'irb_review', TRUE, NULL,
        'upgrade from a pre-module install',
        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 WHERE NOT EXISTS (

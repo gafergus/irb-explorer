@@ -36,6 +36,20 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Alembic creates `alembic_version.version_num` as VARCHAR(32) and this
+    # revision's id is 35 characters. SQLite does not enforce the length;
+    # Postgres does, and refuses to stamp this revision once its DDL has run.
+    # Widen the column first, on the dialect that enforces it. The id itself
+    # cannot be shortened: SQLite installs already carry it.
+    if op.get_bind().dialect.name == "postgresql":
+        op.alter_column(
+            "alembic_version",
+            "version_num",
+            type_=sa.String(128),
+            existing_type=sa.String(32),
+            existing_nullable=False,
+        )
+
     op.add_column(
         "submissions",
         sa.Column("assigned_at", sa.DateTime(), nullable=True),

@@ -98,7 +98,7 @@ def test_a_deliberate_decision_is_never_overwritten() -> None:
         session.execute(
             text(
                 "INSERT INTO module_entitlements (module, enabled, updated_at)"
-                " VALUES ('irb_review', 0, CURRENT_TIMESTAMP)"
+                " VALUES ('irb_review', FALSE, CURRENT_TIMESTAMP)"
             )
         )
         session.commit()
