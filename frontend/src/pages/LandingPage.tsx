@@ -33,7 +33,6 @@ const STAGES = [
   { n: 3, name: "Triage", note: "Which of seven pathways" },
   { n: 4, name: "Review", note: "§46.111 criteria, one at a time" },
   { n: 5, name: "Determination", note: "Outcome and letter, drafted" },
-  { n: 6, name: "Post-Approval", note: "Amendments, RNI, continuing review" },
 ];
 
 const CLAIMS = [
@@ -225,9 +224,9 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* --- the six stages -------------------------------------------- */}
+        {/* --- the five stages ------------------------------------------- */}
         <section id="pipeline" className="border-t border-border/60 py-20">
-          <h2 className="font-heading text-title">Six stages, not a pipeline</h2>
+          <h2 className="font-heading text-title">Five stages, not a pipeline</h2>
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
             Stages are tagged by applicability, not run in sequence. A
             &ldquo;not research&rdquo; call at Stage&nbsp;2 short-circuits the
@@ -246,11 +245,11 @@ export default function LandingPage() {
             />
           </div>
 
-          <ol className="mt-0 grid gap-px overflow-hidden rounded-b-lg border border-t-0 border-border bg-border sm:grid-cols-2 lg:grid-cols-3">
+          <ol className="mt-0 grid gap-px overflow-hidden rounded-b-lg border border-t-0 border-border bg-border sm:grid-cols-2 lg:grid-cols-5">
             {STAGES.map((stage, i) => (
               <li
                 key={stage.n}
-                className="group bg-surface p-6 transition-colors hover:bg-muted/50"
+                className="group bg-surface p-6 transition-colors hover:bg-muted/50 sm:last:col-span-2 lg:last:col-span-1"
                 style={rise(300 + i * 60)}
               >
                 <span className="font-heading text-4xl text-primary/25 transition-colors group-hover:text-primary/50">
