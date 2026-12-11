@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" width="1280" height="340" role="img" aria-labelledby="t d">
+  <title id="t">VIA — every submission, against every criterion</title>
+  <desc id="d">Banner for VIA, an advisory pre-review console for IRB submissions under 45 CFR 46.</desc>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#E4EAF0" stroke-opacity="0.07" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow" cx="0.12" cy="0.1" r="0.9">
+      <stop offset="0" stop-color="#3B6491" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#17324F" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="340" rx="14" fill="#0E1B2B"/>
+  <rect width="1280" height="340" rx="14" fill="url(#glow)"/>
+  <rect width="1280" height="340" rx="14" fill="url(#grid)"/>
+
+  <!-- the citation margin rule: gutter, hairline, text -->
+  <line x1="268" y1="70" x2="268" y2="270" stroke="#8FB4DC" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="244" y="112" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#8FB4DC">§46.111</text>
+  <text x="244" y="170" text-anchor="end" font-family="Georgia, 'Times New Roman', serif" font-size="64" font-weight="700" letter-spacing="2" fill="#FBFCFD">VIA</text>
+  <text x="244" y="206" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#8FB4DC" fill-opacity="0.8">45 CFR 46</text>
+
+  <text x="300" y="138" font-family="Georgia, 'Times New Roman', serif" font-size="50" font-weight="700" fill="#FBFCFD">Every submission, against</text>
+  <text x="300" y="196" font-family="Georgia, 'Times New Roman', serif" font-size="50" font-weight="700" font-style="italic" fill="#9CC0E8">every criterion.</text>
+  <text x="300" y="244" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" fill="#C3CFDB">Pre-review for IRB submissions. Every finding carries the passage it rests on</text>
+  <text x="300" y="270" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" fill="#C3CFDB">and a citation that resolves. Every judgement is an analyst's.</text>
+
+  <g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600">
+    <rect x="1010" y="40" width="230" height="30" rx="15" fill="#FBFCFD" fill-opacity="0.08" stroke="#8FB4DC" stroke-opacity="0.45"/>
+    <circle cx="1030" cy="55" r="4" fill="#5FCB97"/>
+    <text x="1044" y="59.5" fill="#E4EAF0">advisory, not determinative</text>
+  </g>
+</svg>
